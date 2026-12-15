@@ -1,0 +1,1 @@
+{"name":"기획안 예시","footprint":{"width":12000,"depth":9000},"floors":3,"floor_height":3300,"ground_to_floor":300,"roof":"flat","wall_thickness":200,"window":{"width":1800,"sill":900,"head":2400,"spacing":3000},"entrance":{"side":"S","width":1800}}

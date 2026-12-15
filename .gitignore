@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+*.skp
+*.dwg
+*.mp4
+*.hwpx
+output*/
