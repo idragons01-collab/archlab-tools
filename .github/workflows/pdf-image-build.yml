@@ -54,7 +54,7 @@ jobs:
             if (Test-Path $out) { Get-Content $out -Encoding utf8 }
             throw "selftest timed out"
           }
-          $r = Get-Content $out -Encoding utf8
+          $r = Get-Content $out -Encoding utf8 -Raw
           Write-Host $r
           if ($r -notmatch "dnd=True") { throw "drag and drop not available: $r" }
           if ($r -notmatch "docs=2 thumbs=5 preview=True actions=done,done,done,done") { throw "selftest failed: $r" }
