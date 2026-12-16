@@ -27,7 +27,7 @@ import printing
 import updater
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.6.5"
+APP_VERSION = "1.6.6"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -415,10 +415,13 @@ class App(_BaseTk):
         self.sel_lbl.pack(anchor="w", pady=(2, 4))
         row = ttk.Frame(sel)
         row.pack(fill="x")
-        ttk.Button(row, text=" 전체 선택", command=self.select_all, image=self.icons.flat_icon("select_all", "gray"),
-                   compound="left").pack(side="left", expand=True, fill="x")
-        ttk.Button(row, text="선택 해제", command=self.select_none).pack(side="left", expand=True, fill="x", padx=2)
-        ttk.Button(row, text="홀/짝", command=self.select_odd_even).pack(side="left", expand=True, fill="x")
+        ttk.Style(self).configure("Sel.TButton", padding=(2, 3))
+        for i, (txt, cmd, ic) in enumerate((("전체 선택", self.select_all, "select_all"),
+                                            ("선택 해제", self.select_none, "select_none"),
+                                            ("홀/짝", self.select_odd_even, "odd_even"))):
+            ttk.Button(row, text=txt, command=cmd, image=self.icons.flat_icon(ic, "gray"), compound="left",
+                       style="Sel.TButton", width=0).grid(row=0, column=i, sticky="ew", padx=(0 if i == 0 else 2, 0))
+            row.columnconfigure(i, weight=1, uniform="sel")
         row2 = ttk.Frame(sel)
         row2.pack(fill="x", pady=(4, 0))
         ttk.Label(row2, text="범위").pack(side="left")

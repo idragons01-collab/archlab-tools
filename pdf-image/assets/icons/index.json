@@ -23,6 +23,8 @@
   "save",
   "print",
   "select_all",
+  "select_none",
+  "odd_even",
   "to_image",
   "all_images",
   "extract",
