@@ -15,7 +15,7 @@ from typing import Callable
 
 OWNER_REPO = "idragons01-collab/archlab-tools"
 TAG_PREFIX = "pdf-image-v"
-API_URL = f"https://api.github.com/repos/{OWNER_REPO}/releases?per_page=30"
+API_URL = f"https://api.github.com/repos/{OWNER_REPO}/releases?per_page=100"
 PAGE_URL = f"https://github.com/{OWNER_REPO}/releases"
 USER_AGENT = "PDF-Image-Converter-Updater"
 
