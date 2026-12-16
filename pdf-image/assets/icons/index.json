@@ -34,7 +34,8 @@
   "page_range",
   "save_to",
   "img_to_pdf",
-  "capture"
+  "capture",
+  "blank"
  ],
  "variants": [
   "gray",

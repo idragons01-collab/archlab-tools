@@ -31,6 +31,9 @@ body{margin:0;background:transparent}
 .k-square svg.ic{stroke:#7d818b;stroke-width:1.6}
 .k-square .hover svg.ic{stroke:#4a4e57}
 .k-square .o svg.ic{stroke:url(#og)}
+/* 색을 바꾸는 단추용: 선만 (검정) */
+.mask .btn,.mask .btn::before{background:none!important;box-shadow:none!important}
+.mask svg.ic,.mask .o svg.ic{stroke:#000!important}
 svg.ic{position:relative;width:${IC}px;height:${IC}px;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;stroke:#9a9da6}
 .o svg.ic{stroke:url(#og)}
 .fgrid{display:grid;grid-template-columns:repeat(2,${FCELL}px);grid-auto-rows:${FCELL}px}
@@ -50,6 +53,10 @@ const flat = `<div class="fgrid" id="f">${names.map(n =>
     for (const [kind, [CELL, D, IC, RIM, RAD]] of Object.entries(SIZES)) {
       await p.setContent(`<!DOCTYPE html><html><head><style>${cssFor(CELL, D, IC, RIM, RAD)}</style></head><body class="k-${kind}">${defs}${roundFor()}<div style="height:20px"></div>${flat}</body></html>`);
       await (await p.$('#g')).screenshot({ path: path.join(OUT, `${kind}@${s}.png`), omitBackground: true });
+      if (kind === 'small') {
+        await p.setContent(`<!DOCTYPE html><html><head><style>${cssFor(CELL, D, IC, RIM, RAD)}</style></head><body class="k-small mask">${defs}${roundFor()}</body></html>`);
+        await (await p.$('#g')).screenshot({ path: path.join(OUT, `small_mask@${s}.png`), omitBackground: true });
+      }
       if (kind === 'round') await (await p.$('#f')).screenshot({ path: path.join(OUT, `flat@${s}.png`), omitBackground: true });
     }
     await p.close();

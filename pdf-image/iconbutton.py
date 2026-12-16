@@ -29,6 +29,8 @@ class IconSet:
                        for k in ("round", "small", "square")}
         self.cells = {"round": round(self.idx["cell"] * self.scale), "small": round(self.idx["small_cell"] * self.scale),
                       "square": round(self.idx["square_cell"] * self.scale)}
+        mp = os.path.join(d, f"small_mask@{self.scale}.png")
+        self.mask = Image.open(mp).convert("RGBA") if os.path.exists(mp) else None
         self.names = self.idx["names"]
         self._cache: dict[tuple, ImageTk.PhotoImage] = {}
         self.cell = round(self.idx["cell"] * self.scale)
@@ -43,6 +45,35 @@ class IconSet:
             n = self.cells[kind]
             sheet = self.sheets[kind]
             self._cache[key] = ImageTk.PhotoImage(sheet.crop((c * n, r * n, (c + 1) * n, (r + 1) * n)))
+        return self._cache[key]
+
+    def _crop(self, sheet, kind, name, variant):
+        r = self.names.index(name)
+        c = self.idx["variants"].index(variant)
+        n = self.cells[kind]
+        return sheet.crop((c * n, r * n, (c + 1) * n, (r + 1) * n))
+
+    def get_colored(self, name: str, variant: str, color: str, kind: str = "small") -> ImageTk.PhotoImage:
+        """아이콘 선을 color 로 칠한 작은 둥근 단추 (편집 도구의 현재 색 표시)."""
+        if self.mask is None or kind != "small" or "blank" not in self.names:
+            return self.get(name, variant, kind)
+        key = (kind, name, variant, color)
+        if key not in self._cache:
+            base = self._crop(self.sheets[kind], kind, "blank", variant)
+            a = self._crop(self.mask, kind, name, variant).getchannel("A")
+            rgb = tuple(int(color.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
+            if variant == "disabled":
+                a = a.point(lambda v: v * 45 // 100)
+            lay = Image.new("RGBA", base.size, rgb + (0,))
+            lay.putalpha(a)
+            # 아주 밝은 색(노랑 형광펜 등)은 밝은 단추 위에서 잘 보이도록 옅은 테두리
+            if sum(rgb) > 600:
+                from PIL import ImageFilter
+                edge = a.filter(ImageFilter.MaxFilter(3)).point(lambda v: v * 35 // 100)
+                shadow = Image.new("RGBA", base.size, (90, 90, 90, 0))
+                shadow.putalpha(edge)
+                base = Image.alpha_composite(base, shadow)
+            self._cache[key] = ImageTk.PhotoImage(Image.alpha_composite(base, lay))
         return self._cache[key]
 
     def flat_icon(self, name: str, color: str = "orange") -> ImageTk.PhotoImage:
@@ -68,6 +99,7 @@ class IconButton(tk.Label):
         self._ib_timer = None
         self._ib_fired = False
         self._ib_command = command
+        self._ib_tint = None  # 선 색 (편집 도구의 현재 색)
         self._enabled, self._active, self._hover, self._down = True, False, False, False
         super().__init__(master, image=icons.get(name, color, kind), bd=0, highlightthickness=0,
                          cursor="hand2", **({"bg": bg} if bg else {}))
@@ -91,7 +123,16 @@ class IconButton(tk.Label):
     def _set(self, **kw):
         for k, v in kw.items():
             setattr(self, f"_{k}", v)  # _hover, _down, _active
-        super().configure(image=self._ib_icons.get(self._ib_name, self._variant(), self._ib_kind))
+        v = self._variant()
+        if self._ib_tint:
+            img = self._ib_icons.get_colored(self._ib_name, v, self._ib_tint, self._ib_kind)
+        else:
+            img = self._ib_icons.get(self._ib_name, v, self._ib_kind)
+        super().configure(image=img)
+
+    def set_tint(self, color: str | None):
+        self._ib_tint = color
+        self._set()
 
     def _press(self, _e):
         self._set(down=True)

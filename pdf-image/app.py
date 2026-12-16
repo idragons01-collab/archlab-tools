@@ -27,7 +27,7 @@ import printing
 import updater
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.7.1"
+APP_VERSION = "1.7.2"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -239,12 +239,8 @@ class App(_BaseTk):
                        long_press=long_press, long_ms=LONG_PRESS_MS)
         b.pack()
         tk.Label(f, text=label, bg=bg, fg="#333", font=("Malgun Gothic", 8, "bold")).pack()
-        if swatch:
-            bar = tk.Frame(f, bg=swatch, width=26, height=4)
-            bar.pack(pady=(1, 0))
-            b.swatch = bar
-        else:
-            tk.Frame(f, bg=bg, width=26, height=4).pack(pady=(1, 0))
+        if swatch:  # 현재 색은 아이콘 선 색으로 보여 준다
+            b.set_tint(swatch)
         return f, b
 
     def _build_toolbar(self):
@@ -280,7 +276,6 @@ class App(_BaseTk):
         self.page_total = tk.Label(inner, text="/ 0", bg=self._bg, fg="#333", font=("Malgun Gothic", 9))
         self.page_total.pack(side="left", padx=(3, 0))
         tk.Label(pg, text="페이지", bg=self._bg, fg="#333", font=("Malgun Gothic", 8, "bold")).pack()
-        tk.Frame(pg, bg=self._bg, width=26, height=4).pack(pady=(1, 0))
         inner.update_idletasks()
         row.configure(width=max(inner.winfo_reqwidth() + 4, 70))
         put("next", "다음", lambda: self.goto(self.cur_page + 1))
@@ -1076,8 +1071,8 @@ class App(_BaseTk):
             self.hl_color = c
         for k, b in self.tool_btns.items():
             st = TOOL_SETTINGS.get(k)
-            if st and st[0] == which and hasattr(b, "swatch"):
-                b.swatch.configure(bg=c)
+            if st and st[0] == which:
+                b.set_tint(c)
         a = self.sel_annot
         if a and self.cur:  # 고른 편집 항목 색도 바꾼다
             if (which == "hl") == (a["kind"] == "highlight") and a["kind"] not in ("whiteout", "stamp"):
