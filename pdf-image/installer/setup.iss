@@ -1,0 +1,48 @@
+; PDF·이미지 변환기 설치 프로그램 (Inno Setup 6)
+#define AppName "PDF·이미지 변환기"
+#ifndef AppVersion
+  #define AppVersion "1.0.0"
+#endif
+#define AppExe "PDF이미지변환기.exe"
+
+[Setup]
+AppId={{7C1B8F2E-5A44-4E1B-9C1F-3D2A6B0E9A11}
+AppName={#AppName}
+AppVersion={#AppVersion}
+AppPublisher=archlab-tools
+DefaultDirName={autopf}\PDF이미지변환기
+DefaultGroupName={#AppName}
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
+OutputDir=..\..\dist-installer
+OutputBaseFilename=PDF이미지변환기_설치_{#AppVersion}
+SetupIconFile=..\app.ico
+UninstallDisplayIcon={app}\{#AppExe}
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+ArchitecturesInstallIn64BitMode=x64compatible
+
+[Languages]
+#if FileExists(AddBackslash(CompilerPath) + "Languages\Korean.isl")
+Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
+#else
+Name: "english"; MessagesFile: "compiler:Default.isl"
+#endif
+
+[Tasks]
+Name: "desktopicon"; Description: "바탕화면에 바로가기 만들기"; GroupDescription: "추가 작업:"
+Name: "sendto"; Description: "파일 오른쪽 클릭 [보내기] 메뉴에 추가"; GroupDescription: "추가 작업:"
+
+[Files]
+Source: "..\..\dist\PDF이미지변환기\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
+Name: "{group}\{#AppName} 제거"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
+Name: "{usersendto}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: sendto
+
+[Run]
+Filename: "{app}\{#AppExe}"; Description: "지금 실행"; Flags: nowait postinstall skipifsilent

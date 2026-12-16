@@ -1,0 +1,57 @@
+name: PDF·이미지 변환기 윈도우 빌드
+
+on:
+  push:
+    paths:
+      - "pdf-image/**"
+      - ".github/workflows/pdf-image-build.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 패키지 설치
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r pdf-image/requirements.txt pyinstaller
+
+      - name: 변환 기능 테스트
+        run: python pdf-image/tests/test_converter.py
+
+      - name: 실행 파일 만들기 (PyInstaller)
+        run: |
+          pyinstaller --noconfirm --windowed --name "PDF이미지변환기" `
+            --icon pdf-image/app.ico --add-data "pdf-image/app.ico;." `
+            --collect-all tkinterdnd2 --collect-all pypdfium2 --collect-all pypdfium2_raw `
+            --paths pdf-image pdf-image/app.py
+
+      - name: 실행 파일 자체 점검
+        run: |
+          $out = "$env:RUNNER_TEMP\selftest.txt"
+          $p = Start-Process -FilePath "dist\PDF이미지변환기\PDF이미지변환기.exe" -ArgumentList "--selftest", $out -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "selftest timed out" }
+          $r = Get-Content $out -Encoding utf8
+          Write-Host $r
+          if ($r -notmatch "dnd=True") { throw "drag and drop not available: $r" }
+
+      - name: 설치 프로그램 만들기 (Inno Setup)
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" pdf-image\installer\setup.iss
+          Compress-Archive -Path "dist\PDF이미지변환기\*" -DestinationPath "dist-installer\PDF이미지변환기_무설치판.zip"
+          Get-ChildItem dist-installer
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PDF-image-converter-windows
+          path: dist-installer/*
