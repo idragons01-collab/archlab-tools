@@ -396,7 +396,7 @@ def _render_office(spec: StampSpec, ppm: float) -> Image.Image:
         if spec.inner_ring:
             # 가운데 글자를 구분 원까지 꽉 채운다 (모서리는 구분 원에 겹쳐도 됨)
             rr = r_in
-            _place(im, spec, _fit_cells(cols, rr, rr, 0.95, slack=1.16), c, c, rr, rr, clip_e=1.0 + thin / max(rr, 1))
+            _place(im, spec, _fit_cells(cols, rr, rr, 0.95, slack=1.16), c, c, rr, rr, clip_e=1.0)  # 구분 원 바깥으로 나간 부분은 지운다
         else:
             rr = r_in - ppm * 0.3 - (r_out - r_in) * 0.12
             _place(im, spec, _fit_cells(cols, rr, rr, 0.94, slack=1.1), c, c, rr, rr)
