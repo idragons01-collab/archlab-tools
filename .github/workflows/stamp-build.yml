@@ -1,4 +1,4 @@
-name: Bstamp(도장 만들기) 윈도우 빌드
+name: B급stamp(도장 만들기) 윈도우 빌드
 
 on:
   push:
@@ -78,5 +78,5 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag @files --clobber
           } else {
-            gh release create $tag @files --target $env:GITHUB_SHA --title "Bstamp $ver" --notes-file stamp/RELEASE_NOTES.md
+            gh release create $tag @files --target $env:GITHUB_SHA --title "B급stamp $ver" --notes-file stamp/RELEASE_NOTES.md
           }

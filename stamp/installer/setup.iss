@@ -1,5 +1,5 @@
-; Bstamp(도장 만들기) 설치 프로그램 (Inno Setup 6)
-#define AppName "Bstamp"
+; B급stamp(도장 만들기) 설치 프로그램 (Inno Setup 6)
+#define AppName "B급stamp"
 #ifndef AppVersion
   #define AppVersion "1.0.0"
 #endif
@@ -43,6 +43,9 @@ Source: "..\..\dist\도장만들기\*"; DestDir: "{app}"; Flags: ignoreversion r
 ; 예전 이름(도장 만들기) 바로가기 정리
 Type: files; Name: "{autodesktop}\도장 만들기.lnk"
 Type: filesandordirs; Name: "{autoprograms}\도장 만들기"
+; 예전 이름(Bstamp) 바로가기 정리
+Type: files; Name: "{autodesktop}\Bstamp.lnk"
+Type: filesandordirs; Name: "{autoprograms}\Bstamp"
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"

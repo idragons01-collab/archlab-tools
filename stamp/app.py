@@ -1,4 +1,4 @@
-"""Bstamp (도장 만들기) - 막도장·사무소 원형 도장을 PNG/PDF로 만드는 윈도우 프로그램."""
+"""B급stamp (도장 만들기) - 막도장·사무소 원형 도장을 PNG/PDF로 만드는 윈도우 프로그램."""
 from __future__ import annotations
 
 import json
@@ -17,8 +17,8 @@ import fontscan
 import stampcore as S
 import updater
 
-APP_NAME = "Bstamp"
-APP_VERSION = "1.4.0"
+APP_NAME = "B급stamp"
+APP_VERSION = "1.4.1"
 FONT_UI = ("Malgun Gothic", 10)
 PREVIEW = 380
 
@@ -95,7 +95,7 @@ class App(tk.Tk):
     def _build(self):
         top = ttk.Frame(self, padding=(14, 10, 14, 4))
         top.pack(fill="x")
-        ttk.Label(top, text="Bstamp", style="Head.TLabel").pack(side="left")
+        ttk.Label(top, text="B급stamp", style="Head.TLabel").pack(side="left")
         ttk.Label(top, text="도장 만들기 · 막도장, 원형 도장, 사무소 도장, 원본대조필을 PNG·PDF로", style="Sub.TLabel").pack(
             side="left", padx=12, pady=(6, 0))
         self.upd_btn = ttk.Button(top, text="업데이트 확인", command=lambda: self.check_update(True))
