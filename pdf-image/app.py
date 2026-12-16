@@ -27,7 +27,7 @@ import printing
 import updater
 
 APP_NAME = "PDF·이미지 변환기"
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.5.1"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -143,8 +143,8 @@ EDIT_TOOLS = [
     ("select", "👆", "선택", "이동·크기\nDel 삭제"),
     ("text", "T", "글자 넣기", "클릭해서\n입력"),
     ("retext", "✎", "글씨 수정", "덮고 새로\n쓰기"),
-    ("whiteout", "▭", "지우기", "흰색으로\n가리기"),
     ("highlight", "🖍", "형광펜", "끌어서\n칠하기"),
+    ("whiteout", "▭", "지우기", "흰색으로\n가리기"),
     ("underline", "U̲", "밑줄", "끌어서\n긋기"),
     ("strike", "S̶", "중간선", "가운데\n줄 긋기"),
     ("pen", "✒", "펜", "자유롭게\n그리기"),
@@ -257,12 +257,12 @@ class App(_BaseTk):
             return b
         put("open_file", "파일 열기", self.open_files, "orange")
         put("open_folder", "폴더 열기", self.open_folder, "orange")
-        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=8, pady=8)
+        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=4, pady=8)
         put("undo", "실행 취소", self.undo)
         put("redo", "다시 실행", self.redo)
         put("clear", "편집 비우기", self.clear_page_edits)
         self.action_buttons.append(put("save", "편집 저장", self.save_edits, "orange"))
-        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=8, pady=8)
+        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=4, pady=8)
         put("prev", "이전", lambda: self.goto(self.cur_page - 1))
         pg = tk.Frame(bar, bg=self._bg)
         pg.pack(side="left", padx=2)
@@ -273,7 +273,7 @@ class App(_BaseTk):
         self.page_total = ttk.Label(pg, text="/ 0")
         self.page_total.pack(side="left", padx=(3, 0))
         put("next", "다음", lambda: self.goto(self.cur_page + 1))
-        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=8, pady=8)
+        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=4, pady=8)
         put("zoom_out", "축소", lambda: self.set_zoom(self.zoom / 1.25))
         self.zoom_lbl = ttk.Label(bar, text="맞춤", width=6, anchor="center")
         self.zoom_lbl.pack(side="left")
@@ -879,13 +879,12 @@ class App(_BaseTk):
             f0 = cells[0][0]
             f0.update_idletasks()
             row_h = max(f.winfo_reqheight() for f, _ in cells) + 4
-            cw = max(f.winfo_reqwidth() for f, _ in cells)
             for f, gap in cells:
-                w = cw + 2 + (10 if gap else 0)
+                w = f.winfo_reqwidth() + (6 if gap else 0)
                 if x + w > width and x > 0:
                     x, y = 0, y + row_h
                     gap = False
-                f.place(x=x + (10 if gap else 0), y=y)
+                f.place(x=x + (6 if gap else 0), y=y)
                 x += w
             bar.configure(height=y + row_h)
         bar.bind("<Configure>", reflow)
