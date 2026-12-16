@@ -69,3 +69,26 @@ latest = u.pick_latest(rels)
 assert latest.version == "1.10.0" and latest.url == "x10", latest
 assert u.parse_version("1.10.0") > u.parse_version("1.9.9")
 print("업데이트 테스트 통과")
+
+# 편집 내용 저장
+import editor as ed  # noqa: E402
+with tempfile.TemporaryDirectory() as d:
+    d = Path(d)
+    Image.new("RGB", (800, 600), "white").save(d / "p.png")
+    src = c.images_to_pdf([d / "p.png"] * 2, d / "src.pdf", paper="A4")
+    stamp_img = ed.render_text_stamp("배철용", "원")
+    stamp_img.save(d / "st.png")
+    an = {0: [ed.make("highlight", rect=(50, 50, 300, 80), color="#ffe600"),
+              ed.make("text", x=60, y=100, text="글자\n두 줄", size=20, color="#d0201b"),
+              ed.make("retext", rect=(50, 150, 400, 190), text="수정", color="#000000"),
+              ed.make("whiteout", rect=(50, 200, 200, 260)),
+              ed.make("underline", rect=(50, 270, 300, 290), width=2),
+              ed.make("strike", rect=(50, 300, 300, 320), width=2),
+              ed.make("pen", points=[(60, 340), (90, 370), (130, 345)], width=2),
+              ed.make("stamp", rect=(300, 350, 400, 450), image=str(d / "st.png"), aspect=1.0)]}
+    out = ed.save_with_annotations(src, an, d / "out.pdf")
+    assert c.pdf_page_count(out) == 2
+    img = c.export_pages_as_images(out, [0], d / "chk", "PNG", 72)[0]
+    px = Image.open(img).convert("RGB").getpixel((100, 65))  # 형광펜 자리
+    assert px[2] < 200 and px[0] > 200, px
+print("편집 테스트 통과")

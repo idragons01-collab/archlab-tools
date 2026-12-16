@@ -20,10 +20,13 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from PIL import Image, ImageTk
 
 import converter as cv
+import dialogs
+import editor as E
+import printing
 import updater
 
 APP_NAME = "PDF·이미지 변환기"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -70,40 +73,58 @@ def pages_label(pages: list[int]) -> str:
 
 
 class Doc:
-    """열린 파일 하나 (PDF 또는 이미지)."""
+    """열린 파일 하나 (PDF 또는 이미지). 이미지는 보기·편집용 임시 PDF를 함께 만든다."""
 
     def __init__(self, path: str, password: str | None = None):
+        import tempfile
         self.path = Path(path)
         self.password = password
         self.is_pdf = cv.is_pdf(path)
-        self.pdf = None
-        self.frames: list[Image.Image] = []
+        self.annots: dict[int, list[dict]] = {}
+        self.undo: list[dict] = []
+        self.redo: list[dict] = []
+        self.dirty = False
         if self.is_pdf:
-            self.pdf = cv.open_pdf(path, password)
-            with cv.PDFIUM_LOCK:
-                self.count = len(self.pdf)
+            self.src_pdf = self.path
+            self.src_pwd = password
         else:
-            self.frames = cv._load_frames(self.path)
-            self.count = len(self.frames)
+            tmp = Path(tempfile.mkdtemp(prefix="pdfimg_")) / f"{self.path.stem}.pdf"
+            cv._frames_to_pdf(cv._load_frames(self.path), tmp)
+            self.src_pdf, self.src_pwd = tmp, None
+        self.pdf = cv.open_pdf(self.src_pdf, self.src_pwd)
+        with cv.PDFIUM_LOCK:
+            self.count = len(self.pdf)
+        self._sizes: dict[int, tuple[float, float]] = {}
 
     def page_size(self, idx: int) -> tuple[float, float]:
-        if self.is_pdf:
+        if idx not in self._sizes:
             with cv.PDFIUM_LOCK:
-                return tuple(self.pdf[idx].get_size())  # pt
-        im = self.frames[idx]
-        return float(im.width), float(im.height)
+                self._sizes[idx] = tuple(self.pdf[idx].get_size())  # pt
+        return self._sizes[idx]
 
-    def render(self, idx: int, max_w: int, max_h: int) -> Image.Image:
+    def render_base(self, idx: int, scale: float) -> Image.Image:
+        with cv.PDFIUM_LOCK:
+            page = self.pdf[idx]
+            img = page.render(scale=scale, fill_color=(255, 255, 255, 255)).to_pil()
+            page.close()
+        return img.convert("RGB")
+
+    def render(self, idx: int, max_w: int, max_h: int, with_annots=True) -> Image.Image:
         w, h = self.page_size(idx)
-        ratio = min(max_w / w, max_h / h)
-        if self.is_pdf:
-            with cv.PDFIUM_LOCK:
-                page = self.pdf[idx]
-                img = page.render(scale=ratio, fill_color=(255, 255, 255, 255)).to_pil()
-                page.close()
-            return img
-        im = cv._to_rgb(self.frames[idx])
-        return im.resize((max(1, int(w * ratio)), max(1, int(h * ratio))), Image.LANCZOS)
+        scale = min(max_w / w, max_h / h)
+        img = self.render_base(idx, scale)
+        if with_annots and self.annots.get(idx):
+            img = E.draw_overlay(img, self.annots[idx], scale)
+        return img
+
+    def has_edits(self) -> bool:
+        return any(self.annots.values())
+
+    def push_undo(self):
+        self.undo.append(E.snapshot(self.annots))
+        del self.undo[:-100]
+        self.redo.clear()
+        self.dirty = True
 
     def close(self):
         if self.pdf is not None:
@@ -114,6 +135,21 @@ class Doc:
     @property
     def kind(self):
         return "PDF" if self.is_pdf else "이미지"
+
+
+EDIT_TOOLS = [
+    # (키, 아이콘, 이름, 설명)
+    ("select", "👆", "선택", "이동·크기\nDel 삭제"),
+    ("text", "T", "글자 넣기", "클릭해서\n입력"),
+    ("retext", "✎", "글씨 수정", "덮고 새로\n쓰기"),
+    ("whiteout", "▭", "지우기", "흰색으로\n가리기"),
+    ("highlight", "🖍", "형광펜", "끌어서\n칠하기"),
+    ("underline", "U̲", "밑줄", "끌어서\n긋기"),
+    ("strike", "S̶", "중간선", "가운데\n줄 긋기"),
+    ("pen", "✒", "펜", "자유롭게\n그리기"),
+    ("stamp", "🖋", "서명·도장", "서명 추가\n도장 찍기"),
+]
+TOOL_CURSOR = {"select": "arrow", "text": "xterm", "pen": "pencil", "stamp": "hand2"}
 
 
 class App(_BaseTk):
@@ -154,6 +190,17 @@ class App(_BaseTk):
         self.q: queue.Queue = queue.Queue()
         self.busy = False
         self.action_buttons: list[ttk.Button] = []
+        self.tool = "select"
+        self.tool_btns: dict[str, tk.Widget] = {}
+        self.sel_annot: dict | None = None
+        self.pending_stamp: Path | None = None
+        self._drag = None
+        self._base_cache = (None, None)
+        self._scale = 1.0
+        self._origin = (0.0, 0.0)
+        self.pen_color = "#d0201b"
+        self.hl_color = "#ffe600"
+        self.protocol("WM_DELETE_WINDOW", self.on_close)
 
         self._build_toolbar()
         self._build_body()
@@ -198,26 +245,35 @@ class App(_BaseTk):
         pw.pack(fill="both", expand=True, padx=8)
 
         # ---- 왼쪽: 파일 목록 + 썸네일 ----
-        left = ttk.Frame(pw)
+        # 위(열린 파일)와 아래(페이지) 사이 경계를 끌어 크기를 조절한다
+        left = ttk.PanedWindow(pw, orient="vertical")
         pw.add(left, weight=0)
-        ttk.Label(left, text="열린 파일", style="Head.TLabel").pack(anchor="w")
-        flf = ttk.Frame(left)
-        flf.pack(fill="x")
+        top = ttk.Frame(left)
+        left.add(top, weight=0)
+        hdr = ttk.Frame(top)
+        hdr.pack(fill="x")
+        ttk.Label(hdr, text="열린 파일", style="Head.TLabel").pack(side="left")
+        ttk.Label(hdr, text="아래 경계선을 끌어 크기 조절", style="Sub.TLabel",
+                  font=("Malgun Gothic", 8)).pack(side="right")
+        flf = ttk.Frame(top)
+        flf.pack(fill="both", expand=True)
         self.file_lb = tk.Listbox(flf, height=7, width=30, selectmode="extended", activestyle="none",
                                   exportselection=False)
         fsb = ttk.Scrollbar(flf, orient="vertical", command=self.file_lb.yview)
         self.file_lb.configure(yscrollcommand=fsb.set)
-        self.file_lb.pack(side="left", fill="x", expand=True)
+        self.file_lb.pack(side="left", fill="both", expand=True)
         fsb.pack(side="left", fill="y")
         self.file_lb.bind("<<ListboxSelect>>", self._on_file_select)
-        fb = ttk.Frame(left)
+        fb = ttk.Frame(top)
         fb.pack(fill="x", pady=(3, 6))
         for t, c in [("▲", lambda: self.move_file(-1)), ("▼", lambda: self.move_file(1)),
                      ("닫기", self.close_selected_files), ("모두 닫기", self.close_all)]:
             ttk.Button(fb, text=t, command=c, width=(3 if len(t) == 1 else 8)).pack(side="left", padx=(0, 2))
 
-        ttk.Label(left, text="페이지  (클릭 · Ctrl/Shift로 여러 쪽)", style="Head.TLabel").pack(anchor="w")
-        tf = ttk.Frame(left)
+        bottom = ttk.Frame(left)
+        left.add(bottom, weight=1)
+        ttk.Label(bottom, text="페이지  (클릭 · Ctrl/Shift로 여러 쪽)", style="Head.TLabel").pack(anchor="w")
+        tf = ttk.Frame(bottom)
         tf.pack(fill="both", expand=True)
         self.thumb_cv = tk.Canvas(tf, width=THUMB_W + 40, bg="#e9ecf1", highlightthickness=0)
         tsb = ttk.Scrollbar(tf, orient="vertical", command=self.thumb_cv.yview)
@@ -234,6 +290,7 @@ class App(_BaseTk):
         pw.add(mid, weight=1)
         self.prev_title = ttk.Label(mid, text="미리보기", style="Head.TLabel")
         self.prev_title.pack(anchor="w")
+        self._build_edit_bar(mid)
         pf = ttk.Frame(mid)
         pf.pack(fill="both", expand=True)
         self.prev_cv = tk.Canvas(pf, bg="#5b6270", highlightthickness=0)
@@ -249,13 +306,20 @@ class App(_BaseTk):
         self.prev_cv.bind("<MouseWheel>", self._on_preview_wheel)
         self.prev_cv.bind("<Button-4>", lambda e: self.goto(self.cur_page - 1))
         self.prev_cv.bind("<Button-5>", lambda e: self.goto(self.cur_page + 1))
-        self.prev_cv.bind("<ButtonPress-1>", lambda e: self.prev_cv.scan_mark(e.x, e.y))
-        self.prev_cv.bind("<B1-Motion>", lambda e: self.prev_cv.scan_dragto(e.x, e.y, gain=1))
+        self.prev_cv.bind("<ButtonPress-1>", self._p_down)
+        self.prev_cv.bind("<B1-Motion>", self._p_move)
+        self.prev_cv.bind("<ButtonRelease-1>", self._p_up)
+        self.prev_cv.bind("<Double-Button-1>", self._p_double)
+        self.prev_cv.bind("<ButtonPress-2>", lambda e: self.prev_cv.scan_mark(e.x, e.y))
+        self.prev_cv.bind("<B2-Motion>", lambda e: self.prev_cv.scan_dragto(e.x, e.y, gain=1))
+        self.prev_cv.bind("<ButtonPress-3>", lambda e: self.prev_cv.scan_mark(e.x, e.y))
+        self.prev_cv.bind("<B3-Motion>", lambda e: self.prev_cv.scan_dragto(e.x, e.y, gain=1))
 
         # ---- 오른쪽: 기능 ----
         right = ttk.Frame(pw, width=350)
         pw.add(right, weight=0)
         self._build_actions(right)
+        self.set_tool("select")
 
     def _act_btn(self, parent, text, cmd):
         b = ttk.Button(parent, text=text, style="Act.TButton", command=cmd)
@@ -399,12 +463,18 @@ class App(_BaseTk):
         self.bind("<Next>", lambda e: self.goto(self.cur_page + 1))
         for key, step in (("<Left>", -1), ("<Up>", -1), ("<Right>", 1), ("<Down>", 1)):
             self.bind(key, lambda e, s=step: self._key_nav(e, s))
+        self.bind("<Delete>", self.delete_selected)
+        self.bind("<Control-z>", self.undo)
+        self.bind("<Control-y>", self.redo)
+        self.bind("<Escape>", lambda e: self.set_tool("select"))
+        self.bind("<Control-p>", lambda e: self.print_doc())
+        self.bind("<Control-s>", lambda e: self.save_edits())
         self.bind("<Home>", lambda e: self._key_nav(e, -10 ** 6))
         self.bind("<End>", lambda e: self._key_nav(e, 10 ** 6))
 
     @staticmethod
     def _typing(widget) -> bool:
-        return isinstance(widget, (tk.Entry, ttk.Entry, ttk.Spinbox, ttk.Combobox, tk.Listbox))
+        return widget is not None and isinstance(widget, (tk.Entry, ttk.Entry, ttk.Spinbox, ttk.Combobox, tk.Listbox))
 
     def _ctrl_a(self, event):
         if self._typing(event.widget):
@@ -490,7 +560,8 @@ class App(_BaseTk):
     def _refresh_file_list(self, select: list[int] | None = None):
         self.file_lb.delete(0, "end")
         for i, d in enumerate(self.docs, 1):
-            self.file_lb.insert("end", f"{i}. [{d.kind}] {d.path.name}  ({d.count}쪽)")
+            mark = " ✎" if d.has_edits() else ""
+            self.file_lb.insert("end", f"{i}. [{d.kind}] {d.path.name}  ({d.count}쪽){mark}")
         if select is None and self.cur in self.docs:
             select = [self.docs.index(self.cur)]
         for i in select or []:
@@ -531,6 +602,8 @@ class App(_BaseTk):
 
     # ================= 미리보기 =================
     def show_doc(self, doc: Doc | None, refresh_list=True):
+        self.sel_annot = None
+        self._base_cache = (None, None)
         self.cur = doc
         self.cur_page = 0
         self.selected = {0} if doc else set()
@@ -580,7 +653,7 @@ class App(_BaseTk):
         doc = self._thumb_doc
         if doc is not self.cur or not self._thumb_queue:
             return
-        if self.busy and doc.is_pdf:  # 변환 중에는 잠시 멈춤
+        if self.busy:  # 변환 중에는 잠시 멈춤
             self.thumb_job = self.after(300, self._render_next_thumb)
             return
         # 화면에 보이는 페이지부터 먼저 그린다
@@ -593,7 +666,7 @@ class App(_BaseTk):
             y0, _, x, th = self._thumb_layout[pick]
             ph = ImageTk.PhotoImage(doc.render(pick, THUMB_W, th))
             self.thumb_imgs[pick] = ph
-            self.thumb_cv.create_image(x, y0, image=ph, anchor="nw")
+            self.thumb_cv.create_image(x, y0, image=ph, anchor="nw", tags=(f"img{pick}",))
         except Exception:
             pass
         self.thumb_job = self.after(5, self._render_next_thumb)
@@ -636,6 +709,7 @@ class App(_BaseTk):
     def goto(self, idx, extend=False):
         if not self.cur:
             return
+        self.sel_annot = None
         idx = max(0, min(self.cur.count - 1, idx))
         self.cur_page = idx
         if extend:
@@ -687,29 +761,508 @@ class App(_BaseTk):
         if not doc:
             c.create_text(W / 2, H / 2, fill="#e6e9ef", justify="center", font=("Malgun Gothic", 14),
                           text="PDF나 이미지 파일을 여기에 끌어다 놓거나\n위의 [📂 파일 열기]를 누르세요\n\n"
-                               "왼쪽에서 페이지를 고르고, 오른쪽 단추로 변환·추출합니다")
+                               "왼쪽에서 페이지를 고르고, 오른쪽 단추로 변환·추출합니다\n"
+                               "위쪽 편집 단추로 글자·형광펜·서명을 넣을 수 있습니다")
             c.configure(scrollregion=(0, 0, W, H))
             self.prev_title.configure(text="미리보기")
             return
-        if self.busy and doc.is_pdf:
+        if self.busy:
             c.create_text(W / 2, H / 2, fill="#e6e9ef", text="작업 중입니다… 끝나면 미리보기가 다시 나옵니다")
             return
         pad = 16
-        bw, bh = (W - 2 * pad) * self.zoom, (H - 2 * pad) * self.zoom
+        w, h = doc.page_size(self.cur_page)
+        scale = min((W - 2 * pad) * self.zoom / w, (H - 2 * pad) * self.zoom / h)
+        key = (id(doc), self.cur_page, round(scale, 4))
         try:
-            img = doc.render(self.cur_page, int(bw), int(bh))
+            if self._base_cache[0] != key:
+                self._base_cache = (key, doc.render_base(self.cur_page, scale))
+            img = self._base_cache[1]
+            if doc.annots.get(self.cur_page):
+                img = E.draw_overlay(img, doc.annots[self.cur_page], scale)
         except Exception as e:  # noqa: BLE001
             c.create_text(W / 2, H / 2, fill="white", text=f"미리보기를 만들 수 없습니다\n{e}")
             return
         self.preview_img = ImageTk.PhotoImage(img)
         cw, ch = max(W, img.width + 2 * pad), max(H, img.height + 2 * pad)
         x, y = (cw - img.width) / 2, (ch - img.height) / 2
+        self._scale, self._origin = scale, (x, y)
         c.create_rectangle(x + 4, y + 4, x + img.width + 4, y + img.height + 4, fill="#3b404a", outline="")
         c.create_image(x, y, image=self.preview_img, anchor="nw")
         c.configure(scrollregion=(0, 0, cw, ch))
-        w, h = doc.page_size(self.cur_page)
-        size = f"{w / 72 * 25.4:.0f}×{h / 72 * 25.4:.0f} mm" if doc.is_pdf else f"{int(w)}×{int(h)} px"
-        self.prev_title.configure(text=f"미리보기 · {doc.path.name} · {self.cur_page + 1}쪽 · {size}")
+        self._draw_selection()
+        size = f"{w / 72 * 25.4:.0f}×{h / 72 * 25.4:.0f} mm"
+        edited = " · ✎편집 중" if doc.has_edits() else ""
+        self.prev_title.configure(text=f"미리보기 · {doc.path.name} · {self.cur_page + 1}쪽 · {size}{edited}")
+
+    # ================= 편집 =================
+    def _build_edit_bar(self, parent):
+        # 창 폭에 따라 단추가 다음 줄로 넘어가도록 배치한다
+        bar = ttk.Frame(parent, padding=(0, 4, 0, 2))
+        bar.pack(fill="x")
+        style = ttk.Style(self)
+        style.configure("Tool.TButton", font=("Segoe UI Symbol", 13), padding=(2, 0))
+        style.configure("ToolOn.TButton", font=("Segoe UI Symbol", 13, "bold"), padding=(2, 0),
+                        foreground=ACCENT)
+        style.configure("Cap.TLabel", font=("Malgun Gothic", 8), foreground="#555")
+        cells: list[tuple[ttk.Frame, bool]] = []
+
+        def cell(key, icon, name, tip, cmd, gap=False):
+            f = ttk.Frame(bar, width=72, height=84)
+            f.pack_propagate(False)
+            b = ttk.Button(f, text=icon, width=4, style="Tool.TButton", command=cmd)
+            b.pack()
+            ttk.Label(f, text=name, style="Cap.TLabel", font=("Malgun Gothic", 8, "bold"),
+                      anchor="center").pack(fill="x")
+            ttk.Label(f, text=tip, style="Cap.TLabel", justify="center", anchor="center").pack(fill="x")
+            if key:
+                self.tool_btns[key] = b
+            cells.append((f, gap))
+            return b
+
+        for key, icon, name, tip in EDIT_TOOLS:
+            cell(key, icon, name, tip, lambda k=key: self.set_tool(k))
+        cell(None, "↶", "실행 취소", "Ctrl+Z", self.undo, gap=True)
+        cell(None, "↷", "다시 실행", "Ctrl+Y", self.redo)
+        cell(None, "🗑", "편집 비우기", "이 쪽\n모두 지움", self.clear_page_edits)
+        b = cell(None, "💾", "편집 저장", "새 PDF로\n저장", self.save_edits, gap=True)
+        self.action_buttons.append(b)
+        b = cell(None, "🖨", "인쇄", "프린터로\n출력", self.print_doc)
+        self.action_buttons.append(b)
+
+        def reflow(_e=None):
+            width = max(bar.winfo_width(), 200)
+            x = y = 0
+            row_h = 86
+            for f, gap in cells:
+                w = 74 + (10 if gap else 0)
+                if x + w > width and x > 0:
+                    x, y = 0, y + row_h
+                    gap = False
+                f.place(x=x + (10 if gap else 0), y=y)
+                x += w
+            bar.configure(height=y + row_h)
+        bar.bind("<Configure>", reflow)
+        self.after(50, reflow)
+
+        opt = ttk.Frame(parent)
+        opt.pack(fill="x", pady=(0, 4))
+        ttk.Label(opt, text="펜·글자 색", style="Cap.TLabel").pack(side="left")
+        self.pen_sw = tk.Label(opt, width=2, bg=self.pen_color, relief="solid", bd=1, cursor="hand2")
+        self.pen_sw.pack(side="left", padx=(3, 10))
+        self.pen_sw.bind("<Button-1>", lambda e: self._pick_color("pen"))
+        ttk.Label(opt, text="형광펜 색", style="Cap.TLabel").pack(side="left")
+        self.hl_sw = tk.Label(opt, width=2, bg=self.hl_color, relief="solid", bd=1, cursor="hand2")
+        self.hl_sw.pack(side="left", padx=(3, 10))
+        self.hl_sw.bind("<Button-1>", lambda e: self._pick_color("hl"))
+        ttk.Label(opt, text="선 굵기(pt)", style="Cap.TLabel").pack(side="left")
+        self.line_w = tk.StringVar(value="1.5")
+        ttk.Spinbox(opt, from_=0.5, to=10, increment=0.5, textvariable=self.line_w, width=4).pack(side="left", padx=(3, 10))
+        ttk.Label(opt, text="글자 크기(pt)", style="Cap.TLabel").pack(side="left")
+        self.font_size = tk.StringVar(value="12")
+        ttk.Spinbox(opt, from_=4, to=200, textvariable=self.font_size, width=4).pack(side="left", padx=(3, 10))
+        self.tool_hint = ttk.Label(parent, text="", style="Cap.TLabel", foreground=ACCENT)
+        self.tool_hint.pack(fill="x", pady=(0, 3))
+
+    def _pick_color(self, which):
+        from tkinter import colorchooser
+        cur = self.pen_color if which == "pen" else self.hl_color
+        c = colorchooser.askcolor(cur, parent=self)[1]
+        if not c:
+            return
+        if which == "pen":
+            self.pen_color = c
+            self.pen_sw.configure(bg=c)
+        else:
+            self.hl_color = c
+            self.hl_sw.configure(bg=c)
+        a = self.sel_annot
+        if a and self.cur:  # 고른 편집 항목 색도 바꾼다
+            if (which == "hl") == (a["kind"] == "highlight") and a["kind"] not in ("whiteout", "stamp"):
+                self.cur.push_undo()
+                a["color"] = c
+                self.sel_annot = a
+                self._after_edit()
+
+    def _num(self, var, default):
+        try:
+            return max(0.1, float(var.get()))
+        except ValueError:
+            return default
+
+    HINTS = {
+        "select": "편집한 것을 클릭해 옮기거나, 파란 네모(오른쪽 아래)를 끌어 크기 조절. 두 번 클릭하면 글자 고치기.",
+        "text": "글자를 넣을 곳을 클릭하세요.",
+        "retext": "고칠 글씨 위를 끌어서 덮으면, 새 글씨를 입력합니다.",
+        "whiteout": "지울 부분을 끌어서 흰색으로 가립니다.",
+        "highlight": "칠할 글씨 위를 끌어 주세요.",
+        "underline": "밑줄 그을 글씨 위를 왼쪽에서 오른쪽으로 끌어 주세요.",
+        "strike": "가운데 줄을 그을 글씨 위를 끌어 주세요.",
+        "pen": "마우스를 누른 채로 그립니다.",
+        "stamp": "넣을 곳을 클릭하세요. (다른 서명은 [서명·도장]을 다시 누르세요)",
+    }
+
+    def set_tool(self, key):
+        if key == "stamp":
+            p = dialogs.SignatureManager(self).show()
+            if not p:
+                key = "select"
+            else:
+                self.pending_stamp = Path(p)
+        self.tool = key
+        for k, b in self.tool_btns.items():
+            b.configure(style="ToolOn.TButton" if k == key else "Tool.TButton")
+        cursor = TOOL_CURSOR.get(key, "crosshair")
+        self.prev_cv.configure(cursor=cursor)
+        self.tool_hint.configure(text=self.HINTS.get(key, ""))
+        if key != "select":
+            self.sel_annot = None
+            self._draw_selection()
+
+    # 좌표 변환
+    def _to_pt(self, e):
+        cx, cy = self.prev_cv.canvasx(e.x), self.prev_cv.canvasy(e.y)
+        ox, oy = self._origin
+        return (cx - ox) / self._scale, (cy - oy) / self._scale
+
+    def _to_cv(self, x, y):
+        ox, oy = self._origin
+        return ox + x * self._scale, oy + y * self._scale
+
+    def _page_annots(self):
+        if not self.cur:
+            return []
+        return self.cur.annots.setdefault(self.cur_page, [])
+
+    def _hit(self, x, y):
+        tol = 4 / self._scale
+        for a in reversed(self._page_annots()):
+            x0, y0, x1, y1 = E.bbox(a)
+            if x0 - tol <= x <= x1 + tol and y0 - tol <= y <= y1 + tol:
+                return a
+        return None
+
+    def _on_handle(self, x, y):
+        a = self.sel_annot
+        if not a:
+            return False
+        _, _, x1, y1 = E.bbox(a)
+        tol = 7 / self._scale
+        return abs(x - x1) <= tol and abs(y - y1) <= tol
+
+    def _draw_selection(self):
+        c = self.prev_cv
+        c.delete("sel")
+        a = self.sel_annot
+        if not a or not self.cur or a not in self.cur.annots.get(self.cur_page, []):
+            return
+        x0, y0, x1, y1 = E.bbox(a)
+        X0, Y0 = self._to_cv(x0, y0)
+        X1, Y1 = self._to_cv(x1, y1)
+        c.create_rectangle(X0 - 2, Y0 - 2, X1 + 2, Y1 + 2, outline="#1f8ef1", dash=(4, 3), width=1.5, tags="sel")
+        c.create_rectangle(X1 - 5, Y1 - 5, X1 + 5, Y1 + 5, fill="#1f8ef1", outline="white", tags="sel")
+
+    def _p_down(self, e):
+        self.prev_cv.focus_set()
+        if not self.cur:
+            return
+        x, y = self._to_pt(e)
+        t = self.tool
+        if t == "select":
+            if self._on_handle(x, y):
+                self.cur.push_undo()
+                self._drag = ("resize", self.sel_annot)
+                return
+            a = self._hit(x, y)
+            self.sel_annot = a
+            self._draw_selection()
+            if a:
+                self.cur.push_undo()
+                self._drag = ("move", a, x, y, False)
+            else:
+                self.prev_cv.scan_mark(e.x, e.y)
+                self._drag = ("pan",)
+        elif t in E.TOOLS_BOX:
+            self._drag = ("box", x, y)
+        elif t == "pen":
+            self._drag = ("pen", [(x, y)])
+        elif t == "text":
+            res = dialogs.TextDialog(self, "글자 넣기", size=self._num(self.font_size, 12), color=self.pen_color).show()
+            if res:
+                text, size, color = res
+                self.cur.push_undo()
+                a = E.make("text", x=x, y=y - size * 0.6, text=text, size=size, color=color)
+                self._page_annots().append(a)
+                self.sel_annot = a
+                self._after_edit()
+        elif t == "stamp" and self.pending_stamp:
+            try:
+                im = E.load_stamp(str(self.pending_stamp))
+            except Exception as ex:  # noqa: BLE001
+                messagebox.showerror(APP_NAME, f"서명 그림을 열 수 없습니다.\n{ex}")
+                return
+            aspect = im.width / max(1, im.height)
+            w = 30 / 25.4 * 72 if aspect <= 1.6 else 50 / 25.4 * 72  # 도장 30mm, 가로 서명 50mm
+            h = w / aspect
+            self.cur.push_undo()
+            a = E.make("stamp", rect=(x - w / 2, y - h / 2, x + w / 2, y + h / 2),
+                       image=str(self.pending_stamp), aspect=aspect)
+            self._page_annots().append(a)
+            self.sel_annot = a
+            self.tool = "select"
+            for k, b in self.tool_btns.items():
+                b.configure(style="ToolOn.TButton" if k == "select" else "Tool.TButton")
+            self.prev_cv.configure(cursor="arrow")
+            self.tool_hint.configure(text="서명·도장을 넣었습니다. 끌어서 옮기고, 파란 네모로 크기를 조절하세요.")
+            self._after_edit()
+
+    def _p_move(self, e):
+        d = self._drag
+        if not d or not self.cur:
+            return
+        x, y = self._to_pt(e)
+        c = self.prev_cv
+        if d[0] == "pan":
+            c.scan_dragto(e.x, e.y, gain=1)
+        elif d[0] == "move":
+            _, a, lx, ly, _moved = d
+            E.move(a, x - lx, y - ly)
+            self._drag = ("move", a, x, y, True)
+            self._schedule_light()
+        elif d[0] == "resize":
+            E.resize(d[1], x, y)
+            self._schedule_light()
+        elif d[0] == "box":
+            c.delete("tmp")
+            X0, Y0 = self._to_cv(d[1], d[2])
+            X1, Y1 = self._to_cv(x, y)
+            col = {"highlight": self.hl_color, "underline": self.pen_color, "strike": self.pen_color}.get(self.tool, "#333")
+            c.create_rectangle(X0, Y0, X1, Y1, outline=col, dash=(4, 2), width=2, tags="tmp")
+        elif d[0] == "pen":
+            pts = d[1]
+            lx, ly = self._to_cv(*pts[-1])
+            X, Y = self._to_cv(x, y)
+            w = max(1, self._num(self.line_w, 1.5) * self._scale)
+            c.create_line(lx, ly, X, Y, fill=self.pen_color, width=w, capstyle="round", tags="tmp")
+            pts.append((x, y))
+
+    def _schedule_light(self):
+        """끌기 중에는 가볍게(기본 그림 캐시 + 주석만) 다시 그린다."""
+        if self._preview_job:
+            return
+        self._preview_job = self.after(30, self._render_preview)
+
+    def _p_up(self, e):
+        d, self._drag = self._drag, None
+        if not d or not self.cur:
+            return
+        self.prev_cv.delete("tmp")
+        x, y = self._to_pt(e)
+        if d[0] == "move":
+            if not d[4]:  # 움직이지 않았으면 되돌리기 기록 취소
+                self.cur.undo.pop()
+            self._after_edit()
+        elif d[0] == "resize":
+            self._after_edit()
+        elif d[0] == "box":
+            x0, y0, x1, y1 = E.norm_rect((d[1], d[2], x, y))
+            if (x1 - x0) < 3 or (y1 - y0) < 2:
+                return
+            t = self.tool
+            lw = self._num(self.line_w, 1.5)
+            if t == "retext":
+                res = dialogs.TextDialog(self, "글씨 수정 (덮어쓰기)", color=self.pen_color, show_size=False).show()
+                if not res:
+                    return
+                a = E.make("retext", rect=(x0, y0, x1, y1), text=res[0], color=res[2])
+            elif t == "whiteout":
+                a = E.make("whiteout", rect=(x0, y0, x1, y1))
+            elif t == "highlight":
+                a = E.make("highlight", rect=(x0, y0, x1, y1), color=self.hl_color, alpha=0.35)
+            else:
+                a = E.make(t, rect=(x0, y0, x1, y1), color=self.pen_color, width=lw)
+            self.cur.push_undo()
+            self._page_annots().append(a)
+            self._after_edit()
+        elif d[0] == "pen":
+            pts = d[1]
+            if len(pts) >= 2:
+                self.cur.push_undo()
+                self._page_annots().append(E.make("pen", points=pts, color=self.pen_color,
+                                                  width=self._num(self.line_w, 1.5)))
+                self._after_edit()
+
+    def _p_double(self, e):
+        if self.tool != "select" or not self.cur:
+            return
+        x, y = self._to_pt(e)
+        a = self._hit(x, y)
+        if not a or a["kind"] not in ("text", "retext"):
+            return
+        self._drag = None
+        res = dialogs.TextDialog(self, "글자 고치기", text=a.get("text", ""), size=a.get("size", 12),
+                                 color=a.get("color", "#000000"), show_size=a["kind"] == "text").show()
+        if res:
+            self.cur.push_undo()
+            a["text"], a["color"] = res[0], res[2]
+            if a["kind"] == "text":
+                a["size"] = res[1]
+            self.sel_annot = a
+            self._after_edit()
+
+    def delete_selected(self, _e=None):
+        if self._typing(_e.widget if _e else None):
+            return
+        a = self.sel_annot
+        if a and self.cur and a in self._page_annots():
+            self.cur.push_undo()
+            self._page_annots().remove(a)
+            self.sel_annot = None
+            self._after_edit()
+
+    def undo(self, _e=None):
+        doc = self.cur
+        if _e is not None and self._typing(_e.widget):
+            return
+        if doc and doc.undo:
+            doc.redo.append(E.snapshot(doc.annots))
+            doc.annots = doc.undo.pop()
+            doc.dirty = True
+            self.sel_annot = None
+            self._after_edit(all_thumbs=True)
+
+    def redo(self, _e=None):
+        doc = self.cur
+        if _e is not None and self._typing(_e.widget):
+            return
+        if doc and doc.redo:
+            doc.undo.append(E.snapshot(doc.annots))
+            doc.annots = doc.redo.pop()
+            doc.dirty = True
+            self.sel_annot = None
+            self._after_edit(all_thumbs=True)
+
+    def clear_page_edits(self):
+        if self.cur and self._page_annots():
+            if messagebox.askyesno(APP_NAME, f"{self.cur_page + 1}쪽의 편집 내용을 모두 지울까요?\n(실행 취소로 되돌릴 수 있습니다)"):
+                self.cur.push_undo()
+                self.cur.annots[self.cur_page] = []
+                self.sel_annot = None
+                self._after_edit()
+
+    def _after_edit(self, all_thumbs=False):
+        self._schedule_preview()
+        self._update_thumb(None if all_thumbs else self.cur_page)
+        self._refresh_file_list()
+
+    def _update_thumb(self, idx=None):
+        doc = self.cur
+        if not doc:
+            return
+        pages = range(doc.count) if idx is None else [idx]
+        for i in pages:
+            if i >= len(self._thumb_layout):
+                continue
+            y0, _, x, th = self._thumb_layout[i]
+            try:
+                ph = ImageTk.PhotoImage(doc.render(i, THUMB_W, th))
+            except Exception:
+                continue
+            self.thumb_imgs[i] = ph
+            self.thumb_cv.delete(f"img{i}")
+            self.thumb_cv.create_image(x, y0, image=ph, anchor="nw", tags=(f"img{i}",))
+            if i in self._thumb_queue:
+                self._thumb_queue.remove(i)
+
+    def _edited_source(self, doc: Doc):
+        """편집 내용이 있으면 반영한 임시 PDF, 없으면 원본 파일. (작업 스레드에서 호출)"""
+        if doc.has_edits():
+            return E.flatten_to_temp(doc.src_pdf, E.snapshot(doc.annots), doc.src_pwd), None
+        return doc.path, doc.password
+
+    def save_edits(self):
+        doc = self.cur
+        if not doc:
+            messagebox.showinfo(APP_NAME, "먼저 파일을 열어 주세요.")
+            return
+        if not doc.has_edits():
+            messagebox.showinfo(APP_NAME, "저장할 편집 내용이 없습니다.\n위쪽 편집 단추로 글자·형광펜·서명 등을 넣어 보세요.")
+            return
+        base = self._out_base(doc)
+        if base is None:
+            return
+        target = filedialog.asksaveasfilename(
+            title="편집한 PDF 저장", defaultextension=".pdf", filetypes=[("PDF 파일", "*.pdf")],
+            initialdir=str(base), initialfile=f"{doc.path.stem}_편집.pdf")
+        if not target:
+            return
+        target = Path(target)
+        if os.path.normcase(str(target)) in {os.path.normcase(str(d.path)) for d in self.docs}:
+            messagebox.showwarning(APP_NAME, "열려 있는 파일과 다른 이름으로 저장하세요.\n(원본은 그대로 두는 것이 안전합니다)")
+            return
+        annots = E.snapshot(doc.annots)
+
+        def job():
+            E.save_with_annotations(doc.src_pdf, annots, target, doc.src_pwd)
+            return f"편집한 PDF를 {target.name} 로 저장했습니다.", target.parent
+
+        def after():
+            doc.dirty = False
+            self._refresh_file_list()
+        self._start(job, after)
+
+    def print_doc(self):
+        doc = self.cur
+        if not doc:
+            messagebox.showinfo(APP_NAME, "먼저 파일을 열어 주세요.")
+            return
+        if not printing.available():
+            if sys.platform.startswith("win") and messagebox.askyesno(
+                    APP_NAME, "인쇄 모듈을 불러올 수 없습니다. 윈도우 기본 PDF 프로그램으로 인쇄할까요?"):
+                src, _ = self._edited_source(doc)
+                printing.print_with_default_app(src)
+            elif not sys.platform.startswith("win"):
+                messagebox.showinfo(APP_NAME, "인쇄는 윈도우에서만 지원합니다.")
+            return
+        try:
+            names, default = printing.printers()
+        except Exception as e:  # noqa: BLE001
+            messagebox.showerror(APP_NAME, f"프린터 목록을 가져오지 못했습니다.\n{e}")
+            return
+        if not names:
+            messagebox.showinfo(APP_NAME, "설치된 프린터가 없습니다.")
+            return
+
+        def props(name):
+            try:
+                printing.printer_properties(name, self.winfo_id())
+            except Exception as e:  # noqa: BLE001
+                messagebox.showwarning(APP_NAME, f"프린터 설정 창을 열지 못했습니다.\n{e}")
+        opts = dialogs.PrintDialog(self, names, default, doc.count, self.cur_page, sorted(self.selected) or [self.cur_page],
+                                   doc.has_edits(), props).show()
+        if not opts:
+            return
+        annots = E.snapshot(doc.annots)
+
+        def job():
+            if opts["edits"] and any(annots.values()):
+                src, pwd = E.flatten_to_temp(doc.src_pdf, annots, doc.src_pwd), None
+            else:
+                src, pwd = doc.src_pdf, doc.src_pwd
+            n = printing.print_pdf(src, opts["pages"], opts["printer"], opts["copies"], opts["fit"],
+                                   opts["gray"], pwd, doc.path.name, progress=self._report)
+            return f"{opts['printer']}(으)로 {n}쪽을 보냈습니다.", None
+        self._start(job)
+
+    def on_close(self):
+        dirty = [d for d in self.docs if d.dirty and d.has_edits()]
+        if dirty:
+            names = "\n".join(f"· {d.path.name}" for d in dirty[:5])
+            ans = messagebox.askyesnocancel(
+                APP_NAME, f"저장하지 않은 편집 내용이 있습니다.\n{names}\n\n저장하지 않고 닫을까요?\n"
+                          "(예: 닫기 · 아니요/취소: 돌아가서 [편집 저장])")
+            if not ans:
+                return
+        self.destroy()
 
     def _update_info(self):
         doc = self.cur
@@ -816,7 +1369,8 @@ class App(_BaseTk):
         fmt = self.fmt_var.get()
 
         def job():
-            saved = cv.export_pages_as_images(doc.path, pages, out, fmt, dpi, quality, doc.password,
+            src, pwd = self._edited_source(doc)
+            saved = cv.export_pages_as_images(src, pages, out, fmt, dpi, quality, pwd,
                                               progress=self._report)
             return f"이미지 {len(saved)}장을 저장했습니다.", out
         self._start(job)
@@ -836,7 +1390,8 @@ class App(_BaseTk):
         opts = self._paper_opts()
 
         def job():
-            cv.extract_pages_to_pdf(doc.path, pages, target, doc.password, **opts)
+            src, pwd = self._edited_source(doc)
+            cv.extract_pages_to_pdf(src, pages, target, pwd, **opts)
             return f"{len(pages)}쪽을 뽑아 {target.name} 로 저장했습니다.", target.parent
         self._start(job)
 
@@ -867,7 +1422,8 @@ class App(_BaseTk):
         opts = self._paper_opts()
 
         def job():
-            saved = cv.split_pages_to_pdfs(doc.path, groups, out, doc.password, progress=self._report, **opts)
+            src, pwd = self._edited_source(doc)
+            saved = cv.split_pages_to_pdfs(src, groups, out, pwd, progress=self._report, **opts)
             return f"PDF {len(saved)}개로 나눴습니다.", out
         self._start(job)
 
@@ -889,11 +1445,15 @@ class App(_BaseTk):
         if any(os.path.normcase(str(d.path)) == os.path.normcase(str(target)) for d in docs):
             messagebox.showwarning(APP_NAME, "합칠 원본 파일과 다른 이름으로 저장하세요.")
             return
-        paths = [d.path for d in docs]
-        pwds = {str(d.path): d.password for d in docs if d.password}
         opts = self._paper_opts()
 
         def job():
+            paths, pwds = [], {}
+            for d in docs:
+                src, pwd = self._edited_source(d)
+                paths.append(src)
+                if pwd:
+                    pwds[str(src)] = pwd
             cv.merge_files(paths, target, pwds, progress=self._report, **opts)
             n = cv.pdf_page_count(target)
             return f"파일 {len(paths)}개를 합쳐 {target.name} ({n}쪽)로 저장했습니다.", target.parent
@@ -965,11 +1525,11 @@ class App(_BaseTk):
             b.configure(state="disabled" if busy else "normal")
         self.configure(cursor="watch" if busy else "")
 
-    def _start(self, job):
+    def _start(self, job, after=None):
         def runner():
             try:
                 msg, folder = job()
-                self.q.put(("done", msg, folder))
+                self.q.put(("done", msg, folder, after))
             except Exception as e:  # noqa: BLE001
                 detail = "".join(traceback.format_exception_only(type(e), e)).strip()
                 self.q.put(("error", f"작업하지 못했습니다.\n\n{detail}"))
@@ -986,8 +1546,10 @@ class App(_BaseTk):
                     self.bar.configure(maximum=max(total, 1), value=done)
                     self.status.configure(text=msg)
                 elif item[0] == "done":
-                    _, msg, folder = item
+                    _, msg, folder, after = item
                     self._set_busy(False)
+                    if after:
+                        after()
                     self.bar.configure(value=self.bar["maximum"])
                     self.status.configure(text=msg)
                     self._schedule_preview()
@@ -1052,6 +1614,51 @@ def _selftest_body(out_file, files, log):
                 time.sleep(0.02)
             results.append("error" if app.status.cget("text").startswith("오류") else "done")
         made = sum(1 for _ in Path(tmp).rglob("*.*"))
+        # 편집: 미리보기에서 마우스로 형광펜·지우기·밑줄을 긋고, 글자·도장을 넣어 저장
+        app.show_doc(app.docs[0])
+        app.update()
+        app._render_preview()
+        c = app.prev_cv
+        ox, oy = app._origin
+        sc = app._scale
+        for tool in ("highlight", "whiteout", "underline", "strike", "pen"):
+            app.set_tool(tool)
+            y = 60 + 40 * ("highlight", "whiteout", "underline", "strike", "pen").index(tool)
+            X0, Y0, X1, Y1 = ox + 50 * sc, oy + y * sc, ox + 250 * sc, oy + (y + 20) * sc
+            c.event_generate("<ButtonPress-1>", x=int(X0), y=int(Y0))
+            c.event_generate("<B1-Motion>", x=int((X0 + X1) / 2), y=int(Y1))
+            c.event_generate("<B1-Motion>", x=int(X1), y=int(Y1))
+            c.event_generate("<ButtonRelease-1>", x=int(X1), y=int(Y1))
+            app.update()
+        stamp = E.make_text_stamp("시험", "원")
+        doc = app.docs[0]
+        doc.annots[0].append(E.make("text", x=60, y=300, text="글자 넣기 시험", size=14, color="#d0201b"))
+        doc.annots[0].append(E.make("retext", rect=(60, 330, 260, 350), text="수정한 글씨", color="#000000"))
+        doc.annots[0].append(E.make("stamp", rect=(300, 300, 380, 380), image=str(stamp), aspect=1.0))
+        # 선택 도구로 도장 옮기기
+        app.set_tool("select")
+        app._render_preview()
+        app.update()
+        ox, oy = app._origin
+        sc = app._scale
+        c.event_generate("<ButtonPress-1>", x=int(ox + 340 * sc), y=int(oy + 340 * sc))
+        c.event_generate("<B1-Motion>", x=int(ox + 360 * sc), y=int(oy + 360 * sc))
+        c.event_generate("<ButtonRelease-1>", x=int(ox + 360 * sc), y=int(oy + 360 * sc))
+        app.update()
+        moved = abs(doc.annots[0][-1]["rect"][0] - 320) < 2
+        kinds = sorted(a["kind"] for a in doc.annots[0])
+        out_pdf = Path(tmp) / "편집.pdf"
+        E.save_with_annotations(doc.src_pdf, doc.annots, out_pdf, doc.src_pwd)
+        app.undo()
+        stamp.unlink()
+        log.append(f"edit:{','.join(kinds)} moved={moved} saved={out_pdf.exists() and cv.pdf_page_count(out_pdf)}")
+        if printing.available():
+            try:
+                log.append(f"printers:{len(printing.printers()[0])}")
+            except Exception as e:  # noqa: BLE001
+                log.append(f"printers:error {e}")
+        else:
+            log.append("printers:unavailable")
     try:
         r = updater.check("0.0.1", timeout=10)
         upd = f"latest={r.version if r else 'none'}"

@@ -39,6 +39,7 @@ jobs:
           pyinstaller --noconfirm --windowed --name "PDF이미지변환기" `
             --icon pdf-image/app.ico --add-data "pdf-image/app.ico;." `
             --collect-all tkinterdnd2 --collect-all pypdfium2 --collect-all pypdfium2_raw `
+            --collect-submodules reportlab --hidden-import win32ui --hidden-import win32print `
             --paths pdf-image pdf-image/app.py
 
       - name: 실행 파일 자체 점검
@@ -58,6 +59,8 @@ jobs:
           Write-Host $r
           if ($r -notmatch "dnd=True") { throw "drag and drop not available: $r" }
           if ($r -notmatch "docs=2 thumbs=5 preview=True actions=done,done,done,done") { throw "selftest failed: $r" }
+          if ($r -notmatch "edit:highlight,pen,retext,stamp,strike,text,underline,whiteout moved=True saved=5") { throw "edit selftest failed: $r" }
+          if ($r -notmatch "printers:\d+") { throw "printing selftest failed: $r" }
 
       - name: 설치 프로그램 만들기 (Inno Setup)
         run: |
