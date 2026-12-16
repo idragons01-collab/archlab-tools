@@ -37,7 +37,7 @@ jobs:
       - name: 실행 파일 만들기 (PyInstaller)
         run: |
           pyinstaller --noconfirm --windowed --name "도장만들기" `
-            --icon stamp/app.ico --add-data "stamp/app.ico;." --add-data "stamp/fonts;fonts" `
+            --icon stamp/app.ico --add-data "stamp/app.ico;." --add-data "stamp/fonts;fonts" --add-data "stamp/assets;assets" `
             --collect-submodules reportlab --paths stamp stamp/app.py
 
       - name: 실행 파일 자체 점검

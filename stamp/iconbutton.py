@@ -1,0 +1,195 @@
+"""둥근 입체 단추 아이콘 (assets/icons 의 스프라이트를 잘라 쓴다)."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tkinter as tk
+
+from PIL import Image, ImageTk
+
+
+def _asset_dir() -> str:
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, "assets", "icons")
+
+
+class IconSet:
+    def __init__(self, root: tk.Misc):
+        d = _asset_dir()
+        with open(os.path.join(d, "index.json"), encoding="utf-8") as f:
+            self.idx = json.load(f)
+        try:
+            want = root.winfo_fpixels("1i") / 96.0
+        except Exception:
+            want = 1.0
+        self.scale = min(self.idx["scales"], key=lambda s: abs(s - want))
+        self.flat = Image.open(os.path.join(d, f"flat@{self.scale}.png")).convert("RGBA")
+        self.sheets = {k: Image.open(os.path.join(d, f"{k}@{self.scale}.png")).convert("RGBA")
+                       for k in ("round", "small", "square")}
+        self.cells = {"round": round(self.idx["cell"] * self.scale), "small": round(self.idx["small_cell"] * self.scale),
+                      "square": round(self.idx["square_cell"] * self.scale)}
+        mp = os.path.join(d, f"small_mask@{self.scale}.png")
+        self.mask = Image.open(mp).convert("RGBA") if os.path.exists(mp) else None
+        self.names = self.idx["names"]
+        self._cache: dict[tuple, ImageTk.PhotoImage] = {}
+        self.cell = round(self.idx["cell"] * self.scale)
+        self.fcell = round(self.idx["flat_cell"] * self.scale)
+
+    def get(self, name: str, variant: str, kind: str = "round") -> ImageTk.PhotoImage:
+        """kind: round(둥근), small(작은 둥근), square(모서리 둥근 사각)"""
+        key = (kind, name, variant)
+        if key not in self._cache:
+            r = self.names.index(name)
+            c = self.idx["variants"].index(variant)
+            n = self.cells[kind]
+            sheet = self.sheets[kind]
+            self._cache[key] = ImageTk.PhotoImage(sheet.crop((c * n, r * n, (c + 1) * n, (r + 1) * n)))
+        return self._cache[key]
+
+    def _crop(self, sheet, kind, name, variant):
+        r = self.names.index(name)
+        c = self.idx["variants"].index(variant)
+        n = self.cells[kind]
+        return sheet.crop((c * n, r * n, (c + 1) * n, (r + 1) * n))
+
+    def get_colored(self, name: str, variant: str, color: str, kind: str = "small") -> ImageTk.PhotoImage:
+        """아이콘 선을 color 로 칠한 작은 둥근 단추 (편집 도구의 현재 색 표시)."""
+        if self.mask is None or kind != "small" or "blank" not in self.names:
+            return self.get(name, variant, kind)
+        key = (kind, name, variant, color)
+        if key not in self._cache:
+            base = self._crop(self.sheets[kind], kind, "blank", variant)
+            a = self._crop(self.mask, kind, name, variant).getchannel("A")
+            rgb = tuple(int(color.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
+            if variant == "disabled":
+                a = a.point(lambda v: v * 45 // 100)
+            lay = Image.new("RGBA", base.size, rgb + (0,))
+            lay.putalpha(a)
+            # 아주 밝은 색(노랑 형광펜 등)은 밝은 단추 위에서 잘 보이도록 옅은 테두리
+            if sum(rgb) > 600:
+                from PIL import ImageFilter
+                edge = a.filter(ImageFilter.MaxFilter(3)).point(lambda v: v * 35 // 100)
+                shadow = Image.new("RGBA", base.size, (90, 90, 90, 0))
+                shadow.putalpha(edge)
+                base = Image.alpha_composite(base, shadow)
+            self._cache[key] = ImageTk.PhotoImage(Image.alpha_composite(base, lay))
+        return self._cache[key]
+
+    def flat_icon(self, name: str, color: str = "orange") -> ImageTk.PhotoImage:
+        key = ("f", name, color)
+        if key not in self._cache:
+            r = self.names.index(name)
+            c = self.idx["flat_variants"].index(color)
+            n = self.fcell
+            self._cache[key] = ImageTk.PhotoImage(self.flat.crop((c * n, r * n, (c + 1) * n, (r + 1) * n)))
+        return self._cache[key]
+
+
+class IconButton(tk.Label):
+    """둥근 입체 단추. color: 'gray'(보조) 또는 'orange'(주요). set_active(True)면 눌린 주황 모양."""
+
+    def __init__(self, master, icons: IconSet, name: str, command=None, color: str = "gray",
+                 bg: str | None = None, tooltip: str | None = None, kind: str = "round",
+                 long_press=None, long_ms: int = 500, long_runs: bool = True):
+        self._ib_icons, self._ib_name, self._ib_color = icons, name, color
+        self._ib_kind = kind
+        self._ib_long, self._ib_long_ms = long_press, long_ms
+        self._ib_long_runs = long_runs  # 길게 누를 때 단추 기능도 실행할지
+        self._ib_timer = None
+        self._ib_fired = False
+        self._ib_command = command
+        self._ib_tint = None  # 선 색 (편집 도구의 현재 색)
+        self._enabled, self._active, self._hover, self._down = True, False, False, False
+        super().__init__(master, image=icons.get(name, color, kind), bd=0, highlightthickness=0,
+                         cursor="hand2", **({"bg": bg} if bg else {}))
+        self.bind("<Enter>", lambda e: self._set(hover=True))
+        self.bind("<Leave>", lambda e: self._set(hover=False, down=False))
+        self.bind("<ButtonPress-1>", self._press)
+        self.bind("<ButtonRelease-1>", self._release)
+        self._ib_tip = None
+        if tooltip:
+            self.bind("<Enter>", lambda e: (self._set(hover=True), self._show_tip(tooltip)), add="")
+            self.bind("<Leave>", lambda e: (self._set(hover=False, down=False), self._hide_tip()), add="")
+
+    def _variant(self) -> str:
+        if not self._enabled:
+            return "disabled"
+        if self._active or self._down:
+            return "active"
+        base = self._ib_color
+        return f"{base}_hover" if self._hover else base
+
+    def _set(self, **kw):
+        for k, v in kw.items():
+            setattr(self, f"_{k}", v)  # _hover, _down, _active
+        v = self._variant()
+        if self._ib_tint:
+            img = self._ib_icons.get_colored(self._ib_name, v, self._ib_tint, self._ib_kind)
+        else:
+            img = self._ib_icons.get(self._ib_name, v, self._ib_kind)
+        super().configure(image=img)
+
+    def set_tint(self, color: str | None):
+        self._ib_tint = color
+        self._set()
+
+    def _press(self, _e):
+        self._set(down=True)
+        self._ib_fired = False
+        if self._ib_long and self._enabled:
+            self._ib_timer = self.after(self._ib_long_ms, self._fire_long)
+
+    def _fire_long(self):
+        """길게 누름: 먼저 단추 기능(도구 선택)을 실행하고 설정 창을 연다."""
+        self._ib_timer = None
+        self._ib_fired = True
+        self._set(down=False)
+        if self._ib_command and self._ib_long_runs:
+            self._ib_command()
+        self._ib_long(self)
+
+    def _release(self, e):
+        if self._ib_timer:
+            self.after_cancel(self._ib_timer)
+            self._ib_timer = None
+        if self._ib_fired:  # 길게 눌러 이미 처리함
+            self._ib_fired = False
+            return
+        was_down = self._down
+        self._set(down=False)
+        inside = 0 <= e.x < self.winfo_width() and 0 <= e.y < self.winfo_height()
+        if was_down and inside and self._enabled and self._ib_command:
+            self._ib_command()
+
+    def set_active(self, on: bool):
+        self._set(active=bool(on))
+
+    def configure(self, cnf=None, **kw):  # state="disabled"/"normal" 지원
+        if "state" in kw:
+            self._enabled = kw.pop("state") != "disabled"
+            self._set()
+            self.configure_cursor()
+        if cnf or kw:
+            return super().configure(cnf, **kw)
+        return None
+
+    config = configure
+
+    def configure_cursor(self):
+        super().configure(cursor="hand2" if self._enabled else "arrow")
+
+    def _show_tip(self, text):
+        self._hide_tip()
+        x, y = self.winfo_rootx() + self.winfo_width() // 2, self.winfo_rooty() + self.winfo_height() + 2
+        t = tk.Toplevel(self)
+        t.wm_overrideredirect(True)
+        t.wm_geometry(f"+{x - 40}+{y}")
+        tk.Label(t, text=text, bg="#ffffe6", relief="solid", bd=1, font=("Malgun Gothic", 9),
+                 padx=4, pady=1).pack()
+        self._ib_tip = t
+
+    def _hide_tip(self):
+        if self._ib_tip is not None:
+            self._ib_tip.destroy()
+            self._ib_tip = None

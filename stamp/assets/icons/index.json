@@ -1,0 +1,54 @@
+{
+ "names": [
+  "k_mak",
+  "k_round",
+  "k_office",
+  "k_copy",
+  "k_plate",
+  "name",
+  "ring_text",
+  "center_text",
+  "font",
+  "font_add",
+  "size",
+  "shape",
+  "border",
+  "color",
+  "worn",
+  "reseed",
+  "mark",
+  "order",
+  "layout",
+  "add_in",
+  "lines",
+  "png",
+  "pdf",
+  "to_bpdf",
+  "real_size",
+  "folder",
+  "update",
+  "blank"
+ ],
+ "variants": [
+  "gray",
+  "gray_hover",
+  "orange",
+  "orange_hover",
+  "active",
+  "disabled"
+ ],
+ "cell": 60,
+ "small_cell": 46,
+ "square_cell": 46,
+ "flat_cell": 24,
+ "flat_variants": [
+  "gray",
+  "orange"
+ ],
+ "scales": [
+  1,
+  1.25,
+  1.5,
+  2
+ ]
+}

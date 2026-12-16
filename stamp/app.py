@@ -16,11 +16,15 @@ from PIL import Image, ImageTk
 import fontscan
 import stampcore as S
 import updater
+from iconbutton import IconButton, IconSet
 
 APP_NAME = "B급stamp"
-APP_VERSION = "1.4.2"
+APP_VERSION = "1.5.0"
 FONT_UI = ("Malgun Gothic", 10)
-PREVIEW = 380
+PREVIEW = 360
+BG = "#f4f5f7"
+ACCENT = "#1f5aa6"
+LONG_PRESS_MS = 500
 
 NAME_SIZES = (10.5, 12.0, 13.5, 15.0, 18.0)
 OFFICE_SIZES = (18.0, 21.0, 24.0, 27.0)
@@ -55,8 +59,8 @@ class App(tk.Tk):
             pass
         k = max(1.0, self.winfo_fpixels("1i") / 96)
         sh = self.winfo_screenheight() - 80
-        self.geometry(f"{int(1000 * k)}x{min(int(790 * k), sh)}")
-        self.minsize(int(920 * k), min(int(760 * k), sh))
+        self.geometry(f"{int(1180 * k)}x{min(int(800 * k), sh)}")
+        self.minsize(int(1080 * k), min(int(640 * k), sh))
         self.configure(bg="#f4f5f7")
         self.q: queue.Queue = queue.Queue()
         self.fonts: list[fontscan.FontInfo] = []
@@ -64,6 +68,7 @@ class App(tk.Tk):
         self._ph = None
         self._after = None
         self._style()
+        self.icons = IconSet(self)
         self._build()
         self._load_cfg()
         self.after(60, self._poll)
@@ -79,248 +84,275 @@ class App(tk.Tk):
             st.theme_use("vista" if os.name == "nt" else "clam")
         except Exception:
             pass
-        for el in ("TLabel", "TRadiobutton", "TCheckbutton", "TButton", "TLabelframe.Label", "TCombobox"):
+        for el in ("TLabel", "TRadiobutton", "TCheckbutton", "TButton", "TCombobox", "TEntry", "TSpinbox"):
             st.configure(el, font=FONT_UI)
-        st.configure("Head.TLabel", font=("Malgun Gothic", 15, "bold"), background="#f4f5f7")
-        st.configure("Sub.TLabel", font=("Malgun Gothic", 9), foreground="#666", background="#f4f5f7")
-        st.configure("Big.TButton", font=("Malgun Gothic", 11, "bold"), padding=(10, 8))
-        st.configure("TFrame", background="#f4f5f7")
-        st.configure("Card.TFrame", background="white")
-        st.configure("TLabelframe", background="#f4f5f7")
-        st.configure("TLabelframe.Label", background="#f4f5f7", foreground="#333")
-        st.configure("TRadiobutton", background="#f4f5f7")
-        st.configure("TCheckbutton", background="#f4f5f7")
-        st.configure("TLabel", background="#f4f5f7")
+        st.configure("TFrame", background=BG)
+        st.configure("TLabel", background=BG)
+        st.configure("Sub.TLabel", font=("Malgun Gothic", 9), foreground="#666", background=BG)
+        st.configure("Head.TLabel", font=("Malgun Gothic", 10, "bold"), foreground=ACCENT, background=BG)
+
+    def _icon_cell(self, parent, name, label, command, color="gray", kind="square", long_press=None):
+        """아이콘 단추 + 아래 이름 (B급PDF 맨 윗줄과 같은 모양)."""
+        f = tk.Frame(parent, bg=BG)
+        b = IconButton(f, self.icons, name, command, color=color, bg=BG, kind=kind,
+                       long_press=long_press, long_ms=LONG_PRESS_MS, long_runs=False)
+        b.pack()
+        tk.Label(f, text=label, bg=BG, fg="#333", font=("Malgun Gothic", 8, "bold")).pack()
+        return f, b
+
+    def _vsep(self, parent):
+        tk.Frame(parent, bg="#c9ccd3", width=1).pack(side="left", fill="y", padx=6, pady=8)
+
+    def _hsep(self, parent):
+        tk.Frame(parent, bg="#c9ccd3", height=1).pack(fill="x", pady=5)
+
+    def _row(self, parent, key, icon, name, desc, cmd, color="gray", long=None, pack=True):
+        """작은 둥근 아이콘 + 굵은 이름 + 옆에 작은 설명 (B급PDF 오른쪽 창과 같은 모양)."""
+        f = tk.Frame(parent, bg=BG)
+        if pack:
+            f.pack(fill="x", pady=1)
+        b = IconButton(f, self.icons, icon, cmd, color=color, bg=BG, kind="small",
+                       long_press=long, long_ms=LONG_PRESS_MS, long_runs=False)
+        b.pack(side="left")
+        t = tk.Frame(f, bg=BG)
+        t.pack(side="left", fill="x", expand=True, padx=(6, 0))
+        n = tk.Label(t, text=name, bg=BG, fg="#222", font=("Malgun Gothic", 9, "bold"), anchor="w", cursor="hand2")
+        n.pack(fill="x")
+        v = tk.StringVar(value=desc)
+        self._descs[key] = v
+        d = tk.Label(t, textvariable=v, bg=BG, fg="#777", font=("Malgun Gothic", 8), anchor="w",
+                     justify="left", wraplength=230, cursor="hand2")
+        d.pack(fill="x")
+        for w in (n, d, t):  # 글씨를 눌러도 단추와 같게 (길게 누르기 포함)
+            w.bind("<ButtonPress-1>", b._press)
+            w.bind("<ButtonRelease-1>", lambda e, b=b: b._release(self._fake_inside()))
+        self._rows[key] = f
+        self._names[key] = n
+        self._btns[key] = b
+        return b
+
+    @staticmethod
+    def _fake_inside():
+        class _E:  # 글씨 위에서 뗀 것도 단추 안에서 뗀 것으로
+            x = y = 1
+        return _E()
 
     def _build(self):
-        top = ttk.Frame(self, padding=(14, 10, 14, 4))
-        top.pack(fill="x")
-        ttk.Label(top, text="B급stamp", style="Head.TLabel").pack(side="left")
-        ttk.Label(top, text="도장 만들기 · 막도장, 원형 도장, 사무소 도장, 원본대조필을 PNG·PDF로", style="Sub.TLabel").pack(
-            side="left", padx=12, pady=(6, 0))
-        self.upd_btn = ttk.Button(top, text="업데이트 확인", command=lambda: self.check_update(True))
-        self.upd_btn.pack(side="right")
-        ttk.Label(top, text=f"v{APP_VERSION}", style="Sub.TLabel").pack(side="right", padx=8)
+        self._descs: dict[str, tk.StringVar] = {}
+        self._rows: dict[str, tk.Frame] = {}
+        self._btns: dict[str, IconButton] = {}
+        self._names: dict[str, tk.Label] = {}
+        self._vars()
 
-        body = ttk.Frame(self, padding=(14, 4, 14, 10))
+        # ---- 맨 윗줄: 외곽 없는 아이콘 + 이름 ----
+        bar = tk.Frame(self, bg=BG, padx=8, pady=2)
+        bar.pack(fill="x")
+        tk.Label(bar, text="B급stamp", bg=BG, fg=ACCENT, font=("Malgun Gothic", 14, "bold")).pack(
+            side="left", padx=(4, 10))
+        self._vsep(bar)
+        for icon, label, cmd, long in (("png", "PNG 저장", self.save_png, self.pop_png),
+                                       ("pdf", "PDF 저장", self.save_pdf, self.pop_pdf),
+                                       ("to_bpdf", "B급PDF 보관함", self.to_bpdf, None)):
+            f, _b = self._icon_cell(bar, icon, label, cmd, "orange", long_press=long)
+            f.pack(side="left", padx=3)
+        self._vsep(bar)
+        f, _b = self._icon_cell(bar, "font_add", "글꼴 추가", self.add_font)
+        f.pack(side="left", padx=3)
+        f, _b = self._icon_cell(bar, "reseed", "다시 찍기", self._reseed)
+        f.pack(side="left", padx=3)
+        f, self.upd_btn = self._icon_cell(bar, "update", "업데이트", lambda: self.check_update(True))
+        f.pack(side="right")
+        tk.Label(bar, text=f"v{APP_VERSION}", bg=BG, fg="#777", font=("Malgun Gothic", 9)).pack(side="right", padx=6)
+        tk.Label(bar, text="단추를 길게 누르면 설정 창이 열립니다", bg=BG, fg="#999",
+                 font=("Malgun Gothic", 8)).pack(side="right", padx=10)
+        tk.Frame(self, bg="#c9ccd3", height=1).pack(fill="x")
+
+        body = tk.Frame(self, bg=BG, padx=10, pady=8)
         body.pack(fill="both", expand=True)
-        louter = ttk.Frame(body)
-        louter.pack(side="left", fill="y")
-        self.lcanvas = tk.Canvas(louter, highlightthickness=0, bg="#f4f5f7", width=470)
-        lsb = ttk.Scrollbar(louter, orient="vertical", command=self.lcanvas.yview)
-        self.lcanvas.configure(yscrollcommand=lsb.set)
-        self.lcanvas.pack(side="left", fill="y")
-        lsb.pack(side="left", fill="y")
-        left = ttk.Frame(self.lcanvas)
-        self.lcanvas.create_window((0, 0), window=left, anchor="nw")
 
-        def _fit(_e=None):
-            self.lcanvas.configure(scrollregion=self.lcanvas.bbox("all"), width=left.winfo_reqwidth())
-        left.bind("<Configure>", _fit)
+        # ---- 왼쪽: 도장 종류 ----
+        left = tk.Frame(body, bg=BG, width=230)
+        left.pack(side="left", fill="y")
+        ttk.Label(left, text="도장 종류", style="Head.TLabel").pack(anchor="w", pady=(0, 4))
+        self._kind_btns = {}
+        for key, icon, tip in ((S.KIND_NAME, "k_mak", "목도장 · 이름 세 글자"),
+                               (S.KIND_ROUND, "k_round", "이름 + 인 · 네 글자"),
+                               (S.KIND_OFFICE, "k_office", "상호 + 가운데 글자"),
+                               (S.KIND_COPY, "k_copy", "51×11mm 스탬프"),
+                               (S.KIND_PLATE, "k_plate", "사업자 정보 여러 줄")):
+            self._kind_btns[key] = self._row(left, "kind:" + key, icon, key, tip,
+                                             lambda k=key: self._set_kind(k))
+        self._hsep(left)
+        tk.Label(left, text="종류를 누르면 글자 칸과 오른쪽 설정이\n그 도장에 맞게 바뀝니다.", bg=BG, fg="#999",
+                 font=("Malgun Gothic", 8), justify="left").pack(anchor="w")
 
-        def _wheel(e):
-            if left.winfo_reqheight() > self.lcanvas.winfo_height():
-                self.lcanvas.yview_scroll(int(-e.delta / 120) or (-1 if getattr(e, "num", 0) == 4 else 1), "units")
+        tk.Frame(body, bg="#c9ccd3", width=1).pack(side="left", fill="y", padx=10)
+
+        # ---- 오른쪽: 설정 (아이콘 + 설명, 길게 누르면 설정 창) ----
+        rholder = tk.Frame(body, bg=BG)
+        rholder.pack(side="right", fill="y")
+        rc = tk.Canvas(rholder, highlightthickness=0, bg=BG, width=270)
+        rsb = ttk.Scrollbar(rholder, orient="vertical", command=rc.yview)
+        rc.configure(yscrollcommand=rsb.set)
+        rc.pack(side="left", fill="y", expand=True)
+        r = tk.Frame(rc, bg=BG)
+        win = rc.create_window(0, 0, window=r, anchor="nw")
+
+        def on_conf(_e=None):
+            rc.configure(scrollregion=(0, 0, r.winfo_reqwidth(), r.winfo_reqheight()),
+                         width=max(270, r.winfo_reqwidth()))
+            rc.itemconfigure(win, width=rc.winfo_width())
+            need = r.winfo_reqheight() > rc.winfo_height() + 2
+            if need and not rsb.winfo_ismapped():
+                rsb.pack(side="left", fill="y")
+            elif not need and rsb.winfo_ismapped():
+                rsb.pack_forget()
+                rc.yview_moveto(0)
+        r.bind("<Configure>", on_conf)
+        rc.bind("<Configure>", on_conf)
+
+        def wheel(e):
+            if r.winfo_reqheight() > rc.winfo_height() and str(e.widget).startswith(str(rholder)):
+                rc.yview_scroll(int(-e.delta / 120) or (-1 if getattr(e, "num", 0) == 4 else 1), "units")
         for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
-            self.lcanvas.bind_all(seq, lambda e: _wheel(e) if str(e.widget).startswith(str(self.lcanvas)) else None)
-        right = ttk.Frame(body)
-        right.pack(side="left", fill="both", expand=True, padx=(14, 0))
+            self.bind_all(seq, wheel, add="+")
+        tk.Frame(body, bg="#c9ccd3", width=1).pack(side="right", fill="y", padx=10)
 
-        # 종류
+        ttk.Label(r, text="도장 설정", style="Head.TLabel").pack(anchor="w", pady=(0, 4))
+        self.opt_box = tk.Frame(r, bg=BG)
+        self.opt_box.pack(fill="x")
+        ob = self.opt_box
+        self._row(ob, "style", "font", "글씨체", "", self._next_style, long=self.pop_style, pack=False)
+        self._row(ob, "size", "size", "크기", "", lambda: self.pop_size(self._btns["size"]),
+                  long=self.pop_size, pack=False)
+        self._row(ob, "shape", "shape", "모양", "", lambda: self.pop_shape(self._btns["shape"]),
+                  long=self.pop_shape, pack=False)
+        self._row(ob, "layout", "layout", "글자 배치", "", lambda: self._cycle(self.layout, S.LAYOUTS),
+                  long=self.pop_layout, pack=False)
+        self._row(ob, "mark", "mark", "맨 위 표시", "", lambda: self._cycle(self.mark, S.MARKS),
+                  long=self.pop_mark, pack=False)
+        self._row(ob, "order", "order", "읽는 순서", "", lambda: self._cycle(self.order, S.ORDERS),
+                  long=self.pop_order, pack=False)
+        self._row(ob, "add_in", "add_in", "'인' 붙이기", "", lambda: self._toggle(self.add_in), pack=False)
+        self._row(ob, "border", "border", "테두리 굵기", "", lambda: self.pop_border(self._btns["border"]),
+                  long=self.pop_border, pack=False)
+        self._row(ob, "color", "color", "색", "", lambda: self._cycle(self.color, list(S.COLORS.values())),
+                  long=self.pop_color, pack=False)
+        self._row(ob, "worn", "worn", "인주 느낌", "", lambda: self._toggle(self.worn), long=self.pop_worn,
+                  pack=False)
+        self._hsep(r)
+        ttk.Label(r, text="저장", style="Head.TLabel").pack(anchor="w", pady=(0, 4))
+        self._row(r, "png", "png", "PNG 그림 저장", "", self.save_png, "orange", long=self.pop_png)
+        self._row(r, "pdf", "pdf", "PDF 저장", "", self.save_pdf, "orange", long=self.pop_pdf)
+        self._row(r, "bpdf", "to_bpdf", "B급PDF 보관함에 넣기", "B급PDF [서명·도장]에서 바로 고르기",
+                  self.to_bpdf, "orange")
+
+        # ---- 가운데: 미리보기 + 도장 글자 ----
+        mid = tk.Frame(body, bg=BG)
+        mid.pack(side="left", fill="both", expand=True)
+        # 아래쪽(글자 칸, 실제 크기)을 먼저 놓아 창이 낮아도 잘리지 않게 한다
+        self.txt_frame = tk.Frame(mid, bg=BG)
+        self.txt_frame.pack(side="bottom", fill="x", pady=(8, 0))
+        ttk.Label(self.txt_frame, text="도장 글자", style="Head.TLabel").pack(anchor="w")
+        self._build_text_inputs()
+        rs = tk.Frame(mid, bg=BG)
+        rs.pack(side="bottom", fill="x")
+        tk.Label(rs, image=self.icons.flat_icon("real_size", "gray"), bg=BG).pack(side="left")
+        tk.Label(rs, text="실제 크기 느낌", bg=BG, fg="#777", font=("Malgun Gothic", 8)).pack(side="left", padx=(2, 6))
+        self.small = tk.Label(rs, bg=BG)
+        self.small.pack(side="left")
+        self._small_ph = None
+        info = tk.Frame(mid, bg=BG)
+        info.pack(side="bottom", fill="x", pady=(4, 0))
+        self.real_lbl = tk.Label(info, bg=BG, fg="#555", font=("Malgun Gothic", 9), anchor="w", justify="left")
+        self.real_lbl.pack(side="left", fill="x", expand=True)
+        card = tk.Frame(mid, bg="white", highlightthickness=1, highlightbackground="#d5d8de")
+        card.pack(side="top", fill="both", expand=True)
+        self.prev = tk.Label(card, bg="white")
+        self.prev.pack(expand=True)
+
+        self.status = tk.Label(self, bg=BG, fg="#666", font=("Malgun Gothic", 9), anchor="w", padx=14, pady=4)
+        self.status.pack(fill="x", side="bottom")
+
+        for v in (self.name, self.ring, self.center, self.layout, self.size, self.mark, self.mark_n,
+                  self.order, self.add_in, self.color, self.worn, self.oval, self.fill, self.double,
+                  self.inner, self.border, self.plate_border):
+            v.trace_add("write", lambda *a: self.refresh_preview())
+        for v in (self.layout, self.size, self.mark, self.mark_n, self.order, self.add_in, self.color,
+                  self.worn, self.oval, self.fill, self.double, self.inner, self.border, self.plate_border,
+                  self.plate_w, self.plate_h, self.png_dpi, self.a4, self.font_var, self.style_var):
+            v.trace_add("write", lambda *a: self._refresh_descs())
+        self._kind_changed(first=True)
+
+    def _vars(self):
         self.kind = tk.StringVar(value=S.KIND_NAME)
-        lf = ttk.LabelFrame(left, text=" 1. 도장 종류 ", padding=8)
-        lf.pack(fill="x")
-        for i, (k, tip) in enumerate(((S.KIND_NAME, "목도장, 이름만"), (S.KIND_ROUND, "이름 + 인, 네 글자"),
-                                      (S.KIND_OFFICE, "상호 + 가운데 글자"), (S.KIND_COPY, "51×11mm 스탬프"),
-                                      (S.KIND_PLATE, "사업자 정보 여러 줄"))):
-            r = ttk.Frame(lf)
-            r.grid(row=i // 2, column=i % 2, sticky="w", padx=(0, 30), pady=(0, 4))
-            ttk.Radiobutton(r, text=k, value=k, variable=self.kind, command=self._kind_changed).pack(anchor="w")
-            ttk.Label(r, text=tip, style="Sub.TLabel").pack(anchor="w", padx=(20, 0))
-
-        # 글자
-        self.txt_frame = ttk.LabelFrame(left, text=" 2. 도장 글자 ", padding=8)
-        self.txt_frame.pack(fill="x", pady=(8, 0))
         self.name = tk.StringVar(value="홍길동")
         self.ring = tk.StringVar(value="○○건축사사무소")
         self.center = tk.StringVar(value="건축사인")
-        self.name_row = ttk.Frame(self.txt_frame)
-        ttk.Label(self.name_row, text="이름", width=9).pack(side="left")
-        ttk.Entry(self.name_row, textvariable=self.name, width=22, font=("Malgun Gothic", 12)).pack(side="left")
-        self.ring_row = ttk.Frame(self.txt_frame)
-        ttk.Label(self.ring_row, text="바깥 글자", width=9).pack(side="left")
-        ttk.Entry(self.ring_row, textvariable=self.ring, width=22, font=("Malgun Gothic", 12)).pack(side="left")
-        self.center_row = ttk.Frame(self.txt_frame)
-        ttk.Label(self.center_row, text="가운데 글자", width=9).pack(side="left")
-        ttk.Entry(self.center_row, textvariable=self.center, width=22, font=("Malgun Gothic", 12)).pack(side="left")
         self.mark = tk.StringVar(value=S.MARK_DOT)
         self.mark_n = tk.IntVar(value=1)
-        self.mark_row = ttk.Frame(self.txt_frame)
-        ttk.Label(self.mark_row, text="맨 위 표시", width=9).pack(side="left")
-        ttk.Combobox(self.mark_row, textvariable=self.mark, values=S.MARKS, state="readonly",
-                     width=8).pack(side="left")
-        self.mark_n_lbl = ttk.Label(self.mark_row, text="개수")
-        self.mark_n_lbl.pack(side="left", padx=(10, 4))
-        ttk.Spinbox(self.mark_row, from_=1, to=9, increment=1, textvariable=self.mark_n, width=4,
-                    state="readonly", command=self.refresh_preview).pack(side="left")
-        ttk.Label(self.mark_row, text="(1~9)", style="Sub.TLabel").pack(side="left", padx=4)
-        self._build_plate()
-        self.copy_tip = ttk.Label(self.txt_frame, text="글자는 '원본대조필'로 정해져 있습니다. 글씨체와 색만 고르세요.")
-        self.center_tip = ttk.Label(self.txt_frame, style="Sub.TLabel",
-                                    text="가운데 글자에 / 를 넣으면 줄을 나눕니다 (예: 대표/이사인)")
         self.layout = tk.StringVar(value=S.LAYOUT_AUTO)
-        self.layout_row = ttk.Frame(self.txt_frame)
-        ttk.Label(self.layout_row, text="글자 배치", width=9).pack(side="left")
-        ttk.Combobox(self.layout_row, textvariable=self.layout, values=S.LAYOUTS, state="readonly",
-                     width=22).pack(side="left")
         self.add_in = tk.BooleanVar(value=True)
         self.order = tk.StringVar(value=S.ORDER_AUTO)
-        self.round_row = ttk.Frame(self.txt_frame)
-        ttk.Label(self.round_row, text="읽는 순서", width=9).pack(side="left")
-        ttk.Combobox(self.round_row, textvariable=self.order, values=S.ORDERS, state="readonly",
-                     width=26).pack(side="left")
-        self.round_row2 = ttk.Frame(self.txt_frame)
-        ttk.Checkbutton(self.round_row2, text="이름 끝에 '인' 붙이기 (한자 이름이면 印)", variable=self.add_in,
-                        command=self.refresh_preview).pack(side="left", padx=(66, 0))
-
-        # 글씨체
-        lf = ttk.LabelFrame(left, text=" 3. 글씨체 ", padding=8)
-        lf.pack(fill="x", pady=(8, 0))
         self.style_var = tk.StringVar(value=S.JEONSEO)
-        r = ttk.Frame(lf)
-        r.pack(fill="x")
-        for s_ in S.STYLES:
-            ttk.Radiobutton(r, text=s_, value=s_, variable=self.style_var,
-                            command=self._style_changed).pack(side="left", padx=(0, 10))
-        r = ttk.Frame(lf)
-        r.pack(fill="x", pady=(6, 0))
-        ttk.Label(r, text="쓸 글꼴").pack(side="left")
         self.font_var = tk.StringVar(value=S.BUILTIN)
-        self.font_box = ttk.Combobox(r, textvariable=self.font_var, state="readonly", width=26)
-        self.font_box.pack(side="left", padx=6)
-        self.font_box.bind("<<ComboboxSelected>>", lambda e: self._font_changed())
-        ttk.Button(r, text="글꼴 파일 추가", command=self.add_font).pack(side="left")
-        self.font_tip = ttk.Label(lf, style="Sub.TLabel", text="PC 글꼴을 찾는 중…", wraplength=420,
-                                  justify="left")
-        self.font_tip.pack(anchor="w", pady=(4, 0))
-
-        # 크기·모양
-        lf = ttk.LabelFrame(left, text=" 4. 크기·모양·색 ", padding=8)
-        lf.pack(fill="x", pady=(8, 0))
-        r = ttk.Frame(lf)
-        r.pack(fill="x")
-        self.size_lbl = ttk.Label(r, text="지름(mm)")
-        self.size_lbl.pack(side="left")
+        self.font_values: list[str] = [S.BUILTIN]
+        self.font_tip = ""
         self.size = tk.DoubleVar(value=12.0)
-        self.size_spin = ttk.Spinbox(r, from_=6, to=60, increment=0.5, textvariable=self.size, width=6,
-                                     command=self.refresh_preview)
-        self.size_spin.pack(side="left", padx=6)
-        self.size_fixed = ttk.Label(r, text="가로 51 × 세로 11 mm (정해진 크기)")
-        self.size_btns = ttk.Frame(r)
-        self.size_btns.pack(side="left")
-        ps = self.plate_size = ttk.Frame(r)
-        ttk.Label(ps, text="가로").pack(side="left")
-        ttk.Spinbox(ps, from_=10, to=200, increment=1, width=6, textvariable=self.plate_w,
-                    command=self.refresh_preview).pack(side="left", padx=4)
-        ttk.Label(ps, text="× 세로").pack(side="left")
-        ttk.Spinbox(ps, from_=5, to=150, increment=1, width=6, textvariable=self.plate_h,
-                    command=self.refresh_preview).pack(side="left", padx=4)
-        ttk.Label(ps, text="mm").pack(side="left")
-        ttk.Button(ps, text="65×30", width=6, command=lambda: (self.plate_w.set(65), self.plate_h.set(30))).pack(
-            side="left", padx=6)
-        r = ttk.Frame(lf)
-        r.pack(fill="x", pady=(6, 0))
-        self.plate_border_chk = ttk.Checkbutton(r, text="사각 테두리 넣기", variable=self.plate_border,
-                                                command=self.refresh_preview)
         self.oval = tk.BooleanVar(value=True)
-        self.oval_chk = ttk.Checkbutton(r, text="타원형 (세로로 길게)", variable=self.oval, command=self.refresh_preview)
         self.fill = tk.BooleanVar(value=True)
-        self.fill_chk = ttk.Checkbutton(r, text="테두리에 꽉 채우기", variable=self.fill, command=self.refresh_preview)
-
         self.double = tk.BooleanVar(value=False)
-        self.double_chk = ttk.Checkbutton(r, text="바깥 테두리 두 줄", variable=self.double,
-                                          command=self.refresh_preview)
         self.inner = tk.BooleanVar(value=True)
-        self.inner_chk = ttk.Checkbutton(r, text="가운데 구분 원", variable=self.inner,
-                                         command=self.refresh_preview)
-
-        r = ttk.Frame(lf)
-        r.pack(fill="x", pady=(6, 0))
-        ttk.Label(r, text="테두리 굵기").pack(side="left")
         self.border = tk.DoubleVar(value=0.0)
-        ttk.Scale(r, from_=0.0, to=2.0, variable=self.border, length=150,
-                  command=lambda v: self.refresh_preview()).pack(side="left", padx=6)
-        self.border_lbl = ttk.Label(r, text="자동", style="Sub.TLabel", width=8)
-        self.border_lbl.pack(side="left")
-        ttk.Button(r, text="자동", width=5, command=lambda: (self.border.set(0), self.refresh_preview())).pack(
-            side="left")
-        r = ttk.Frame(lf)
-        r.pack(fill="x", pady=(6, 0))
-        ttk.Label(r, text="색").pack(side="left")
         self.color = tk.StringVar(value=S.COLORS["인주 빨강"])
-        for nm, c in S.COLORS.items():
-            ttk.Radiobutton(r, text=nm, value=c, variable=self.color, command=self.refresh_preview).pack(
-                side="left", padx=(6, 0))
-        r = ttk.Frame(lf)
-        r.pack(fill="x", pady=(6, 0))
         self.worn = tk.BooleanVar(value=False)
-        ttk.Checkbutton(r, text="실제로 찍은 느낌 (인주 번짐)", variable=self.worn,
-                        command=self.refresh_preview).pack(side="left")
         self.seed = 7
-        ttk.Button(r, text="다시 찍기", command=self._reseed).pack(side="left", padx=8)
-
-        # 미리보기
-        card = tk.Frame(right, bg="white", highlightthickness=1, highlightbackground="#d5d8de")
-        card.pack(fill="both", expand=True)
-        self.prev = tk.Label(card, bg="white")
-        self.prev.pack(expand=True)
-        self.real_lbl = ttk.Label(right, style="Sub.TLabel", text="")
-        self.real_lbl.pack(anchor="w", pady=(4, 0))
-        real = tk.Frame(right, bg="#f4f5f7")
-        real.pack(fill="x")
-        ttk.Label(real, text="실제 크기 느낌:", style="Sub.TLabel").pack(side="left")
-        self.small = tk.Label(real, bg="#f4f5f7")
-        self.small.pack(side="left", padx=6)
-        self._small_ph = None
-
-        # 저장 단추
-        bar = ttk.Frame(right)
-        bar.pack(fill="x", pady=(10, 0))
-        ttk.Button(bar, text="PNG 그림 저장", style="Big.TButton", command=self.save_png).pack(
-            side="left", fill="x", expand=True)
-        ttk.Button(bar, text="PDF 저장", style="Big.TButton", command=self.save_pdf).pack(
-            side="left", fill="x", expand=True, padx=6)
-        ttk.Button(bar, text="B급PDF 보관함에 넣기", style="Big.TButton", command=self.to_bpdf).pack(
-            side="left", fill="x", expand=True)
-        bar2 = ttk.Frame(right)
-        bar2.pack(fill="x", pady=(6, 0))
+        self.plate_border = tk.BooleanVar(value=False)
+        self.plate_w = tk.DoubleVar(value=S.PLATE_SIZE_MM[0])
+        self.plate_h = tk.DoubleVar(value=S.PLATE_SIZE_MM[1])
+        self.plate_n = tk.IntVar(value=len(S.PLATE_DEFAULT))
+        self.png_dpi = tk.IntVar(value=600)
         self.a4 = tk.BooleanVar(value=False)
-        ttk.Checkbutton(bar2, text="PDF를 A4 한 장 가운데에 실제 크기로 (인쇄해서 크기 확인용)",
-                        variable=self.a4).pack(side="left")
-        self.status = ttk.Label(self, style="Sub.TLabel", text="", padding=(14, 0, 14, 8))
-        self.status.pack(fill="x")
 
-        self.mark.trace_add("write", lambda *a: self.mark_n_lbl.configure(
-            text="숫자" if self.mark.get() == S.MARK_NUM else "개수"))
-        for v in (self.name, self.ring, self.center, self.layout, self.size, self.mark, self.mark_n):
-            v.trace_add("write", lambda *a: self.refresh_preview())
-        self._kind_changed(first=True)
+    def _entry(self, parent, label, var, width=26):
+        row = tk.Frame(parent, bg=BG)
+        tk.Label(row, text=label, bg=BG, fg="#333", font=("Malgun Gothic", 9, "bold"), width=9,
+                 anchor="w").pack(side="left")
+        ttk.Entry(row, textvariable=var, width=width, font=("Malgun Gothic", 12)).pack(side="left")
+        return row
+
+    def _build_text_inputs(self):
+        tf = self.txt_frame
+        self.name_row = self._entry(tf, "이름", self.name)
+        self.ring_row = self._entry(tf, "바깥 글자", self.ring)
+        self.center_row = self._entry(tf, "가운데 글자", self.center)
+        self.center_tip = tk.Label(tf, bg=BG, fg="#888", font=("Malgun Gothic", 8),
+                                   text="가운데 글자에 / 를 넣으면 줄을 나눕니다 (예: 대표/이사인)")
+        self.copy_tip = tk.Label(tf, bg=BG, fg="#555", font=("Malgun Gothic", 9),
+                                 text="글자는 '원본대조필'로 정해져 있습니다. 오른쪽에서 글씨체와 색만 고르세요.")
+        self._build_plate()
 
     # ------------------------------------------------------------ 명판
     def _build_plate(self):
-        f = self.plate_frame = ttk.Frame(self.txt_frame)
-        top = ttk.Frame(f)
+        f = self.plate_frame = tk.Frame(self.txt_frame, bg=BG)
+        top = tk.Frame(f, bg=BG)
         top.pack(fill="x")
-        ttk.Label(top, text="줄 수").pack(side="left")
-        self.plate_n = tk.IntVar(value=len(S.PLATE_DEFAULT))
-        ttk.Spinbox(top, from_=1, to=8, increment=1, width=4, textvariable=self.plate_n, state="readonly",
-                    command=self._plate_rows).pack(side="left", padx=6)
-        ttk.Label(top, text="줄마다 항목, 글자, 크기(mm), 정렬을 고르세요", style="Sub.TLabel").pack(side="left", padx=6)
-        hdr = ttk.Frame(f)
-        hdr.pack(fill="x", pady=(6, 0))
-        for t, w in (("항목", 14), ("글자", 30), ("크기", 7), ("정렬", 7)):
-            ttk.Label(hdr, text=t, style="Sub.TLabel", width=w).pack(side="left", padx=1)
-        self.plate_box = ttk.Frame(f)
+        tk.Label(top, image=self.icons.flat_icon("lines", "gray"), bg=BG).pack(side="left")
+        tk.Label(top, text="줄 수", bg=BG, fg="#333", font=("Malgun Gothic", 9, "bold")).pack(side="left", padx=(2, 6))
+        nb = tk.Frame(top, bg=BG)
+        nb.pack(side="left")
+        for i in range(1, 9):
+            tk.Radiobutton(nb, text=str(i), value=i, variable=self.plate_n, indicatoron=False, width=2,
+                           font=("Malgun Gothic", 8), bg="#e7e9ee", selectcolor="#ffd9bf", relief="flat",
+                           offrelief="flat", bd=1, cursor="hand2", command=self._plate_rows).pack(side="left", padx=1)
+        tk.Label(top, text="줄마다 항목·글자·크기(mm)·정렬", bg=BG, fg="#888", font=("Malgun Gothic", 8)).pack(
+            side="left", padx=8)
+        hdr = tk.Frame(f, bg=BG)
+        hdr.pack(fill="x", pady=(4, 0))
+        for t, w in (("항목", 13), ("글자", 32), ("크기", 7), ("정렬", 7)):
+            tk.Label(hdr, text=t, bg=BG, fg="#888", font=("Malgun Gothic", 8), width=w, anchor="w").pack(
+                side="left", padx=1)
+        self.plate_box = tk.Frame(f, bg=BG)
         self.plate_box.pack(fill="x")
         self.plate_vars: list[dict] = []
         defaults = list(S.PLATE_DEFAULT)
@@ -328,11 +360,11 @@ class App(tk.Tk):
             fld, txt, sz, al = defaults[i] if i < len(defaults) else ("직접 입력", "", 3.2, S.ALIGN_LEFT)
             v = {"field": tk.StringVar(value=fld), "text": tk.StringVar(value=txt),
                  "size": tk.DoubleVar(value=sz), "align": tk.StringVar(value=al)}
-            row = ttk.Frame(self.plate_box)
+            row = tk.Frame(self.plate_box, bg=BG)
             cb = ttk.Combobox(row, textvariable=v["field"], values=S.PLATE_FIELDS, state="readonly", width=11)
             cb.pack(side="left", padx=1)
             cb.bind("<<ComboboxSelected>>", lambda e, vv=v: self._plate_field(vv))
-            ttk.Entry(row, textvariable=v["text"], width=24).pack(side="left", padx=1)
+            ttk.Entry(row, textvariable=v["text"], width=26).pack(side="left", padx=1)
             ttk.Spinbox(row, from_=1.5, to=15, increment=0.2, width=5, textvariable=v["size"],
                         command=self.refresh_preview).pack(side="left", padx=1)
             ttk.Combobox(row, textvariable=v["align"], values=S.ALIGNS, state="readonly", width=6).pack(
@@ -342,9 +374,6 @@ class App(tk.Tk):
                 v[key].trace_add("write", lambda *a: self.refresh_preview())
             self.plate_vars.append(v)
         self._plate_rows()
-        self.plate_border = tk.BooleanVar(value=False)
-        self.plate_w = tk.DoubleVar(value=S.PLATE_SIZE_MM[0])
-        self.plate_h = tk.DoubleVar(value=S.PLATE_SIZE_MM[1])
         for v in (self.plate_w, self.plate_h):
             v.trace_add("write", lambda *a: self.refresh_preview())
 
@@ -392,66 +421,337 @@ class App(tk.Tk):
         return num(self.plate_w, 65.0, 10, 200), num(self.plate_h, 30.0, 5, 150)
 
     # ------------------------------------------------------------ 상태
+    ROWS_BY_KIND = {
+        S.KIND_NAME: ("style", "size", "shape", "layout", "border", "color", "worn"),
+        S.KIND_ROUND: ("style", "size", "order", "add_in", "border", "color", "worn"),
+        S.KIND_OFFICE: ("style", "size", "shape", "mark", "layout", "border", "color", "worn"),
+        S.KIND_COPY: ("style", "size", "border", "color", "worn"),
+        S.KIND_PLATE: ("style", "size", "shape", "color", "worn"),
+    }
+
+    def _set_kind(self, k):
+        self.kind.set(k)
+        self._kind_changed()
+
     def _kind_changed(self, first=False):
-        office = self.kind.get() == S.KIND_OFFICE
-        rnd = self.kind.get() == S.KIND_ROUND
-        copy = self.kind.get() == S.KIND_COPY
-        plate = self.kind.get() == S.KIND_PLATE
-        for w in (self.plate_frame, self.plate_size, self.plate_border_chk, self.mark_row, self.copy_tip, self.size_fixed, self.size_spin, self.size_btns, self.name_row, self.ring_row, self.center_row, self.center_tip, self.layout_row,
-                  self.round_row, self.round_row2, self.oval_chk, self.fill_chk, self.double_chk, self.inner_chk):
+        k = self.kind.get()
+        office, rnd = k == S.KIND_OFFICE, k == S.KIND_ROUND
+        copy, plate = k == S.KIND_COPY, k == S.KIND_PLATE
+        for kk, b in self._kind_btns.items():
+            b.set_active(kk == k)
+            self._names["kind:" + kk].configure(fg=ACCENT if kk == k else "#222")
+        for w in (self.plate_frame, self.copy_tip, self.name_row, self.ring_row, self.center_row, self.center_tip):
             w.pack_forget()
-        self.size_lbl.configure(text="크기" if (copy or plate) else "지름(mm)")
         if copy:
             self.copy_tip.pack(anchor="w", pady=4)
-            self.size_fixed.pack(side="left", padx=6)
         elif plate:
-            self.plate_size.pack(side="left", padx=6)
-            self.plate_border_chk.pack(side="left")
-        else:
-            self.size_spin.pack(side="left", padx=6)
-            self.size_btns.pack(side="left")
-        if copy:
-            pass
-        elif plate:
-            self.plate_frame.pack(fill="x")
-        elif rnd:
-            self.name_row.pack(fill="x", pady=2)
-            self.round_row2.pack(fill="x", pady=2)
-            self.round_row.pack(fill="x", pady=(4, 0))
+            self.plate_frame.pack(fill="x", pady=(2, 0))
         elif office:
             self.ring_row.pack(fill="x", pady=2)
             self.center_row.pack(fill="x", pady=2)
-            self.center_tip.pack(anchor="w")
-            self.mark_row.pack(fill="x", pady=(4, 0))
-            self.layout_row.pack(fill="x", pady=(4, 0))
-            self.oval_chk.pack_forget()
-            self.fill_chk.pack_forget()
-            self.double_chk.pack(side="left")
-            self.inner_chk.pack(side="left", padx=(12, 0))
-
+            self.center_tip.pack(anchor="w", padx=(72, 0))
         else:
             self.name_row.pack(fill="x", pady=2)
-            self.layout_row.pack(fill="x", pady=(4, 0))
-            self.double_chk.pack_forget()
-            self.inner_chk.pack_forget()
-            self.oval_chk.pack(side="left")
-            self.fill_chk.pack(side="left", padx=(12, 0))
-
-        for w in self.size_btns.winfo_children():
-            w.destroy()
-        sizes = OFFICE_SIZES if office else ROUND_SIZES if rnd else NAME_SIZES
-        for s_ in sizes:
-            ttk.Button(self.size_btns, text=f"{s_:g}", width=4,
-                       command=lambda v=s_: self.size.set(v)).pack(side="left", padx=1)
+        for f in self._rows_in_opt():
+            f.pack_forget()
+        for key in self.ROWS_BY_KIND.get(k, ()):
+            self._rows[key].pack(fill="x", pady=1)
         if not first:
             cur = self._size()
             if office and cur < 16:
                 self.size.set(21.0)
             elif rnd and not (12 <= cur <= 21):
                 self.size.set(15.0)
-            elif not office and not rnd and cur > 20:
+            elif k == S.KIND_NAME and cur > 20:
                 self.size.set(12.0)
+        self._refresh_descs()
         self.refresh_preview()
+
+    def _rows_in_opt(self):
+        return [f for f in self._rows.values() if f.master is self.opt_box]
+
+    def _cycle(self, var, values):
+        values = list(values)
+        cur = var.get()
+        i = values.index(cur) if cur in values else -1
+        var.set(values[(i + 1) % len(values)])
+
+    @staticmethod
+    def _toggle(var):
+        var.set(not var.get())
+
+    def _next_style(self):
+        self._cycle(self.style_var, S.STYLES)
+        self._style_changed()
+
+    def _color_name(self, c=None):
+        c = c or self.color.get()
+        return next((n for n, v in S.COLORS.items() if v == c), c)
+
+    def _refresh_descs(self):
+        d = self._descs
+        if not d or not hasattr(self, "_btns"):
+            return
+        hold = " · 길게 눌러 설정"
+        k = self.kind.get()
+        f = self._font_info()
+        fname = f.name if f else "내장 글꼴"
+        d["style"].set(f"{self.style_var.get()} · {fname}{hold}")
+        sz = self._size()
+        if k == S.KIND_COPY:
+            d["size"].set("가로 51 × 세로 11 mm (정해진 크기)")
+        elif k == S.KIND_PLATE:
+            w, h = self._plate_dim()
+            d["size"].set(f"가로 {w:g} × 세로 {h:g} mm")
+        elif k == S.KIND_NAME and self.oval.get():
+            d["size"].set(f"{sz:g} × {sz * S.OVAL_RATIO:g} mm (타원)")
+        else:
+            d["size"].set(f"지름 {sz:g} mm")
+        if k == S.KIND_OFFICE:
+            shp = ["바깥 두 줄" if self.double.get() else "바깥 한 줄",
+                   "구분 원 있음" if self.inner.get() else "구분 원 없음"]
+        elif k == S.KIND_PLATE:
+            shp = ["사각 테두리 있음" if self.plate_border.get() else "테두리 없음"]
+        else:
+            shp = ["타원형" if self.oval.get() else "원형", "꽉 채우기" if self.fill.get() else "여백 두기"]
+        d["shape"].set(" · ".join(shp))
+        d["layout"].set(f"{self.layout.get()}{hold}")
+        m = self.mark.get()
+        mn = "" if m == S.MARK_NONE else (f" {self._mark_n()}" if m == S.MARK_NUM else f" {self._mark_n()}개")
+        d["mark"].set(f"{m}{mn}{hold}")
+        d["order"].set(f"{self.order.get()}{hold}")
+        d["add_in"].set(("켬: 이름 끝에 '인'(한자 이름은 印)" if self.add_in.get() else "끔: 이름만"))
+        b = float(self.border.get() or 0)
+        d["border"].set(("자동" if b < 0.2 else f"{b:.1f} mm"))
+        d["color"].set(f"{self._color_name()}{hold}")
+        d["worn"].set(("켬: 실제로 찍은 느낌" if self.worn.get() else "끔: 깨끗한 선") + hold)
+        d["png"].set(f"투명 배경 · {self.png_dpi.get()} DPI{hold}")
+        d["pdf"].set(("A4 한 장 가운데에 실제 크기" if self.a4.get() else "도장 크기 그대로") + hold)
+        cb = self._btns.get("color")
+        if cb is not None:
+            cb.set_tint(self.color.get())
+        wb = self._btns.get("worn")
+        if wb is not None:
+            wb.set_active(self.worn.get())
+        ab = self._btns.get("add_in")
+        if ab is not None:
+            ab.set_active(self.add_in.get())
+
+    # ---------- 길게 누르면 나오는 설정 창 (B급PDF와 같은 모양) ----------
+    def _popup(self, btn, title):
+        old = getattr(self, "_settings_pop", None)
+        if old is not None and old.winfo_exists():
+            old.destroy()
+        pop = tk.Toplevel(self)
+        self._settings_pop = pop
+        pop.wm_overrideredirect(True)
+        pop.configure(bg="#c9ccd3")
+        body = tk.Frame(pop, bg="white", padx=12, pady=10)
+        body.pack(padx=1, pady=1)
+        tk.Label(body, text=title, bg="white", fg=ACCENT, font=("Malgun Gothic", 9, "bold")).pack(anchor="w")
+
+        def close(_e=None):
+            if pop.winfo_exists():
+                pop.grab_release()
+                pop.destroy()
+            self._settings_pop = None
+
+        def place():
+            tk.Label(body, text="창 밖을 누르면 닫힙니다", bg="white", fg="#999",
+                     font=("Malgun Gothic", 7)).pack(anchor="e", pady=(8, 0))
+            pop.update_idletasks()
+            pw, ph = pop.winfo_reqwidth(), pop.winfo_reqheight()
+            bx, by = btn.winfo_rootx(), btn.winfo_rooty()
+            if by - self.winfo_rooty() < 90:  # 맨 윗줄 단추: 아래에
+                x, y = bx - 10, by + btn.winfo_height() + 4
+            else:  # 오른쪽 창: 단추 왼쪽에
+                x, y = bx - pw - 10, by - 10
+                if x < self.winfo_rootx():
+                    x = bx + btn.winfo_width() + 10
+            y = max(self.winfo_rooty(), min(y, self.winfo_rooty() + self.winfo_height() - ph))
+            pop.geometry(f"+{x}+{y}")
+
+            def outside(e):
+                px, py = pop.winfo_rootx(), pop.winfo_rooty()
+                if not (px <= e.x_root < px + pop.winfo_width() and py <= e.y_root < py + pop.winfo_height()):
+                    close()
+            pop.bind("<ButtonPress-1>", outside, add="+")
+            pop.bind("<Escape>", close)
+            pop.after(10, lambda: (pop.grab_set(), pop.focus_set()) if pop.winfo_exists() else None)
+        return pop, body, close, place
+
+    @staticmethod
+    def _sub(body, text):
+        tk.Label(body, text=text, bg="white", fg="#555", font=("Malgun Gothic", 8)).pack(anchor="w", pady=(8, 2))
+
+    @staticmethod
+    def _choices(body, var, values, width=6, cols=4, labels=None, command=None):
+        """눌러서 고르는 단추 묶음 (드롭다운 대신)."""
+        f = tk.Frame(body, bg="white")
+        f.pack(anchor="w")
+        for i, v in enumerate(values):
+            tk.Radiobutton(f, text=str(labels[i] if labels else v), value=v, variable=var, indicatoron=False,
+                           width=width, font=("Malgun Gothic", 8), bg="#f0f1f4", selectcolor="#ffd9bf",
+                           relief="flat", offrelief="flat", bd=1, padx=2, pady=2, cursor="hand2", command=command
+                           ).grid(row=i // cols, column=i % cols, padx=1, pady=1, sticky="ew")
+        return f
+
+    @staticmethod
+    def _checks(body, items):
+        f = tk.Frame(body, bg="white")
+        f.pack(anchor="w")
+        for text, var in items:
+            tk.Checkbutton(f, text=text, variable=var, bg="white", activebackground="white",
+                           font=("Malgun Gothic", 9), cursor="hand2").pack(anchor="w")
+        return f
+
+    def pop_style(self, btn):
+        pop, body, close, place = self._popup(btn, "글씨체와 글꼴")
+        self._sub(body, "글씨체")
+        self._choices(body, self.style_var, S.STYLES, width=7, cols=4, command=self._style_changed)
+        self._sub(body, "쓸 글꼴 (★ = 이 글씨체에 맞는 PC 글꼴)")
+        lf = tk.Frame(body, bg="white")
+        lf.pack(anchor="w", fill="x")
+        lb = tk.Listbox(lf, height=9, width=34, activestyle="none", exportselection=False,
+                        font=("Malgun Gothic", 9))
+        sb = ttk.Scrollbar(lf, orient="vertical", command=lb.yview)
+        lb.configure(yscrollcommand=sb.set)
+        lb.pack(side="left")
+        sb.pack(side="left", fill="y")
+        tip = tk.Label(body, bg="white", fg="#888", font=("Malgun Gothic", 8), wraplength=290, justify="left")
+        tip.pack(anchor="w", pady=(4, 0))
+
+        def fill():
+            lb.delete(0, "end")
+            for v in self.font_values:
+                lb.insert("end", v)
+            cur = self.font_var.get()
+            if cur in self.font_values:
+                i = self.font_values.index(cur)
+                lb.selection_set(i)
+                lb.see(i)
+            tip.configure(text=self.font_tip)
+        fill()
+        self.style_var.trace_add("write", lambda *a: pop.after(10, fill) if pop.winfo_exists() else None)
+
+        def pick(_e=None):
+            sel = lb.curselection()
+            if sel:
+                self.font_var.set(self.font_values[sel[0]])
+                self._font_changed()
+        lb.bind("<<ListboxSelect>>", pick)
+        ttk.Button(body, text="글꼴 파일 추가…", command=lambda: (close(), self.add_font())).pack(anchor="w", pady=(6, 0))
+        place()
+
+    def pop_size(self, btn):
+        k = self.kind.get()
+        pop, body, close, place = self._popup(btn, "크기")
+        if k == S.KIND_COPY:
+            self._sub(body, "원본대조필은 가로 51 × 세로 11 mm 로 정해져 있습니다.")
+        elif k == S.KIND_PLATE:
+            self._sub(body, "가로 × 세로 (mm)")
+            f = tk.Frame(body, bg="white")
+            f.pack(anchor="w")
+            ttk.Spinbox(f, from_=10, to=200, increment=1, width=6, textvariable=self.plate_w).pack(side="left")
+            tk.Label(f, text=" × ", bg="white").pack(side="left")
+            ttk.Spinbox(f, from_=5, to=150, increment=1, width=6, textvariable=self.plate_h).pack(side="left")
+            tk.Label(f, text=" mm", bg="white").pack(side="left")
+            self._sub(body, "많이 쓰는 크기")
+            pv = tk.StringVar(value=f"{self._plate_dim()[0]:g}×{self._plate_dim()[1]:g}")
+            vals = ("65×30", "70×35", "80×40", "90×45", "60×25", "100×50")
+
+            def setp():
+                w, h = pv.get().split("×")
+                self.plate_w.set(float(w))
+                self.plate_h.set(float(h))
+            self._choices(body, pv, vals, width=7, cols=3, command=setp)
+        else:
+            sizes = OFFICE_SIZES if k == S.KIND_OFFICE else ROUND_SIZES if k == S.KIND_ROUND else NAME_SIZES
+            self._sub(body, "지름 (mm)" + (" · 세로는 1.5배 (타원)" if k == S.KIND_NAME and self.oval.get() else ""))
+            f = tk.Frame(body, bg="white")
+            f.pack(anchor="w")
+            ttk.Spinbox(f, from_=6, to=60, increment=0.5, width=7, textvariable=self.size).pack(side="left")
+            tk.Label(f, text=" mm", bg="white").pack(side="left")
+            self._sub(body, "많이 쓰는 크기")
+            self._choices(body, self.size, sizes, width=5, cols=5, labels=[f"{s:g}" for s in sizes])
+        place()
+
+    def pop_shape(self, btn):
+        k = self.kind.get()
+        pop, body, close, place = self._popup(btn, "모양")
+        if k == S.KIND_OFFICE:
+            self._checks(body, (("바깥 테두리 두 줄", self.double), ("가운데 구분 원", self.inner)))
+        elif k == S.KIND_PLATE:
+            self._checks(body, (("사각 테두리 넣기", self.plate_border),))
+        else:
+            self._checks(body, (("타원형 (세로로 길게)", self.oval), ("테두리에 꽉 채우기", self.fill)))
+        place()
+
+    def pop_layout(self, btn):
+        pop, body, close, place = self._popup(btn, "글자 배치")
+        self._choices(body, self.layout, S.LAYOUTS, width=20, cols=1)
+        place()
+
+    def pop_order(self, btn):
+        pop, body, close, place = self._popup(btn, "읽는 순서")
+        self._choices(body, self.order, S.ORDERS, width=26, cols=1)
+        place()
+
+    def pop_mark(self, btn):
+        pop, body, close, place = self._popup(btn, "맨 위 표시 (상호 앞)")
+        self._choices(body, self.mark, S.MARKS, width=6, cols=4)
+        self._sub(body, "개수 · 숫자 (1~9)")
+        self._choices(body, self.mark_n, list(range(1, 10)), width=2, cols=9)
+        place()
+
+    def pop_border(self, btn):
+        pop, body, close, place = self._popup(btn, "테두리 굵기")
+        bv = tk.StringVar(value="자동" if float(self.border.get() or 0) < 0.2 else f"{float(self.border.get()):.1f}")
+        vals = ("자동", "0.3", "0.5", "0.8", "1.0", "1.2", "1.5", "2.0")
+
+        def setb():
+            self.border.set(0.0 if bv.get() == "자동" else float(bv.get()))
+        self._choices(body, bv, vals, width=4, cols=4, command=setb)
+        self._sub(body, "직접 조절 (mm)")
+        ttk.Scale(body, from_=0.0, to=2.0, variable=self.border, length=200).pack(anchor="w")
+        place()
+
+    def pop_color(self, btn):
+        pop, body, close, place = self._popup(btn, "색")
+        f = tk.Frame(body, bg="white")
+        f.pack(anchor="w")
+        for i, (nm, c) in enumerate(S.COLORS.items()):
+            cell = tk.Frame(f, bg="white")
+            cell.grid(row=0, column=i, padx=4)
+            sw = tk.Label(cell, bg=c, width=4, height=2, cursor="hand2", highlightthickness=2,
+                          highlightbackground=ACCENT if self.color.get() == c else "#dddddd")
+            sw.pack()
+            tk.Label(cell, text=nm, bg="white", font=("Malgun Gothic", 8)).pack()
+            sw.bind("<Button-1>", lambda e, c=c: (self.color.set(c), close()))
+        place()
+
+    def pop_worn(self, btn):
+        pop, body, close, place = self._popup(btn, "인주 느낌")
+        wv = tk.StringVar(value="켬" if self.worn.get() else "끔")
+        self._choices(body, wv, ("끔", "켬"), width=10, cols=2, labels=("깨끗한 선", "찍은 느낌"),
+                      command=lambda: self.worn.set(wv.get() == "켬"))
+        self._sub(body, "번진 모양을 바꾸고 싶으면")
+        ttk.Button(body, text="다시 찍기", command=self._reseed).pack(anchor="w")
+        place()
+
+    def pop_png(self, btn):
+        pop, body, close, place = self._popup(btn, "PNG 저장 설정")
+        self._sub(body, "해상도 (DPI) · 높을수록 선명, 파일이 큼")
+        self._choices(body, self.png_dpi, (300, 600, 1200), width=6, cols=3)
+        place()
+
+    def pop_pdf(self, btn):
+        pop, body, close, place = self._popup(btn, "PDF 저장 설정")
+        av = tk.StringVar(value="a4" if self.a4.get() else "stamp")
+        self._choices(body, av, ("stamp", "a4"), width=28, cols=1,
+                      labels=("도장 크기 그대로", "A4 한 장 가운데에 실제 크기 (인쇄해서 확인용)"),
+                      command=lambda: self.a4.set(av.get() == "a4"))
+        place()
 
     def _style_changed(self):
         self._fill_font_box()
@@ -514,7 +814,7 @@ class App(tk.Tk):
         match = [f for f in self.fonts if f.style_hint == style]
         others = [f for f in self.fonts if f.style_hint != style]
         values = [f"{S.BUILTIN} ({style} 느낌)"] + [f"★ {f.name}" for f in match] + [f.name for f in others]
-        self.font_box.configure(values=values, height=20)
+        self.font_values = values
         want = self.cfg.get("font_by_style", {}).get(style)
         if want and want in values:
             self.font_var.set(want)
@@ -523,10 +823,10 @@ class App(tk.Tk):
         else:
             self.font_var.set(values[0])
         if match:
-            self.font_tip.configure(text=f"PC에서 {style} 글꼴 {len(match)}개를 찾았습니다 (★ 표시). "
+            self.font_tip = (f"PC에서 {style} 글꼴 {len(match)}개를 찾았습니다 (★ 표시). "
                                          f"다른 글꼴도 목록에서 고를 수 있습니다.")
         elif self.fonts:
-            self.font_tip.configure(text=f"PC에 {style} 글꼴이 없어 내장 무료 글꼴로 {style} 느낌을 냅니다. "
+            self.font_tip = (f"PC에 {style} 글꼴이 없어 내장 무료 글꼴로 {style} 느낌을 냅니다. "
                                          f"{style} 글꼴 파일(ttf·otf)이 있으면 [글꼴 파일 추가]로 넣으세요.")
 
     def add_font(self):
@@ -560,8 +860,6 @@ class App(tk.Tk):
 
     def _draw_preview(self):
         self._after = None
-        b = float(self.border.get() or 0)
-        self.border_lbl.configure(text="자동" if b < 0.2 else f"{b:.1f} mm")
         sp = self.spec()
         try:
             h_mm = sp.size_mm * (S.OVAL_RATIO if sp.oval and sp.kind == S.KIND_NAME else 1)
@@ -570,12 +868,14 @@ class App(tk.Tk):
                 h_mm = S.COPY_SIZE_MM[1]
             if sp.kind == S.KIND_PLATE:
                 w_mm, h_mm = sp.plate_w, sp.plate_h
-            ppm = (PREVIEW - 20) / max(w_mm, h_mm)
+            wide = sp.kind in (S.KIND_COPY, S.KIND_PLATE)
+            bw, bh = PREVIEW + 20, (int((PREVIEW + 20) * 0.62) if wide else PREVIEW + 20)
+            ppm = min((bw - 40) / w_mm, (bh - 40) / h_mm)
             im = S.render(sp, ppm)
         except Exception as e:  # noqa: BLE001
             self.status.configure(text=f"미리보기 오류: {e}")
             return
-        bg = Image.new("RGB", (PREVIEW + 20, PREVIEW + 20), "white")
+        bg = Image.new("RGB", (bw, bh), "white")
         bg.paste(im, ((bg.width - im.width) // 2, (bg.height - im.height) // 2), im)
         self._ph = ImageTk.PhotoImage(bg)
         self.prev.configure(image=self._ph)
@@ -621,11 +921,11 @@ class App(tk.Tk):
         if not p:
             return
         try:
-            S.save_png(self.spec(), p, dpi=600)
+            S.save_png(self.spec(), p, dpi=int(self.png_dpi.get() or 600))
         except Exception as e:  # noqa: BLE001
             messagebox.showerror(APP_NAME, f"저장하지 못했습니다.\n{e}")
             return
-        self._saved(p, "투명 배경 PNG (600dpi, 실제 크기)")
+        self._saved(p, f"투명 배경 PNG ({int(self.png_dpi.get() or 600)}dpi, 실제 크기)")
 
     def save_pdf(self):
         p = self._ask_path(".pdf", "PDF 파일")
@@ -675,6 +975,10 @@ class App(tk.Tk):
                          ("add_in", self.add_in)):
             if key in c:
                 var.set(bool(c[key]))
+        if c.get("png_dpi") in (300, 600, 1200):
+            self.png_dpi.set(int(c["png_dpi"]))
+        if "a4" in c:
+            self.a4.set(bool(c["a4"]))
         if c.get("mark_n"):
             self.mark_n.set(int(c["mark_n"]))
         if c.get("size"):
@@ -701,7 +1005,8 @@ class App(tk.Tk):
         sp = self.spec()
         self.cfg.update(kind=sp.kind, style=sp.style, name=self.name.get(), ring=self.ring.get(),
                         center=self.center.get(), color=sp.color, layout=sp.layout, oval=sp.oval,
-                        double2=sp.double_ring, inner2=sp.inner_ring, fill=sp.fill_border, add_in=sp.add_in, order=sp.order, mark=sp.mark, mark_n=sp.mark_n, size=sp.size_mm)
+                        double2=sp.double_ring, inner2=sp.inner_ring, fill=sp.fill_border, add_in=sp.add_in, order=sp.order, mark=sp.mark, mark_n=sp.mark_n, size=sp.size_mm,
+                        png_dpi=int(self.png_dpi.get() or 600), a4=bool(self.a4.get()))
         try:
             self.cfg["plate"] = {"n": int(self.plate_n.get()), "w": self._plate_dim()[0], "h": self._plate_dim()[1],
                                  "border": bool(self.plate_border.get()),
