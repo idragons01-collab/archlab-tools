@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>사무실 이전 주소변경 도우미</title>
+<meta name="claude:search" content="사무실 이전 시 주소를 바꿔야 할 곳을 챙기는 체크리스트 도구. 이전 정보를 입력하면 사업자등록 정정, 협회 변경신고, 4대보험, 은행, 통신, 홍보 항목이 D-day와 바로가기 링크와 함께 정리되고, 거래처용 이전 안내문이 자동 작성된다. 이사 체크리스트, 주소변경 일괄 관리 도구와 비슷하다.">
 <style>
   :root {
     --bg: #f6f5f2; --card: #ffffff; --ink: #1f2328; --muted: #6b7078;
@@ -139,7 +140,7 @@
       </div>
     </div>
     <div class="row no-print" style="margin-top:16px">
-      <button class="btn ghost" onclick="window.print()">체크리스트 인쇄</button>
+      <button class="btn ghost" id="print">체크리스트 인쇄</button>
       <button class="btn danger" id="reset">전체 초기화</button>
     </div>
   </section>
@@ -333,7 +334,7 @@ function load() {
   } catch (e) {}
   return { info: {}, opts: { staff: true }, done: {}, memo: {}, custom: [] };
 }
-function save() { localStorage.setItem(KEY, JSON.stringify(state)); }
+function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
 
 function visibleItems() {
   const all = ITEMS.concat(state.custom);
@@ -549,9 +550,23 @@ $("#add-btn").addEventListener("click", () => {
   $("#add-title").value = ""; save(); render(); toast("항목을 추가했습니다");
 });
 $("#add-title").addEventListener("keydown", e => { if (e.key === "Enter") $("#add-btn").click(); });
-$("#reset").addEventListener("click", () => {
-  if (!confirm("입력한 정보와 체크 상태를 모두 지울까요?")) return;
-  localStorage.removeItem(KEY); state = load(); location.reload();
+let resetArmed = null;
+$("#reset").addEventListener("click", e => {
+  const b = e.currentTarget;
+  if (!resetArmed) {
+    b.textContent = "한 번 더 누르면 모두 지웁니다";
+    resetArmed = setTimeout(() => { resetArmed = null; b.textContent = "전체 초기화"; }, 4000);
+    return;
+  }
+  clearTimeout(resetArmed); resetArmed = null;
+  try { localStorage.removeItem(KEY); } catch (err) {}
+  state = { info: {}, opts: { staff: true }, done: {}, memo: {}, custom: [] };
+  for (const f of FIELDS) $("#f-" + f).value = "";
+  for (const o of OPTS) $("#o-" + o).checked = !!state.opts[o];
+  b.textContent = "전체 초기화"; render(); toast("초기화했습니다");
+});
+$("#print").addEventListener("click", () => {
+  try { window.print(); } catch (err) {}
 });
 document.querySelectorAll(".tab").forEach(b => b.addEventListener("click", () => {
   document.querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x === b));
@@ -570,7 +585,7 @@ $("#copy").addEventListener("click", async () => {
 });
 $("#mail").addEventListener("click", () => {
   const subject = `[${state.info.name || "사무소"}] 사무실 이전 안내`;
-  location.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(letterText())}`;
+  window.location.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(letterText())}`;
 });
 render();
 </script>
