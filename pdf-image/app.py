@@ -27,7 +27,7 @@ import printing
 import updater
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.6.3"
+APP_VERSION = "1.6.4"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -251,7 +251,7 @@ class App(_BaseTk):
         bar = tk.Frame(self, bg=self._bg, padx=8, pady=2)
         bar.pack(fill="x")
 
-        def put(name, label, cmd, color="gray", padx=(0, 0)):
+        def put(name, label, cmd, color="gray", padx=(3, 3)):
             f, b = self._icon_cell(bar, name, label, cmd, color, kind="square")
             f.pack(side="left", padx=padx)
             return b

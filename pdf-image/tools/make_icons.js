@@ -4,7 +4,7 @@ const fs = require('fs'); const path = require('path'); const { chromium } = req
 const I = require('./icons.js');
 const names = Object.keys(I);
 const VARIANTS = ['gray', 'gray_hover', 'orange', 'orange_hover', 'active', 'disabled'];
-const SIZES = { round: [60, 46, 24, 4, '50%'], small: [46, 36, 19, 3, '50%'], square: [60, 46, 24, 4, '11px'] }; // 칸, 단추 크기, 아이콘, 테두리, 모서리
+const SIZES = { round: [60, 46, 24, 4, '50%'], small: [46, 36, 19, 3, '50%'], square: [46, 40, 28, 4, '10px'] }; // 칸, 단추 크기, 아이콘, 테두리, 모서리
 const FCELL = 24, FS = 20;
 const OUT = path.join(__dirname, '..', 'assets', 'icons');
 const cssFor = (CELL, D, IC, RIM, RAD) => `
@@ -20,6 +20,17 @@ body{margin:0;background:transparent}
 .active::before{background:linear-gradient(180deg,#dfe1e6,#eff0f3);box-shadow:inset 0 3px 5px rgba(0,0,0,.18),inset 0 -1px 2px rgba(255,255,255,.8)}
 .active{box-shadow:0 2px 4px rgba(40,45,60,.16),inset 0 1px 1px #fff}
 .disabled{opacity:.45}
+/* 작은 단추(편집 줄): 바깥 그림자 최소 */
+.k-small .btn{box-shadow:0 1px 1.5px rgba(40,45,60,.16),inset 0 1px 1px #fff}
+.k-small .hover{box-shadow:0 1px 2px rgba(40,45,60,.22),inset 0 1px 1px #fff}
+.k-small .active{box-shadow:0 0.5px 1px rgba(40,45,60,.14),inset 0 1px 1px #fff}
+/* 맨 윗줄: 외곽 없이 아이콘만 (마우스를 올리면 옅은 바탕) */
+.k-square .btn,.k-square .btn::before{background:none;box-shadow:none}
+.k-square .hover::before{background:rgba(60,65,80,.07)}
+.k-square .active::before{background:rgba(60,65,80,.12);box-shadow:none}
+.k-square svg.ic{stroke:#7d818b;stroke-width:1.6}
+.k-square .hover svg.ic{stroke:#4a4e57}
+.k-square .o svg.ic{stroke:url(#og)}
 svg.ic{position:relative;width:${IC}px;height:${IC}px;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;stroke:#9a9da6}
 .o svg.ic{stroke:url(#og)}
 .fgrid{display:grid;grid-template-columns:repeat(2,${FCELL}px);grid-auto-rows:${FCELL}px}
@@ -37,7 +48,7 @@ const flat = `<div class="fgrid" id="f">${names.map(n =>
   for (const s of [1, 1.25, 1.5, 2]) {
     const p = await b.newPage({ viewport: { width: 800, height: 2400 }, deviceScaleFactor: s });
     for (const [kind, [CELL, D, IC, RIM, RAD]] of Object.entries(SIZES)) {
-      await p.setContent(`<!DOCTYPE html><html><head><style>${cssFor(CELL, D, IC, RIM, RAD)}</style></head><body>${defs}${roundFor()}<div style="height:20px"></div>${flat}</body></html>`);
+      await p.setContent(`<!DOCTYPE html><html><head><style>${cssFor(CELL, D, IC, RIM, RAD)}</style></head><body class="k-${kind}">${defs}${roundFor()}<div style="height:20px"></div>${flat}</body></html>`);
       await (await p.$('#g')).screenshot({ path: path.join(OUT, `${kind}@${s}.png`), omitBackground: true });
       if (kind === 'round') await (await p.$('#f')).screenshot({ path: path.join(OUT, `flat@${s}.png`), omitBackground: true });
     }
