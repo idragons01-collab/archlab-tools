@@ -47,6 +47,8 @@ LAYOUT_TWO = "세로 두 줄 (오른쪽부터)"
 LAYOUT_ROW = "가로 한 줄"
 LAYOUTS = (LAYOUT_AUTO, LAYOUT_COL, LAYOUT_TWO, LAYOUT_ROW)
 
+OVAL_RATIO = 1.5  # 타원형 막도장 세로/가로
+
 COLORS = {"인주 빨강": "#c8161d", "주황 빨강": "#e0301e", "검정": "#111111", "파랑": "#1a3fa8"}
 
 
@@ -72,9 +74,11 @@ class StampSpec:
     font_index: int = 0
     size_mm: float = 12.0                # 지름(타원이면 가로)
     oval: bool = False                   # 막도장 타원형
+    fill_border: bool = True             # 막도장 글자를 테두리 모양에 맞춰 꽉 채우기
     layout: str = LAYOUT_AUTO
     border_mm: float = 0.0               # 0이면 크기에 맞춰 자동
-    double_ring: bool = True             # 사무소 도장 바깥 이중 테두리
+    double_ring: bool = False            # 사무소 도장 바깥 이중 테두리
+    inner_ring: bool = False             # 사무소 도장 고리 글자와 가운데 글자 사이 구분 원
     color: str = "#c8161d"
     worn: bool = False                   # 실제 찍은 듯한 인주 느낌
     seed: int = 7
@@ -108,7 +112,8 @@ def _is_builtin(spec: StampSpec) -> bool:
     return not spec.font_path or not Path(spec.font_path).exists()
 
 
-def glyph_mask(ch: str, spec: StampSpec, cell_w: int, cell_h: int, fill: bool = True) -> Image.Image:
+def glyph_mask(ch: str, spec: StampSpec, cell_w: int, cell_h: int, fill: bool = True,
+               stretch_limit: float | None = None) -> Image.Image:
     """한 글자를 칸 크기(cell_w x cell_h)에 꽉 채운 흑백 마스크(L)."""
     builtin = _is_builtin(spec)
     path = str(builtin_font_path(spec.style)) if builtin else spec.font_path
@@ -133,7 +138,7 @@ def glyph_mask(ch: str, spec: StampSpec, cell_w: int, cell_h: int, fill: bool = 
         # 도장 글씨처럼 칸을 꽉 채운다. 너무 좁은 글자(ㅣ 등)는 지나치게 늘이지 않는다.
         gw, gh = g.size
         sx, sy = cell_w / gw, cell_h / gh
-        lim = 2.6 if spec.style in (JEONSEO, GOIN) else 1.8
+        lim = stretch_limit or (2.6 if spec.style in (JEONSEO, GOIN) else 1.8)
         if sx > sy * lim:
             sx = sy * lim
         if sy > sx * lim:
@@ -205,7 +210,7 @@ def _fit_cells(cols: list[list[str]], rx: float, ry: float, span: float = 0.84, 
     W = 2 * rx * (span if ncol > 1 else 1)
     # 줄 너비: 한 줄이면 타원 폭 대부분, 여러 줄이면 고르게
     cells = []
-    gap = 0.05 * rx
+    gap = 0.09 * rx
     col_w = (2 * rx * span) / ncol if ncol > 1 else 2 * rx
     for ci, col in enumerate(cols):
         # 오른쪽 줄부터
@@ -222,24 +227,32 @@ def _fit_cells(cols: list[list[str]], rx: float, ry: float, span: float = 0.84, 
             cells.append([ch, x0 + gap / 2, y0 + gap / 2, x1 - gap / 2, y1 - gap / 2])
     # 각 칸을 타원 안으로 줄인다: 먼저 가로, 그다음 세로
     out = []
+
+    def inside(x0, y0, x1, y1):
+        for px in (x0, x1):
+            for py in (y0, y1):
+                if (px / (rx * slack)) ** 2 + (py / (ry * slack)) ** 2 > 1:
+                    return False
+        return True
+
+    def shrink(a0, a1, f):
+        """가운데 쪽 변은 두고 바깥쪽 변만 줄인다 (칸이 가운데를 걸치면 양쪽)."""
+        L = (a1 - a0) * f
+        eps = 1e-6
+        if a0 >= -eps:
+            return a0, a0 + L
+        if a1 <= eps:
+            return a1 - L, a1
+        m = (a0 + a1) / 2
+        return m - L / 2, m + L / 2
+
     for ch, x0, y0, x1, y1 in cells:
-        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
-        hw, hh = (x1 - x0) / 2, (y1 - y0) / 2
-
-        def inside(hw_, hh_):
-            for sx in (-1, 1):
-                for sy in (-1, 1):
-                    px, py = cx + sx * hw_, cy + sy * hh_
-                    if (px / (rx * slack)) ** 2 + (py / (ry * slack)) ** 2 > 1:
-                        return False
-            return True
-
-        min_hw = hw * 0.45
-        while not inside(hw, hh) and hw > min_hw:
-            hw *= 0.97
-        while not inside(hw, hh) and hh > 4:
-            hh *= 0.97
-        out.append((ch, cx - hw, cy - hh, cx + hw, cy + hh))
+        w0 = x1 - x0
+        while not inside(x0, y0, x1, y1) and (x1 - x0) > w0 * 0.45:
+            x0, x1 = shrink(x0, x1, 0.97)
+        while not inside(x0, y0, x1, y1) and (y1 - y0) > 4:
+            y0, y1 = shrink(y0, y1, 0.97)
+        out.append((ch, x0, y0, x1, y1))
     _ = W
     return out
 
@@ -262,7 +275,7 @@ def render_mask(spec: StampSpec, ppm: float = 40.0) -> Image.Image:
 
 def _render_name(spec: StampSpec, ppm: float) -> Image.Image:
     W = mm_to_px(spec.size_mm, ppm)
-    H = mm_to_px(spec.size_mm * (1.3 if spec.oval else 1.0), ppm)
+    H = mm_to_px(spec.size_mm * (OVAL_RATIO if spec.oval else 1.0), ppm)
     pad = max(2, int(ppm * 0.3))
     im = Image.new("L", (W + 2 * pad, H + 2 * pad), 0)
     d = ImageDraw.Draw(im)
@@ -273,9 +286,56 @@ def _render_name(spec: StampSpec, ppm: float) -> Image.Image:
     inner_gap = bw * 1.3 + ppm * 0.25
     rx, ry = W / 2 - bw - inner_gap, H / 2 - bw - inner_gap
     cx, cy = pad + W / 2, pad + H / 2
+    if spec.fill_border and len(cols) == 1:
+        inner_gap = bw * 0.9 + ppm * 0.15
+        rx, ry = W / 2 - bw - inner_gap, H / 2 - bw - inner_gap
+        layer = _fill_layer(cols, spec, rx, ry)
+        im.paste(255, (int(cx - layer.width / 2), int(cy - layer.height / 2)), layer)
+        return im
     span = 0.92 if len(cols) > 1 else 0.90
     _place(im, spec, _fit_cells(cols, rx, ry, span), cx, cy, rx, ry)
     return im
+
+
+def _fill_layer(cols: list[list[str]], spec: StampSpec, rx: float, ry: float) -> Image.Image:
+    """한 줄로 세운 글자를 테두리(타원) 모양에 맞춰 꽉 채운다 (목도장처럼).
+    글자마다 그 높이의 타원 폭만큼 넓히고, 위아래 끝은 곡선을 따라 살짝 좁혀 빈틈을 줄인다."""
+    Wd, Hd = max(4, int(2 * rx)), max(4, int(2 * ry))
+    layer = Image.new("L", (Wd, Hd), 0)
+    col = cols[0]
+    n = len(col)
+    gy = Hd * (0.03 if n > 1 else 0)
+    row_h = (Hd - gy * (n - 1)) / n
+
+    def half_w(y):  # y: 가운데 기준
+        t = min(1.0, abs(y) / ry)
+        return rx * math.sqrt(max(0.0, 1 - t * t))
+
+    for ri, ch in enumerate(col):
+        y0 = ri * (row_h + gy)
+        y1 = y0 + row_h
+        ym = (y0 + y1) / 2 - Hd / 2
+        # 칸 높이 안에서 가장 넓은 곳과 가장 좁은 곳의 중간 폭을 쓴다
+        edge = max(abs(y0 - Hd / 2), abs(y1 - Hd / 2))
+        inner = min(abs(y0 - Hd / 2), abs(y1 - Hd / 2)) if (y0 - Hd / 2) * (y1 - Hd / 2) > 0 else 0
+        hw = (half_w(inner) * 0.55 + half_w(edge) * 0.45) * 0.97
+        w, h = max(2, int(2 * hw)), max(2, int(row_h))
+        g = glyph_mask(ch, spec, w, h, stretch_limit=2.3)
+        # 줄마다 폭을 타원 곡선에 맞게 조금씩 늘이고 줄인다
+        warped = Image.new("L", (Wd, h), 0)
+        for yy in range(h):
+            row = g.crop((0, yy, w, yy + 1))
+            if not row.getbbox():
+                continue
+            ty = y0 + yy - Hd / 2
+            k = half_w(ty) / max(1.0, hw)
+            k = min(1.12, max(0.55, k))
+            nw = max(1, int(w * k))
+            warped.paste(row.resize((nw, 1), Image.BILINEAR), ((Wd - nw) // 2, yy))
+        layer.paste(255, (0, int(y0)), warped)
+    clip = Image.new("L", layer.size, 0)
+    ImageDraw.Draw(clip).ellipse([0, 0, Wd - 1, Hd - 1], fill=255)
+    return ImageChops.multiply(layer, clip)
 
 
 def _place(im: Image.Image, spec: StampSpec, cells, cx: float, cy: float, rx: float, ry: float) -> None:
@@ -301,34 +361,35 @@ def _render_office(spec: StampSpec, ppm: float) -> Image.Image:
     d = ImageDraw.Draw(im)
     c = S / 2
     R = D / 2
-    bw = max(1, round((spec.border_mm or _auto_border(spec.size_mm) * 0.9) * ppm))
+    auto_bw = _auto_border(spec.size_mm) * (0.9 if spec.double_ring else 0.62)
+    bw = max(1, round((spec.border_mm or auto_bw) * ppm))
     d.ellipse([c - R, c - R, c + R - 1, c + R - 1], outline=255, width=bw)
-    r_out = R - bw
+    r_out = R - bw - ppm * 0.15
     if spec.double_ring:
         thin = max(1, round(bw * 0.45))
         g2 = bw * 0.9
         r2 = R - bw - g2
         d.ellipse([c - r2, c - r2, c + r2, c + r2], outline=255, width=thin)
-        r_out = r2 - thin
+        r_out = r2 - thin - ppm * 0.1
     # 고리 글자 띠
-    band = R * 0.31
+    band = R * 0.30
     r_in = r_out - band
     thin = max(1, round(bw * 0.6))
-    d.ellipse([c - r_in, c - r_in, c + r_in, c + r_in], outline=255, width=thin)
-    # 바깥 고리 글자
+    if spec.inner_ring:
+        d.ellipse([c - r_in, c - r_in, c + r_in, c + r_in], outline=255, width=thin)
+    else:
+        thin = 0
+    # 바깥 고리 글자: 맨 위 점에서 시작해 시계 방향으로 고르게
     ring = [ch for ch in (spec.ring_text or "") if not ch.isspace()]
     if ring:
         n = len(ring)
-        gap_deg = 34 if n < 14 else 22 if n < 22 else 12  # 아래쪽 빈칸(별표 자리)
-        usable = 360 - gap_deg
-        step = usable / n
+        step = 360 / (n + 1)          # 글자 n개 + 맨 위 점 한 칸
         r_mid = (r_out + r_in + thin) / 2
-        ch_h = int((r_out - r_in - thin) * 0.90)
+        ch_h = int((r_out - r_in - thin) * 0.96)
         arc = 2 * math.pi * r_mid * step / 360
-        ch_w = int(min(ch_h * 1.05, arc * 0.92))
-        start = 180 + gap_deg / 2 + step / 2  # 아래쪽(180°) 왼편에서 시작, 시계 방향
+        ch_w = int(min(ch_h * 1.1, arc * 0.90))
         for i, ch in enumerate(ring):
-            ang = (start + i * step) % 360  # 0=위, 시계 방향
+            ang = (step * (i + 1)) % 360  # 0=위, 시계 방향
             g = glyph_mask(ch, spec, max(2, ch_w), max(2, ch_h))
             big = Image.new("L", (int(ch_h * 2.2), int(ch_h * 2.2)), 0)
             big.paste(g, ((big.width - g.width) // 2, (big.height - g.height) // 2))
@@ -336,11 +397,9 @@ def _render_office(spec: StampSpec, ppm: float) -> Image.Image:
             t = math.radians(ang)
             px, py = c + r_mid * math.sin(t), c - r_mid * math.cos(t)
             im.paste(255, (int(px - rot.width / 2), int(py - rot.height / 2)), rot)
-        # 아래쪽 빈칸에 작은 별
-        if gap_deg >= 20:
-            r_star = r_mid
-            sx, sy = c, c + r_star
-            _star(d, sx, sy, (r_out - r_in) * 0.28)
+        # 맨 위에 작은 점 (시작과 끝 구분)
+        dr = max(1.5, (r_out - r_in) * 0.13)
+        d.ellipse([c - dr, c - r_mid - dr, c + dr, c - r_mid + dr], fill=255)
     # 가운데 글자
     center = (spec.center_text or "").strip()
     if center:
@@ -351,8 +410,8 @@ def _render_office(spec: StampSpec, ppm: float) -> Image.Image:
                          (LAYOUT_COL if len(chars) <= 2 else LAYOUT_TWO))
         else:  # 줄마다 오른쪽부터 세로 한 줄
             cols = [[ch for ch in ln if not ch.isspace()] for ln in lines]
-        rr = r_in - thin - ppm * 0.3
-        _place(im, spec, _fit_cells(cols, rr, rr, 0.92), c, c, rr, rr)
+        rr = r_in - thin - ppm * 0.3 - (0 if spec.inner_ring else (r_out - r_in) * 0.12)
+        _place(im, spec, _fit_cells(cols, rr, rr, 0.94, slack=1.1), c, c, rr, rr)
     return im
 
 

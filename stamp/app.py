@@ -18,7 +18,7 @@ import stampcore as S
 import updater
 
 APP_NAME = "도장 만들기"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.1"
 FONT_UI = ("Malgun Gothic", 10)
 PREVIEW = 380
 
@@ -174,13 +174,18 @@ class App(tk.Tk):
         self.size_btns.pack(side="left")
         r = ttk.Frame(lf)
         r.pack(fill="x", pady=(6, 0))
-        self.oval = tk.BooleanVar(value=False)
+        self.oval = tk.BooleanVar(value=True)
         self.oval_chk = ttk.Checkbutton(r, text="타원형 (세로로 길게)", variable=self.oval, command=self.refresh_preview)
-        self.oval_chk.pack(side="left")
-        self.double = tk.BooleanVar(value=True)
+        self.fill = tk.BooleanVar(value=True)
+        self.fill_chk = ttk.Checkbutton(r, text="테두리에 꽉 채우기", variable=self.fill, command=self.refresh_preview)
+
+        self.double = tk.BooleanVar(value=False)
         self.double_chk = ttk.Checkbutton(r, text="바깥 테두리 두 줄", variable=self.double,
                                           command=self.refresh_preview)
-        self.double_chk.pack(side="left")
+        self.inner = tk.BooleanVar(value=False)
+        self.inner_chk = ttk.Checkbutton(r, text="가운데 구분 원", variable=self.inner,
+                                         command=self.refresh_preview)
+
         r = ttk.Frame(lf)
         r.pack(fill="x", pady=(6, 0))
         ttk.Label(r, text="테두리 굵기").pack(side="left")
@@ -251,13 +256,19 @@ class App(tk.Tk):
             self.center_row.pack(fill="x", pady=2)
             self.center_tip.pack(anchor="w")
             self.layout_row.pack(fill="x", pady=(4, 0))
-            self.oval_chk.state(["disabled"])
-            self.double_chk.state(["!disabled"])
+            self.oval_chk.pack_forget()
+            self.fill_chk.pack_forget()
+            self.double_chk.pack(side="left")
+            self.inner_chk.pack(side="left", padx=(12, 0))
+
         else:
             self.name_row.pack(fill="x", pady=2)
             self.layout_row.pack(fill="x", pady=(4, 0))
-            self.oval_chk.state(["!disabled"])
-            self.double_chk.state(["disabled"])
+            self.double_chk.pack_forget()
+            self.inner_chk.pack_forget()
+            self.oval_chk.pack(side="left")
+            self.fill_chk.pack(side="left", padx=(12, 0))
+
         for w in self.size_btns.winfo_children():
             w.destroy()
         sizes = OFFICE_SIZES if office else NAME_SIZES
@@ -299,8 +310,8 @@ class App(tk.Tk):
         return S.StampSpec(
             kind=self.kind.get(), name=self.name.get(), ring_text=self.ring.get(), center_text=center,
             style=self.style_var.get(), font_path=f.path if f else "", font_index=f.index if f else 0,
-            size_mm=self._size(), oval=self.oval.get(), layout=self.layout.get(),
-            border_mm=round(b, 2) if b >= 0.2 else 0.0, double_ring=self.double.get(), color=self.color.get(),
+            size_mm=self._size(), oval=self.oval.get(), fill_border=self.fill.get(), layout=self.layout.get(),
+            border_mm=round(b, 2) if b >= 0.2 else 0.0, double_ring=self.double.get(), inner_ring=self.inner.get(), color=self.color.get(),
             worn=self.worn.get(), seed=self.seed)
 
     def _font_info(self) -> fontscan.FontInfo | None:
@@ -375,7 +386,7 @@ class App(tk.Tk):
         self.border_lbl.configure(text="자동" if b < 0.2 else f"{b:.1f} mm")
         sp = self.spec()
         try:
-            h_mm = sp.size_mm * (1.3 if sp.oval and sp.kind == S.KIND_NAME else 1)
+            h_mm = sp.size_mm * (S.OVAL_RATIO if sp.oval and sp.kind == S.KIND_NAME else 1)
             ppm = (PREVIEW - 20) / max(sp.size_mm, h_mm)
             im = S.render(sp, ppm)
         except Exception as e:  # noqa: BLE001
@@ -394,7 +405,7 @@ class App(tk.Tk):
         f = self._font_info()
         fname = f.name if f else f"내장 글꼴({sp.style} 느낌)"
         shape = "타원" if sp.oval and sp.kind == S.KIND_NAME else "원형"
-        dim = f"{sp.size_mm:g} × {sp.size_mm * 1.3:g} mm" if shape == "타원" else f"지름 {sp.size_mm:g} mm"
+        dim = f"{sp.size_mm:g} × {sp.size_mm * S.OVAL_RATIO:g} mm" if shape == "타원" else f"지름 {sp.size_mm:g} mm"
         self.real_lbl.configure(text=f"{sp.kind} · {shape} {dim} · {sp.style} · {fname}")
 
     # ------------------------------------------------------------ 저장
@@ -467,7 +478,7 @@ class App(tk.Tk):
                          ("layout", self.layout)):
             if c.get(key):
                 var.set(c[key])
-        for key, var in (("oval", self.oval), ("double", self.double)):
+        for key, var in (("oval2", self.oval), ("double2", self.double), ("inner", self.inner), ("fill", self.fill)):
             if key in c:
                 var.set(bool(c[key]))
         if c.get("size"):
@@ -482,7 +493,7 @@ class App(tk.Tk):
         sp = self.spec()
         self.cfg.update(kind=sp.kind, style=sp.style, name=self.name.get(), ring=self.ring.get(),
                         center=self.center.get(), color=sp.color, layout=sp.layout, oval=sp.oval,
-                        double=sp.double_ring, size=sp.size_mm)
+                        double2=sp.double_ring, inner=sp.inner_ring, fill=sp.fill_border, size=sp.size_mm)
         save_settings(self.cfg)
         self.destroy()
 
