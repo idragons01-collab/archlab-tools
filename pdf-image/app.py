@@ -27,7 +27,7 @@ import printing
 import updater
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.6.2"
+APP_VERSION = "1.6.3"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -1028,7 +1028,7 @@ class App(_BaseTk):
         "underline": "밑줄 그을 글씨 위를 왼쪽에서 오른쪽으로 끌어 주세요.  (단추를 길게 누르면 색·굵기 설정)",
         "strike": "가운데 줄을 그을 글씨 위를 끌어 주세요.  (단추를 길게 누르면 색·굵기 설정)",
         "pen": "마우스를 누른 채로 그립니다.  (단추를 길게 누르면 색·굵기 설정)",
-        "stamp": "넣을 곳을 클릭하세요. (다른 서명은 [서명·도장]을 다시 누르세요)",
+        "stamp": "넣을 곳을 클릭하세요. 페이지마다 클릭하면 같은 크기로 계속 들어갑니다. 두 번 클릭하면 크기를 숫자로 고칩니다.",
     }
 
     def set_tool(self, key):
@@ -1125,24 +1125,35 @@ class App(_BaseTk):
                 self.sel_annot = a
                 self._after_edit()
         elif t == "stamp" and self.pending_stamp:
+            # 이미 넣은 것을 누르면 옮기기·크기 조절
+            if self._on_handle(x, y):
+                self.cur.push_undo()
+                self._drag = ("resize", self.sel_annot)
+                return
+            hit = self._hit(x, y)
+            if hit is not None:
+                self.sel_annot = hit
+                self._draw_selection()
+                self.cur.push_undo()
+                self._drag = ("move", hit, x, y, False)
+                return
             try:
                 im = E.load_stamp(str(self.pending_stamp))
+                w_mm, _h = E.stamp_size_mm(self.pending_stamp)
             except Exception as ex:  # noqa: BLE001
                 messagebox.showerror(APP_NAME, f"서명 그림을 열 수 없습니다.\n{ex}")
                 return
             aspect = im.width / max(1, im.height)
-            w = 30 / 25.4 * 72 if aspect <= 1.6 else 50 / 25.4 * 72  # 도장 30mm, 가로 서명 50mm
+            w = w_mm * E.MM
             h = w / aspect
             self.cur.push_undo()
             a = E.make("stamp", rect=(x - w / 2, y - h / 2, x + w / 2, y + h / 2),
                        image=str(self.pending_stamp), aspect=aspect)
             self._page_annots().append(a)
             self.sel_annot = a
-            self.tool = "select"
-            for k, b in self.tool_btns.items():
-                b.set_active(k == "select")
-            self.prev_cv.configure(cursor="arrow")
-            self.tool_hint.configure(text="서명·도장을 넣었습니다. 끌어서 옮기고, 파란 네모로 크기를 조절하세요.")
+            self.tool_hint.configure(
+                text=f"넣었습니다 (가로 {w_mm:g}mm). 다른 곳·다른 페이지를 클릭하면 같은 크기로 또 들어갑니다. "
+                     "두 번 클릭하면 크기를 숫자로 고칩니다. 끝내려면 [선택].")
             self._after_edit()
 
     def _p_move(self, e):
@@ -1192,6 +1203,10 @@ class App(_BaseTk):
                 self.cur.undo.pop()
             self._after_edit()
         elif d[0] == "resize":
+            a = d[1]
+            if a and a.get("kind") == "stamp" and a.get("image"):
+                x0, y0, x1, y1 = E.norm_rect(a["rect"])
+                E.set_stamp_size_mm(a["image"], (x1 - x0) / E.MM, (y1 - y0) / E.MM)
             self._after_edit()
         elif d[0] == "box":
             x0, y0, x1, y1 = E.norm_rect((d[1], d[2], x, y))
@@ -1222,11 +1237,15 @@ class App(_BaseTk):
                 self._after_edit()
 
     def _p_double(self, e):
-        if self.tool != "select" or not self.cur:
+        if self.tool not in ("select", "stamp") or not self.cur:
             return
         x, y = self._to_pt(e)
         a = self._hit(x, y)
-        if not a or a["kind"] not in ("text", "retext"):
+        if a and a["kind"] == "stamp":
+            self._drag = None
+            self.edit_stamp_size(a)
+            return
+        if self.tool != "select" or not a or a["kind"] not in ("text", "retext"):
             return
         self._drag = None
         res = dialogs.TextDialog(self, "글자 고치기", text=a.get("text", ""), size=a.get("size", 12),
@@ -1238,6 +1257,36 @@ class App(_BaseTk):
                 a["size"] = res[1]
             self.sel_annot = a
             self._after_edit()
+
+    def edit_stamp_size(self, a):
+        """넣은 서명·도장의 크기를 mm 숫자로 고친다 (가운데 기준)."""
+        x0, y0, x1, y1 = E.norm_rect(a["rect"])
+        aspect = a.get("aspect") or (x1 - x0) / max(1e-6, y1 - y0)
+        try:
+            nat = E.natural_stamp_mm(a["image"])
+        except Exception:  # noqa: BLE001
+            nat = None
+        res = dialogs.StampSizeDialog(self, (x1 - x0) / E.MM, aspect, nat,
+                                      pages=self.cur.count).show()
+        if not res:
+            return
+        w_mm, h_mm, remember, all_pages = res
+        self.cur.push_undo()
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        w, h = w_mm * E.MM, w_mm * E.MM / aspect
+        a["rect"] = (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
+        if remember:
+            E.set_stamp_size_mm(a["image"], w_mm, h_mm)
+        if all_pages:
+            for i in range(self.cur.count):
+                if i == self.cur_page:
+                    continue
+                lst = self.cur.annots.setdefault(i, [])
+                lst.append(E.make("stamp", rect=a["rect"], image=a["image"], aspect=aspect))
+        self.sel_annot = a
+        self._after_edit(all_thumbs=all_pages)
+        self.tool_hint.configure(text=f"크기를 가로 {w_mm:g} × 세로 {h_mm:g} mm로 맞췄습니다."
+                                 + (" 모든 페이지에 넣었습니다." if all_pages else ""))
 
     def delete_selected(self, _e=None):
         if self._typing(_e.widget if _e else None):
@@ -1776,12 +1825,25 @@ def _selftest_body(out_file, files, log):
         c.event_generate("<ButtonRelease-1>", x=int(ox + 360 * sc), y=int(oy + 360 * sc))
         app.update()
         moved = abs(doc.annots[0][-1]["rect"][0] - 320) < 2
-        kinds = sorted(a["kind"] for a in doc.annots[0])
+        # 도장 도구: 정한 크기(mm)로 클릭해서 넣기, 계속 같은 크기
+        E.set_stamp_size_mm(stamp, 25, 25)
+        app.pending_stamp = stamp
+        app.tool = "stamp"
+        before = len(doc.annots[0])
+        c.event_generate("<ButtonPress-1>", x=int(ox + 120 * sc), y=int(oy + 520 * sc))
+        c.event_generate("<ButtonRelease-1>", x=int(ox + 120 * sc), y=int(oy + 520 * sc))
+        app.update()
+        st_a = doc.annots[0][-1]
+        sw = (st_a["rect"][2] - st_a["rect"][0]) / E.MM
+        stamp_mm = len(doc.annots[0]) == before + 1 and abs(sw - 25) < 0.2
+        app.set_tool("select")
+        kinds = sorted({a["kind"] for a in doc.annots[0]})
         out_pdf = Path(tmp) / "편집.pdf"
         E.save_with_annotations(doc.src_pdf, doc.annots, out_pdf, doc.src_pwd)
         app.undo()
         stamp.unlink()
-        log.append(f"edit:{','.join(kinds)} moved={moved} saved={out_pdf.exists() and cv.pdf_page_count(out_pdf)}")
+        log.append(f"edit:{','.join(kinds)} moved={moved} saved={out_pdf.exists() and cv.pdf_page_count(out_pdf)}"
+                   f" stampmm={stamp_mm}")
         if printing.available():
             try:
                 log.append(f"printers:{len(printing.printers()[0])}")

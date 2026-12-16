@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import io
 import os
 import sys
@@ -317,6 +318,59 @@ def list_signatures() -> list[Path]:
     return sorted(data_dir().glob("*.png"), key=lambda p: p.stat().st_mtime, reverse=True)
 
 
+# ---- 서명·도장 크기 (mm) ----
+MM = 72 / 25.4  # 1mm = 2.8346pt
+
+
+def _sizes_file() -> Path:
+    return data_dir().parent / "서명크기.json"
+
+
+def _load_sizes() -> dict:
+    try:
+        return json.loads(_sizes_file().read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def natural_stamp_mm(path) -> tuple[float, float]:
+    """그림에 담긴 실제 크기(dpi)로 mm 크기를 구한다. dpi가 없으면 도장 30mm, 가로 서명 50mm."""
+    with Image.open(path) as im:
+        w, h = im.size
+        dpi = im.info.get("dpi")
+    try:
+        dx, dy = float(dpi[0]), float(dpi[1])
+    except Exception:  # noqa: BLE001
+        dx = dy = 0.0
+    if dx >= 100 and dy >= 100:
+        mw, mh = w / dx * 25.4, h / dy * 25.4
+        if 3 <= mw <= 300 and 3 <= mh <= 300:
+            return round(mw, 1), round(mh, 1)
+    aspect = w / max(1, h)
+    mw = 30.0 if aspect <= 1.6 else 50.0
+    return mw, round(mw / aspect, 1)
+
+
+def stamp_size_mm(path) -> tuple[float, float]:
+    """마지막으로 정한 크기(없으면 실제 크기)."""
+    v = _load_sizes().get(Path(path).name)
+    if isinstance(v, list) and len(v) == 2:
+        try:
+            return float(v[0]), float(v[1])
+        except (TypeError, ValueError):
+            pass
+    return natural_stamp_mm(path)
+
+
+def set_stamp_size_mm(path, w_mm: float, h_mm: float) -> None:
+    d = _load_sizes()
+    d[Path(path).name] = [round(float(w_mm), 1), round(float(h_mm), 1)]
+    try:
+        _sizes_file().write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+
+
 def _next_name(prefix: str) -> Path:
     d = data_dir()
     n = 1
@@ -335,9 +389,14 @@ def trim(img: Image.Image, pad: int = 4) -> Image.Image:
 
 def import_signature(path, remove_white=True, threshold=230) -> Path:
     """스캔한 도장·서명 그림을 불러와 흰 배경을 투명하게 만들어 보관."""
-    im = Image.open(path).convert("RGBA")
+    src = Image.open(path)
+    dpi = src.info.get("dpi")
+    im = src.convert("RGBA")
     if max(im.size) > 1600:
+        r = 1600 / max(im.size)
         im.thumbnail((1600, 1600), Image.LANCZOS)
+        if dpi:
+            dpi = (dpi[0] * r, dpi[1] * r)
     if remove_white:
         px = im.load()
         for y in range(im.height):
@@ -350,7 +409,10 @@ def import_signature(path, remove_white=True, threshold=230) -> Path:
                     px[x, y] = (r, g, b, int(a * (threshold - lum) / 40))
     im = trim(im)
     out = _next_name("불러온서명")
-    im.save(out)
+    if dpi and float(dpi[0]) >= 100:
+        im.save(out, dpi=(float(dpi[0]), float(dpi[1])))
+    else:
+        im.save(out)
     return out
 
 

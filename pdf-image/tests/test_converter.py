@@ -1,5 +1,6 @@
 """변환 기능 점검 (python pdf-image/tests/test_converter.py)."""
 import sys
+import os
 import tempfile
 from pathlib import Path
 
@@ -92,3 +93,20 @@ with tempfile.TemporaryDirectory() as d:
     px = Image.open(img).convert("RGB").getpixel((100, 65))  # 형광펜 자리
     assert px[2] < 200 and px[0] > 200, px
 print("편집 테스트 통과")
+
+# 서명·도장 크기 (mm)
+with tempfile.TemporaryDirectory() as t:
+    os.environ["APPDATA"] = t
+    p = ed.data_dir() / "도장1.png"
+    Image.new("RGBA", (472, 472), (200, 0, 0, 255)).save(p, dpi=(600, 600))  # 20mm
+    assert ed.natural_stamp_mm(p) == (20.0, 20.0), ed.natural_stamp_mm(p)
+    assert ed.stamp_size_mm(p) == (20.0, 20.0)
+    ed.set_stamp_size_mm(p, 15, 15)
+    assert ed.stamp_size_mm(p) == (15.0, 15.0)
+    q = ed.data_dir() / "손서명1.png"
+    Image.new("RGBA", (400, 100), (0, 0, 0, 255)).save(q)  # dpi 없음 → 가로 50mm
+    assert ed.natural_stamp_mm(q) == (50.0, 12.5), ed.natural_stamp_mm(q)
+    r = ed.import_signature(p)
+    assert abs(ed.natural_stamp_mm(r)[0] - 20) < 1.0, ed.natural_stamp_mm(r)
+    assert [x.name for x in ed.list_signatures()].count("서명크기.json") == 0
+print("도장 크기 테스트 통과")

@@ -241,6 +241,12 @@ class SignatureManager(_Modal):
             ttk.Label(side, text=tip, foreground="#666", font=("Malgun Gothic", 8)).pack(anchor="w", pady=(0, 8))
         self.white = tk.BooleanVar(value=True)
         ttk.Checkbutton(side, text="흰 배경 투명하게", variable=self.white).pack(anchor="w")
+        szf = ttk.Frame(f)
+        szf.pack(fill="x", pady=(0, 8))
+        self.sz = StampSize(szf)
+        self.sz.pack(side="left")
+        ttk.Label(szf, text="  (한 번 정한 크기는 기억합니다. 페이지마다 클릭하면 같은 크기로 계속 들어갑니다)",
+                  foreground="#666", font=("Malgun Gothic", 8)).pack(side="left")
         btns = ttk.Frame(f)
         btns.pack(fill="x")
         ttk.Label(btns, text=f"보관 위치: {E.data_dir()}", foreground="#888",
@@ -282,6 +288,22 @@ class SignatureManager(_Modal):
                 self.cv.create_rectangle(x + 2, y + 2, x + C - 2, y + C - 2, outline="#1f5aa6", width=3)
         rows = (len(self.items) + 3) // 4
         self.cv.configure(scrollregion=(0, 0, C * 4 + 10, max(rows * C + 10, C * 2)))
+        self._load_size()
+
+    def _load_size(self):
+        if getattr(self, "_size_for", None) == self.sel:
+            return
+        self._size_for = self.sel
+        if not self.sel:
+            return
+        try:
+            with Image.open(self.sel) as im:
+                aspect = im.width / max(1, im.height)
+            nat = E.natural_stamp_mm(self.sel)
+            w, _h = E.stamp_size_mm(self.sel)
+        except Exception:  # noqa: BLE001
+            return
+        self.sz.set(aspect, w, nat)
 
     def _click(self, e):
         x, y = self.cv.canvasx(e.x), self.cv.canvasy(e.y)
@@ -323,7 +345,112 @@ class SignatureManager(_Modal):
         if not self.sel:
             messagebox.showinfo(APP_NAME, "넣을 서명이나 도장을 먼저 만들거나 고르세요.", parent=self)
             return
+        v = self.sz.get()
+        if not v:
+            messagebox.showinfo(APP_NAME, "크기는 1~1000 mm 사이 숫자로 넣어 주세요.", parent=self)
+            return
+        E.set_stamp_size_mm(self.sel, *v)
         self.result = self.sel
+        self.destroy()
+
+
+# ---------------- 서명·도장 크기 (mm) ----------------
+class StampSize(ttk.Frame):
+    """가로·세로 mm 입력(비율 고정) + [실제 크기]."""
+
+    def __init__(self, master, aspect=1.0, w_mm=30.0, natural=None):
+        super().__init__(master)
+        self.aspect = aspect or 1.0
+        self.natural = natural
+        self.w = tk.StringVar(value=self._fmt(w_mm))
+        self.h = tk.StringVar(value=self._fmt(w_mm / self.aspect))
+        self._lock = False
+        ttk.Label(self, text="크기  가로").pack(side="left")
+        self.ew = ttk.Spinbox(self, from_=3, to=300, increment=1, width=6, textvariable=self.w)
+        self.ew.pack(side="left", padx=(4, 2))
+        ttk.Label(self, text="mm  ×  세로").pack(side="left")
+        self.eh = ttk.Spinbox(self, from_=3, to=300, increment=1, width=6, textvariable=self.h)
+        self.eh.pack(side="left", padx=(4, 2))
+        ttk.Label(self, text="mm").pack(side="left")
+        self.nat_btn = ttk.Button(self, text="실제 크기", command=self.reset, width=9)
+        self.nat_btn.pack(side="left", padx=(10, 0))
+        self.w.trace_add("write", lambda *_: self._sync("w"))
+        self.h.trace_add("write", lambda *_: self._sync("h"))
+
+    @staticmethod
+    def _fmt(v):
+        v = round(float(v), 1)
+        return str(int(v)) if v == int(v) else str(v)
+
+    @staticmethod
+    def _val(var):
+        try:
+            v = float(var.get().replace(",", "."))
+        except (ValueError, AttributeError):
+            return None
+        return v if 1 <= v <= 1000 else None
+
+    def _sync(self, which):
+        if self._lock:
+            return
+        src, dst = (self.w, self.h) if which == "w" else (self.h, self.w)
+        v = self._val(src)
+        if v is None:
+            return
+        self._lock = True
+        dst.set(self._fmt(v / self.aspect if which == "w" else v * self.aspect))
+        self._lock = False
+
+    def set(self, aspect, w_mm, natural=None):
+        self.aspect = aspect or 1.0
+        self.natural = natural
+        self._lock = True
+        self.w.set(self._fmt(w_mm))
+        self.h.set(self._fmt(w_mm / self.aspect))
+        self._lock = False
+
+    def reset(self):
+        if self.natural:
+            self.set(self.aspect, self.natural[0], self.natural)
+
+    def get(self):
+        """(가로 mm, 세로 mm) 또는 잘못된 값이면 None."""
+        w = self._val(self.w)
+        if w is None:
+            return None
+        return w, w / self.aspect
+
+
+class StampSizeDialog(_Modal):
+    """페이지에 넣은 서명·도장의 크기를 숫자로 고친다."""
+
+    def __init__(self, master, w_mm, aspect, natural, pages=1):
+        super().__init__(master, "서명·도장 크기")
+        f = ttk.Frame(self, padding=14)
+        f.pack()
+        self.sz = StampSize(f, aspect, w_mm, natural)
+        self.sz.pack(anchor="w")
+        self.remember = tk.BooleanVar(value=True)
+        ttk.Checkbutton(f, text="이 크기를 기억해 다음에도 같은 크기로 넣기",
+                        variable=self.remember).pack(anchor="w", pady=(10, 0))
+        self.all_pages = tk.BooleanVar(value=False)
+        if pages > 1:
+            ttk.Checkbutton(f, text=f"모든 페이지({pages}쪽)의 같은 자리에도 넣기",
+                            variable=self.all_pages).pack(anchor="w", pady=(4, 0))
+        b = ttk.Frame(f)
+        b.pack(fill="x", pady=(12, 0))
+        ttk.Button(b, text="취소", command=self.cancel).pack(side="right")
+        ttk.Button(b, text="적용", command=self.ok).pack(side="right", padx=6)
+        self.bind("<Return>", lambda e: self.ok())
+        self.sz.ew.focus_set()
+        self.sz.ew.selection_range(0, "end")
+
+    def ok(self):
+        v = self.sz.get()
+        if not v:
+            messagebox.showinfo(APP_NAME, "크기는 1~1000 mm 사이 숫자로 넣어 주세요.", parent=self)
+            return
+        self.result = (v[0], v[1], self.remember.get(), self.all_pages.get())
         self.destroy()
 
 
