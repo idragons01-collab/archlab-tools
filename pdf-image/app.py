@@ -27,7 +27,7 @@ import printing
 import updater
 
 APP_NAME = "PDF·이미지 변환기"
-APP_VERSION = "1.4.3"
+APP_VERSION = "1.5.0"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -150,6 +150,19 @@ EDIT_TOOLS = [
     ("pen", "✒", "펜", "자유롭게\n그리기"),
     ("stamp", "🖋", "서명·도장", "서명 추가\n도장 찍기"),
 ]
+# 길게 누름으로 보는 시간(ms). 휴대폰·윈도우 터치의 일반적인 길게 누르기(약 0.4~0.5초)에 맞춤.
+LONG_PRESS_MS = 500
+# 도구별 설정 창에 보일 항목: 색 종류(pen/hl), 선 굵기, 글자 크기
+TOOL_SETTINGS = {
+    "text": ("pen", False, True),
+    "retext": ("pen", False, False),
+    "highlight": ("hl", False, False),
+    "underline": ("pen", True, False),
+    "strike": ("pen", True, False),
+    "pen": ("pen", True, False),
+}
+PEN_COLORS = ["#111111", "#d0201b", "#1a3fa8", "#1d8a3a", "#e07b00", "#7b2fb5", "#7a7a7a", "#ffffff"]
+HL_COLORS = ["#ffe600", "#9cf06b", "#7fe3ff", "#ff9ad5", "#ffb347", "#c7a6ff"]
 TOOL_CURSOR = {"select": "arrow", "text": "xterm", "pen": "pencil", "stamp": "hand2"}
 
 
@@ -217,13 +230,21 @@ class App(_BaseTk):
         self.after(100, self._poll)
 
     # ================= 화면 만들기 =================
-    def _icon_cell(self, parent, name, label, command, color="gray", tip=None, kind="round"):
-        """둥근 아이콘 단추 + 아래 이름 묶음."""
+    def _icon_cell(self, parent, name, label, command, color="gray", tip=None, kind="round",
+                   long_press=None, swatch=None):
+        """둥근 아이콘 단추 + 아래 이름 묶음. swatch 를 주면 이름 아래에 현재 색 띠를 보여 준다."""
         bg = self._bg
         f = tk.Frame(parent, bg=bg)
-        b = IconButton(f, self.icons, name, command, color=color, bg=bg, kind=kind)
+        b = IconButton(f, self.icons, name, command, color=color, bg=bg, kind=kind,
+                       long_press=long_press, long_ms=LONG_PRESS_MS)
         b.pack()
         tk.Label(f, text=label, bg=bg, fg="#333", font=("Malgun Gothic", 8, "bold")).pack()
+        if swatch:
+            bar = tk.Frame(f, bg=swatch, width=26, height=4)
+            bar.pack(pady=(1, 0))
+            b.swatch = bar
+        else:
+            tk.Frame(f, bg=bg, width=26, height=4).pack(pady=(1, 0))
         return f, b
 
     def _build_toolbar(self):
@@ -837,7 +858,11 @@ class App(_BaseTk):
         bar.configure(style="TFrame")
 
         def cell(key, name, label, tip, cmd, gap=False, color="gray"):
-            f, b = self._icon_cell(bar, name, label, cmd, color, kind="small")
+            st = TOOL_SETTINGS.get(key)
+            sw = (self.hl_color if st[0] == "hl" else self.pen_color) if st else None
+            f, b = self._icon_cell(bar, name, label, cmd, color, kind="small",
+                                   long_press=(lambda btn, k=key: self.open_tool_settings(k, btn)) if st else None,
+                                   swatch=sw)
             if key:
                 self.tool_btns[key] = b
             cells.append((f, gap))
@@ -866,44 +891,128 @@ class App(_BaseTk):
         bar.bind("<Configure>", reflow)
         self.after(50, reflow)
 
-        opt = ttk.Frame(parent)
-        opt.pack(fill="x", pady=(0, 4))
-        ttk.Label(opt, text="펜·글자 색", style="Cap.TLabel").pack(side="left")
-        self.pen_sw = tk.Label(opt, width=2, bg=self.pen_color, relief="solid", bd=1, cursor="hand2")
-        self.pen_sw.pack(side="left", padx=(3, 10))
-        self.pen_sw.bind("<Button-1>", lambda e: self._pick_color("pen"))
-        ttk.Label(opt, text="형광펜 색", style="Cap.TLabel").pack(side="left")
-        self.hl_sw = tk.Label(opt, width=2, bg=self.hl_color, relief="solid", bd=1, cursor="hand2")
-        self.hl_sw.pack(side="left", padx=(3, 10))
-        self.hl_sw.bind("<Button-1>", lambda e: self._pick_color("hl"))
-        ttk.Label(opt, text="선 굵기(pt)", style="Cap.TLabel").pack(side="left")
         self.line_w = tk.StringVar(value="1.5")
-        ttk.Spinbox(opt, from_=0.5, to=10, increment=0.5, textvariable=self.line_w, width=4).pack(side="left", padx=(3, 10))
-        ttk.Label(opt, text="글자 크기(pt)", style="Cap.TLabel").pack(side="left")
         self.font_size = tk.StringVar(value="12")
-        ttk.Spinbox(opt, from_=4, to=200, textvariable=self.font_size, width=4).pack(side="left", padx=(3, 10))
         self.tool_hint = ttk.Label(parent, text="", style="Cap.TLabel", foreground=ACCENT)
         self.tool_hint.pack(fill="x", pady=(0, 3))
 
-    def _pick_color(self, which):
-        from tkinter import colorchooser
-        cur = self.pen_color if which == "pen" else self.hl_color
-        c = colorchooser.askcolor(cur, parent=self)[1]
-        if not c:
-            return
+    def set_color(self, which, c):
         if which == "pen":
             self.pen_color = c
-            self.pen_sw.configure(bg=c)
         else:
             self.hl_color = c
-            self.hl_sw.configure(bg=c)
+        for k, b in self.tool_btns.items():
+            st = TOOL_SETTINGS.get(k)
+            if st and st[0] == which and hasattr(b, "swatch"):
+                b.swatch.configure(bg=c)
         a = self.sel_annot
         if a and self.cur:  # 고른 편집 항목 색도 바꾼다
             if (which == "hl") == (a["kind"] == "highlight") and a["kind"] not in ("whiteout", "stamp"):
                 self.cur.push_undo()
                 a["color"] = c
-                self.sel_annot = a
                 self._after_edit()
+
+    def _apply_width(self):
+        a = self.sel_annot
+        if a and self.cur and a["kind"] in ("underline", "strike", "pen"):
+            a["width"] = self._num(self.line_w, 1.5)
+            self._after_edit()
+
+    def _apply_size(self):
+        a = self.sel_annot
+        if a and self.cur and a["kind"] == "text":
+            a["size"] = self._num(self.font_size, 12)
+            self._after_edit()
+
+    def open_tool_settings(self, key, btn):
+        """편집 단추를 길게 누르면 나오는 색·굵기·글자 크기 창."""
+        which, show_w, show_size = TOOL_SETTINGS[key]
+        if getattr(self, "_settings_pop", None) is not None:
+            self._settings_pop.destroy()
+        pop = tk.Toplevel(self)
+        self._settings_pop = pop
+        pop.wm_overrideredirect(True)
+        pop.configure(bg="#c9ccd3")
+        body = tk.Frame(pop, bg="white", padx=10, pady=8)
+        body.pack(padx=1, pady=1)
+        names = {"text": "글자 넣기", "retext": "글씨 수정", "highlight": "형광펜", "underline": "밑줄",
+                 "strike": "중간선", "pen": "펜"}
+        tk.Label(body, text=f"{names[key]} 설정", bg="white", fg=ACCENT,
+                 font=("Malgun Gothic", 9, "bold")).pack(anchor="w")
+        tk.Label(body, text="형광펜 색" if which == "hl" else "펜·글자 색", bg="white", fg="#555",
+                 font=("Malgun Gothic", 8)).pack(anchor="w", pady=(6, 2))
+        grid = tk.Frame(body, bg="white")
+        grid.pack(anchor="w")
+        cur = self.hl_color if which == "hl" else self.pen_color
+        palette = HL_COLORS if which == "hl" else PEN_COLORS
+        cells = []
+
+        def choose(c):
+            self.set_color(which, c)
+            for cc, w in cells:
+                w.configure(highlightbackground=ACCENT if cc == c else "#cccccc",
+                            highlightthickness=2 if cc == c else 1)
+
+        for i, c in enumerate(palette):
+            w = tk.Label(grid, bg=c, width=3, height=1, cursor="hand2", highlightthickness=1,
+                         highlightbackground="#cccccc")
+            w.grid(row=i // 4, column=i % 4, padx=2, pady=2)
+            w.bind("<Button-1>", lambda e, c=c: choose(c))
+            cells.append((c, w))
+        choose(cur)
+
+        def other():
+            from tkinter import colorchooser
+            pop.grab_release()
+            c = colorchooser.askcolor(self.hl_color if which == "hl" else self.pen_color, parent=self)[1]
+            if c:
+                choose(c)
+            if pop.winfo_exists():
+                pop.grab_set()
+        tk.Button(body, text="다른 색…", command=other, relief="flat", bg="#f0f1f4",
+                  font=("Malgun Gothic", 8)).pack(anchor="w", pady=(4, 0))
+
+        if show_w:
+            tk.Label(body, text="선 굵기 (pt)", bg="white", fg="#555", font=("Malgun Gothic", 8)).pack(anchor="w", pady=(8, 0))
+            sc = tk.Scale(body, from_=0.5, to=8, resolution=0.5, orient="horizontal", length=170, bg="white",
+                          highlightthickness=0, variable=tk.DoubleVar(value=self._num(self.line_w, 1.5)),
+                          command=lambda v: (self.line_w.set(v), self._apply_width()))
+            sc.pack(anchor="w")
+        if show_size:
+            tk.Label(body, text="글자 크기 (pt)", bg="white", fg="#555", font=("Malgun Gothic", 8)).pack(anchor="w", pady=(8, 0))
+            row = tk.Frame(body, bg="white")
+            row.pack(anchor="w")
+            for v in (8, 10, 12, 14, 18, 24, 36):
+                tk.Button(row, text=str(v), width=3, relief="flat", bg="#f0f1f4", font=("Malgun Gothic", 8),
+                          command=lambda v=v: (self.font_size.set(str(v)), self._apply_size(), refresh_size())
+                          ).pack(side="left", padx=1)
+            sp = ttk.Spinbox(body, from_=4, to=200, textvariable=self.font_size, width=5,
+                             command=self._apply_size)
+            sp.pack(anchor="w", pady=(4, 0))
+
+            def refresh_size():
+                sp.set(self.font_size.get())
+        tk.Label(body, text="창 밖을 누르면 닫힙니다", bg="white", fg="#999", font=("Malgun Gothic", 7)).pack(anchor="e", pady=(6, 0))
+
+        pop.update_idletasks()
+        x = btn.winfo_rootx() + btn.winfo_width() // 2 - pop.winfo_reqwidth() // 2
+        y = btn.winfo_rooty() + btn.winfo_height() + 18
+        x = max(self.winfo_rootx(), min(x, self.winfo_rootx() + self.winfo_width() - pop.winfo_reqwidth()))
+        pop.geometry(f"+{x}+{y}")
+
+        def close(_e=None):
+            if pop.winfo_exists():
+                pop.grab_release()
+                pop.destroy()
+            self._settings_pop = None
+
+        def outside(e):
+            px, py = pop.winfo_rootx(), pop.winfo_rooty()
+            if not (px <= e.x_root < px + pop.winfo_width() and py <= e.y_root < py + pop.winfo_height()):
+                close()
+        pop.bind("<ButtonPress-1>", outside, add="+")
+        pop.bind("<Escape>", close)
+        pop.after(10, lambda: (pop.grab_set(), pop.focus_set()) if pop.winfo_exists() else None)
 
     def _num(self, var, default):
         try:
@@ -913,13 +1022,13 @@ class App(_BaseTk):
 
     HINTS = {
         "select": "편집한 것을 클릭해 옮기거나, 파란 네모(오른쪽 아래)를 끌어 크기 조절. 두 번 클릭하면 글자 고치기.",
-        "text": "글자를 넣을 곳을 클릭하세요.",
-        "retext": "고칠 글씨 위를 끌어서 덮으면, 새 글씨를 입력합니다.",
+        "text": "글자를 넣을 곳을 클릭하세요.  (단추를 길게 누르면 색·굵기 설정)",
+        "retext": "고칠 글씨 위를 끌어서 덮으면, 새 글씨를 입력합니다.  (단추를 길게 누르면 색·굵기 설정)",
         "whiteout": "지울 부분을 끌어서 흰색으로 가립니다.",
-        "highlight": "칠할 글씨 위를 끌어 주세요.",
-        "underline": "밑줄 그을 글씨 위를 왼쪽에서 오른쪽으로 끌어 주세요.",
-        "strike": "가운데 줄을 그을 글씨 위를 끌어 주세요.",
-        "pen": "마우스를 누른 채로 그립니다.",
+        "highlight": "칠할 글씨 위를 끌어 주세요.  (단추를 길게 누르면 색·굵기 설정)",
+        "underline": "밑줄 그을 글씨 위를 왼쪽에서 오른쪽으로 끌어 주세요.  (단추를 길게 누르면 색·굵기 설정)",
+        "strike": "가운데 줄을 그을 글씨 위를 끌어 주세요.  (단추를 길게 누르면 색·굵기 설정)",
+        "pen": "마우스를 누른 채로 그립니다.  (단추를 길게 누르면 색·굵기 설정)",
         "stamp": "넣을 곳을 클릭하세요. (다른 서명은 [서명·도장]을 다시 누르세요)",
     }
 

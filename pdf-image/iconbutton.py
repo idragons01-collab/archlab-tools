@@ -59,16 +59,20 @@ class IconButton(tk.Label):
     """둥근 입체 단추. color: 'gray'(보조) 또는 'orange'(주요). set_active(True)면 눌린 주황 모양."""
 
     def __init__(self, master, icons: IconSet, name: str, command=None, color: str = "gray",
-                 bg: str | None = None, tooltip: str | None = None, kind: str = "round"):
+                 bg: str | None = None, tooltip: str | None = None, kind: str = "round",
+                 long_press=None, long_ms: int = 500):
         self._ib_icons, self._ib_name, self._ib_color = icons, name, color
         self._ib_kind = kind
+        self._ib_long, self._ib_long_ms = long_press, long_ms
+        self._ib_timer = None
+        self._ib_fired = False
         self._ib_command = command
         self._enabled, self._active, self._hover, self._down = True, False, False, False
         super().__init__(master, image=icons.get(name, color, kind), bd=0, highlightthickness=0,
                          cursor="hand2", **({"bg": bg} if bg else {}))
         self.bind("<Enter>", lambda e: self._set(hover=True))
         self.bind("<Leave>", lambda e: self._set(hover=False, down=False))
-        self.bind("<ButtonPress-1>", lambda e: self._set(down=True))
+        self.bind("<ButtonPress-1>", self._press)
         self.bind("<ButtonRelease-1>", self._release)
         self._ib_tip = None
         if tooltip:
@@ -88,7 +92,28 @@ class IconButton(tk.Label):
             setattr(self, f"_{k}", v)  # _hover, _down, _active
         super().configure(image=self._ib_icons.get(self._ib_name, self._variant(), self._ib_kind))
 
+    def _press(self, _e):
+        self._set(down=True)
+        self._ib_fired = False
+        if self._ib_long and self._enabled:
+            self._ib_timer = self.after(self._ib_long_ms, self._fire_long)
+
+    def _fire_long(self):
+        """길게 누름: 먼저 단추 기능(도구 선택)을 실행하고 설정 창을 연다."""
+        self._ib_timer = None
+        self._ib_fired = True
+        self._set(down=False)
+        if self._ib_command:
+            self._ib_command()
+        self._ib_long(self)
+
     def _release(self, e):
+        if self._ib_timer:
+            self.after_cancel(self._ib_timer)
+            self._ib_timer = None
+        if self._ib_fired:  # 길게 눌러 이미 처리함
+            self._ib_fired = False
+            return
         was_down = self._down
         self._set(down=False)
         inside = 0 <= e.x < self.winfo_width() and 0 <= e.y < self.winfo_height()
