@@ -30,7 +30,10 @@
   "extract",
   "split_each",
   "split_n",
-  "merge"
+  "merge",
+  "page_range",
+  "save_to",
+  "img_to_pdf"
  ],
  "variants": [
   "gray",

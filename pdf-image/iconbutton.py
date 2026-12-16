@@ -60,10 +60,11 @@ class IconButton(tk.Label):
 
     def __init__(self, master, icons: IconSet, name: str, command=None, color: str = "gray",
                  bg: str | None = None, tooltip: str | None = None, kind: str = "round",
-                 long_press=None, long_ms: int = 500):
+                 long_press=None, long_ms: int = 500, long_runs: bool = True):
         self._ib_icons, self._ib_name, self._ib_color = icons, name, color
         self._ib_kind = kind
         self._ib_long, self._ib_long_ms = long_press, long_ms
+        self._ib_long_runs = long_runs  # 길게 누를 때 단추 기능도 실행할지
         self._ib_timer = None
         self._ib_fired = False
         self._ib_command = command
@@ -103,7 +104,7 @@ class IconButton(tk.Label):
         self._ib_timer = None
         self._ib_fired = True
         self._set(down=False)
-        if self._ib_command:
+        if self._ib_command and self._ib_long_runs:
             self._ib_command()
         self._ib_long(self)
 

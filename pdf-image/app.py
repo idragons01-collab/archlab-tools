@@ -27,7 +27,7 @@ import printing
 import updater
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.6.6"
+APP_VERSION = "1.7.0"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -386,7 +386,7 @@ class App(_BaseTk):
 
     def _build_actions(self, root):
         # 화면이 낮은 노트북에서도 모든 단추가 보이도록 세로 스크롤
-        holder = tk.Canvas(root, highlightthickness=0, width=340)
+        holder = tk.Canvas(root, highlightthickness=0, width=340, bg=self._bg)
         vsb = ttk.Scrollbar(root, orient="vertical", command=holder.yview)
         holder.configure(yscrollcommand=vsb.set)
         holder.pack(side="left", fill="both", expand=True)
@@ -406,101 +406,260 @@ class App(_BaseTk):
         holder.bind("<Configure>", on_conf)
         holder.bind_all("<MouseWheel>", lambda e: self._right_wheel(e, holder), add="+")
 
-        # ① 페이지 선택
-        sel = ttk.LabelFrame(r, text=" ① 페이지 선택 ", padding=8)
-        sel.pack(fill="x")
-        self.info_lbl = ttk.Label(sel, text="", wraplength=300, justify="left")
-        self.info_lbl.pack(anchor="w")
-        self.sel_lbl = ttk.Label(sel, text="", wraplength=300, justify="left", foreground=ACCENT)
-        self.sel_lbl.pack(anchor="w", pady=(2, 4))
-        row = ttk.Frame(sel)
-        row.pack(fill="x")
-        ttk.Style(self).configure("Sel.TButton", padding=(2, 3))
-        for i, (txt, cmd, ic) in enumerate((("전체 선택", self.select_all, "select_all"),
-                                            ("선택 해제", self.select_none, "select_none"),
-                                            ("홀/짝", self.select_odd_even, "odd_even"))):
-            ttk.Button(row, text=txt, command=cmd, image=self.icons.flat_icon(ic, "gray"), compound="left",
-                       style="Sel.TButton", width=0).grid(row=0, column=i, sticky="ew", padx=(0 if i == 0 else 2, 0))
-            row.columnconfigure(i, weight=1, uniform="sel")
-        row2 = ttk.Frame(sel)
-        row2.pack(fill="x", pady=(4, 0))
-        ttk.Label(row2, text="범위").pack(side="left")
+        # 설정 값 (길게 누르면 나오는 창에서 바꾼다)
         self.range_var = tk.StringVar()
-        e = ttk.Entry(row2, textvariable=self.range_var, width=14)
-        e.pack(side="left", padx=4, fill="x", expand=True)
-        e.bind("<Return>", lambda ev: self.select_range())
-        ttk.Button(row2, text="적용", command=self.select_range, width=5).pack(side="left")
-        ttk.Label(sel, text="예) 1-3, 5, 8-", style="Sub.TLabel").pack(anchor="w")
-
-        # ② 이미지로 저장
-        img = ttk.LabelFrame(r, text=" ② 이미지로 저장 ", padding=8)
-        img.pack(fill="x", pady=(8, 0))
-        row = ttk.Frame(img)
-        row.pack(fill="x")
-        ttk.Label(row, text="형식").pack(side="left")
         self.fmt_var = tk.StringVar(value="PNG")
-        ttk.Combobox(row, textvariable=self.fmt_var, values=["PNG", "JPG", "TIFF", "BMP"], width=6,
-                     state="readonly").pack(side="left", padx=(4, 10))
-        ttk.Label(row, text="DPI").pack(side="left")
         self.dpi_var = tk.StringVar(value="200")
-        ttk.Combobox(row, textvariable=self.dpi_var, values=["72", "150", "200", "300", "400", "600"],
-                     width=5).pack(side="left", padx=(4, 10))
-        ttk.Label(row, text="품질").pack(side="left")
         self.q_var = tk.StringVar(value="92")
-        ttk.Spinbox(row, from_=50, to=100, textvariable=self.q_var, width=4).pack(side="left", padx=4)
-        self._act_btn(img, " 선택 페이지 → 이미지", lambda: self.do_images(False), "to_image")
-        self._act_btn(img, " 전체 페이지 → 이미지", lambda: self.do_images(True), "all_images")
-        ttk.Label(img, text="도면 출력용은 300 DPI 이상 권장", style="Sub.TLabel").pack(anchor="w")
-
-        # ③ PDF 추출·분리
-        ext = ttk.LabelFrame(r, text=" ③ PDF 추출·분리 ", padding=8)
-        ext.pack(fill="x", pady=(8, 0))
-        self._act_btn(ext, " 선택 페이지 → PDF 하나로 추출", self.do_extract, "extract")
-        self._act_btn(ext, " 선택 페이지 → 한 쪽씩 PDF 분리", self.do_split_each, "split_each")
-        row = ttk.Frame(ext)
-        row.pack(fill="x", pady=(2, 0))
         self.n_var = tk.StringVar(value="2")
-        ttk.Spinbox(row, from_=1, to=999, textvariable=self.n_var, width=4).pack(side="left")
-        ttk.Label(row, text="쪽마다").pack(side="left", padx=(4, 6))
-        b = ttk.Button(row, text=" 전체를 나누기", style="Act.TButton", command=self.do_split_every,
-                       image=self.icons.flat_icon("split_n"), compound="left")
-        b.pack(side="left", fill="x", expand=True)
-        self.action_buttons.append(b)
-
-        # ④ 합치기 / PDF 만들기
-        mg = ttk.LabelFrame(r, text=" ④ 합치기 · PDF 만들기 ", padding=8)
-        mg.pack(fill="x", pady=(8, 0))
-        row = ttk.Frame(mg)
-        row.pack(fill="x")
-        ttk.Label(row, text="용지").pack(side="left")
         self.paper_var = tk.StringVar(value="원본 크기")
-        ttk.Combobox(row, textvariable=self.paper_var, values=list(cv.PAPER_SIZES_MM), width=8,
-                     state="readonly").pack(side="left", padx=(4, 6))
         self.orient_var = tk.StringVar(value="자동")
-        ttk.Combobox(row, textvariable=self.orient_var, values=["자동", "세로", "가로"], width=4,
-                     state="readonly").pack(side="left", padx=(0, 6))
-        ttk.Label(row, text="여백").pack(side="left")
         self.margin_var = tk.StringVar(value="0")
-        ttk.Spinbox(row, from_=0, to=50, textvariable=self.margin_var, width=3).pack(side="left", padx=2)
-        ttk.Label(row, text="mm").pack(side="left")
-        self._act_btn(mg, " 열린 파일 합치기 → PDF 하나", self.do_merge, "merge")
-        ttk.Label(mg, text="'열린 파일' 순서대로 합칩니다(▲▼로 순서 변경). 목록에서 여러 개를 "
-                           "골라 두면 고른 것만 합칩니다. 용지 설정은 이미지에만 적용.",
-                  style="Sub.TLabel", wraplength=300, justify="left").pack(anchor="w")
-
-        # 저장 위치
-        out = ttk.LabelFrame(r, text=" 저장 위치 ", padding=8)
-        out.pack(fill="x", pady=(8, 0))
         self.out_mode = tk.StringVar(value="same")
-        row = ttk.Frame(out)
-        row.pack(fill="x")
-        ttk.Radiobutton(row, text="원본과 같은 폴더", variable=self.out_mode, value="same").pack(side="left")
-        ttk.Radiobutton(row, text="지정 폴더", variable=self.out_mode, value="custom").pack(side="left", padx=(8, 0))
-        ttk.Button(row, text="선택…", width=6, command=self.pick_out_dir).pack(side="right")
         self.out_dir = tk.StringVar(value="")
-        ttk.Label(out, textvariable=self.out_dir, style="Sub.TLabel", wraplength=300).pack(anchor="w")
         self.sub_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(out, text="여러 파일이 나올 때 하위 폴더 만들기", variable=self.sub_var).pack(anchor="w")
+        self._descs: dict[str, tk.StringVar] = {}
+
+        bg = self._bg
+        r.configure(style="Right.TFrame")
+        ttk.Style(self).configure("Right.TFrame", background=bg)
+        self.info_lbl = tk.Label(r, text="", wraplength=300, justify="left", bg=bg, fg="#333",
+                                 font=("Malgun Gothic", 9, "bold"))
+        self.info_lbl.pack(anchor="w", pady=(2, 0))
+        self.sel_lbl = tk.Label(r, text="", wraplength=300, justify="left", bg=bg, fg=ACCENT,
+                                font=("Malgun Gothic", 9))
+        self.sel_lbl.pack(anchor="w", pady=(0, 4))
+
+        def sep():
+            tk.Frame(r, bg="#c9ccd3", height=1).pack(fill="x", pady=5)
+
+        def row(key, icon, name, desc, cmd, color="gray", long=None, busy=False):
+            f = tk.Frame(r, bg=bg)
+            f.pack(fill="x", pady=1)
+            b = IconButton(f, self.icons, icon, cmd, color=color, bg=bg, kind="small",
+                           long_press=long, long_ms=LONG_PRESS_MS, long_runs=False)
+            b.pack(side="left")
+            t = tk.Frame(f, bg=bg)
+            t.pack(side="left", fill="x", expand=True, padx=(6, 0))
+            n = tk.Label(t, text=name, bg=bg, fg="#222", font=("Malgun Gothic", 9, "bold"), anchor="w", cursor="hand2")
+            n.pack(fill="x")
+            v = tk.StringVar(value=desc)
+            self._descs[key] = v
+            d = tk.Label(t, textvariable=v, bg=bg, fg="#777", font=("Malgun Gothic", 8), anchor="w",
+                         justify="left", wraplength=250, cursor="hand2")
+            d.pack(fill="x")
+            for w in (n, d):  # 글씨를 눌러도 단추와 같게 (길게 누르기 포함)
+                w.bind("<ButtonPress-1>", b._press)
+                w.bind("<ButtonRelease-1>", lambda e, b=b: b._release(self._fake_inside(b)))
+            if busy:
+                self.action_buttons.append(b)
+            return b
+
+        # 페이지 선택
+        row("all", "select_all", "전체 선택", "모든 페이지 고르기 (Ctrl+A)", self.select_all)
+        row("none", "select_none", "선택 해제", "고른 페이지 모두 풀기", self.select_none)
+        row("oddeven", "odd_even", "홀/짝", "누를 때마다 홀수쪽 ↔ 짝수쪽", self.select_odd_even)
+        self.range_btn = row("range", "page_range", "범위", "", self._range_click,
+                             long=lambda btn: self.pop_range(btn))
+        sep()
+        # 이미지로 저장
+        row("img_sel", "to_image", "선택 페이지 → 이미지", "", lambda: self.do_images(False), "orange",
+            long=lambda btn: self.pop_image_opts(btn), busy=True)
+        row("img_all", "all_images", "전체 페이지 → 이미지", "", lambda: self.do_images(True), "orange",
+            long=lambda btn: self.pop_image_opts(btn), busy=True)
+        sep()
+        # PDF 추출·분리
+        row("extract", "extract", "선택 페이지 → PDF 하나", "고른 페이지를 PDF 한 개로 뽑기", self.do_extract, "orange",
+            busy=True)
+        row("split_each", "split_each", "선택 페이지 → 한 쪽씩 PDF", "고른 페이지를 쪽마다 따로 저장",
+            self.do_split_each, "orange", busy=True)
+        row("split_n", "split_n", "전체를 나누기", "", self.do_split_every, "orange",
+            long=lambda btn: self.pop_split_n(btn), busy=True)
+        sep()
+        # 합치기 · PDF 만들기
+        row("merge", "merge", "열린 파일 합치기 → PDF 하나", "", self.do_merge, "orange",
+            long=lambda btn: self.pop_paper(btn), busy=True)
+        row("img_pdf", "img_to_pdf", "이미지 → PDF (한 장씩)", "", self.do_image_pdfs, "orange",
+            long=lambda btn: self.pop_paper(btn), busy=True)
+        sep()
+        self._out_btn = row("out", "save_to", "저장 위치", "", lambda: self.pop_out(self._out_btn),
+                            long=lambda btn: self.pop_out(btn))
+        for v in (self.range_var, self.fmt_var, self.dpi_var, self.q_var, self.n_var, self.paper_var,
+                  self.orient_var, self.margin_var, self.out_mode, self.out_dir, self.sub_var):
+            v.trace_add("write", lambda *_: self._refresh_descs())
+        self._refresh_descs()
+
+    @staticmethod
+    def _fake_inside(btn):
+        class _E:  # 글씨 위에서 뗀 것도 단추 안에서 뗀 것으로
+            x = y = 1
+        return _E()
+
+    def _refresh_descs(self):
+        d = self._descs
+        if not d:
+            return
+        hold = " · 길게 눌러 설정"
+        rng = self.range_var.get().strip()
+        d["range"].set((f"{rng} 쪽 고르기" if rng else "길게 눌러 쪽 번호 입력 (예: 1-3, 5, 8-)")
+                       + (hold if rng else ""))
+        fmt = self.fmt_var.get()
+        q = f" · 품질 {self.q_var.get()}" if fmt == "JPG" else ""
+        img = f"{fmt} · {self.dpi_var.get()} DPI{q}{hold}"
+        d["img_sel"].set(img)
+        d["img_all"].set(img)
+        d["split_n"].set(f"{self.n_var.get()}쪽마다 PDF로 나누기{hold}")
+        paper = self.paper_var.get()
+        if paper == "원본 크기":
+            ps = "용지: 원본 크기"
+        else:
+            ps = f"용지: {paper} · {self.orient_var.get()} · 여백 {self.margin_var.get()}mm"
+        d["merge"].set(f"열린 순서대로 합침 · {ps}{hold}")
+        d["img_pdf"].set(f"이미지 한 장 = PDF 한 개 · {ps}{hold}")
+        if self.out_mode.get() == "custom" and self.out_dir.get():
+            out = f"지정 폴더: {self.out_dir.get()}"
+        else:
+            out = "원본과 같은 폴더"
+        if self.sub_var.get():
+            out += " · 여러 파일은 하위 폴더에"
+        d["out"].set(out)
+
+    # ---------- 길게 누르면 나오는 설정 창 ----------
+    def _popup(self, btn, title):
+        old = getattr(self, "_settings_pop", None)
+        if old is not None and old.winfo_exists():
+            old.destroy()
+        pop = tk.Toplevel(self)
+        self._settings_pop = pop
+        pop.wm_overrideredirect(True)
+        pop.configure(bg="#c9ccd3")
+        body = tk.Frame(pop, bg="white", padx=12, pady=10)
+        body.pack(padx=1, pady=1)
+        tk.Label(body, text=title, bg="white", fg=ACCENT, font=("Malgun Gothic", 9, "bold")).pack(anchor="w")
+
+        def close(_e=None):
+            if pop.winfo_exists():
+                pop.grab_release()
+                pop.destroy()
+            self._settings_pop = None
+
+        def place():
+            tk.Label(body, text="창 밖을 누르면 닫힙니다", bg="white", fg="#999",
+                     font=("Malgun Gothic", 7)).pack(anchor="e", pady=(8, 0))
+            pop.update_idletasks()
+            pw, ph = pop.winfo_reqwidth(), pop.winfo_reqheight()
+            x = btn.winfo_rootx() - pw - 10  # 오른쪽 창이므로 단추 왼쪽에
+            if x < self.winfo_rootx():
+                x = btn.winfo_rootx() + btn.winfo_width() + 10
+            y = btn.winfo_rooty() - 10
+            y = max(self.winfo_rooty(), min(y, self.winfo_rooty() + self.winfo_height() - ph))
+            pop.geometry(f"+{x}+{y}")
+
+            def outside(e):
+                px, py = pop.winfo_rootx(), pop.winfo_rooty()
+                if not (px <= e.x_root < px + pop.winfo_width() and py <= e.y_root < py + pop.winfo_height()):
+                    close()
+            pop.bind("<ButtonPress-1>", outside, add="+")
+            pop.bind("<Escape>", close)
+            pop.after(10, lambda: (pop.grab_set(), pop.focus_set()) if pop.winfo_exists() else None)
+        return pop, body, close, place
+
+    @staticmethod
+    def _sub(body, text):
+        tk.Label(body, text=text, bg="white", fg="#555", font=("Malgun Gothic", 8)).pack(anchor="w", pady=(8, 2))
+
+    @staticmethod
+    def _choices(body, var, values, width=6, cols=4):
+        """눌러서 고르는 단추 묶음 (드롭다운 대신)."""
+        f = tk.Frame(body, bg="white")
+        f.pack(anchor="w")
+        for i, v in enumerate(values):
+            tk.Radiobutton(f, text=str(v), value=str(v), variable=var, indicatoron=False, width=width,
+                           font=("Malgun Gothic", 8), bg="#f0f1f4", selectcolor="#ffd9bf", relief="flat",
+                           offrelief="flat", bd=1, padx=2, pady=2, cursor="hand2"
+                           ).grid(row=i // cols, column=i % cols, padx=1, pady=1, sticky="ew")
+        return f
+
+    def _range_click(self):
+        if self.range_var.get().strip():
+            self.select_range()
+        else:
+            self.pop_range(self.range_btn)
+
+    def pop_range(self, btn):
+        pop, body, close, place = self._popup(btn, "범위로 페이지 고르기")
+        self._sub(body, "쪽 번호 (예: 1-3, 5, 8-)")
+        f = tk.Frame(body, bg="white")
+        f.pack(anchor="w")
+        e = ttk.Entry(f, textvariable=self.range_var, width=18)
+        e.pack(side="left")
+
+        def apply(_e=None):
+            close()
+            self.select_range()
+        ttk.Button(f, text="적용", width=5, command=apply).pack(side="left", padx=(4, 0))
+        e.bind("<Return>", apply)
+        tk.Label(body, text="8- 는 8쪽부터 끝까지", bg="white", fg="#999", font=("Malgun Gothic", 8)).pack(anchor="w", pady=(4, 0))
+        place()
+        pop.after(30, lambda: (e.focus_set(), e.select_range(0, "end")) if pop.winfo_exists() else None)
+
+    def pop_image_opts(self, btn):
+        pop, body, close, place = self._popup(btn, "이미지 저장 설정")
+        self._sub(body, "형식")
+        self._choices(body, self.fmt_var, ["PNG", "JPG", "TIFF", "BMP"])
+        self._sub(body, "해상도 (DPI)  · 도면 출력용은 300 이상 권장")
+        self._choices(body, self.dpi_var, [72, 150, 200, 300, 400, 600], width=5, cols=6)
+        f = tk.Frame(body, bg="white")
+        f.pack(anchor="w", pady=(3, 0))
+        tk.Label(f, text="직접", bg="white", fg="#555", font=("Malgun Gothic", 8)).pack(side="left")
+        ttk.Spinbox(f, from_=36, to=1200, increment=50, textvariable=self.dpi_var, width=6).pack(side="left", padx=4)
+        self._sub(body, "JPG 품질 (50~100)")
+        ttk.Spinbox(body, from_=50, to=100, textvariable=self.q_var, width=6).pack(anchor="w")
+        place()
+
+    def pop_split_n(self, btn):
+        pop, body, close, place = self._popup(btn, "전체를 나누기")
+        self._sub(body, "몇 쪽마다 나눌까요?")
+        self._choices(body, self.n_var, [1, 2, 3, 4, 5, 10], width=4, cols=6)
+        f = tk.Frame(body, bg="white")
+        f.pack(anchor="w", pady=(3, 0))
+        tk.Label(f, text="직접", bg="white", fg="#555", font=("Malgun Gothic", 8)).pack(side="left")
+        ttk.Spinbox(f, from_=1, to=999, textvariable=self.n_var, width=6).pack(side="left", padx=4)
+        tk.Label(f, text="쪽마다", bg="white", fg="#555", font=("Malgun Gothic", 8)).pack(side="left")
+        place()
+
+    def pop_paper(self, btn):
+        pop, body, close, place = self._popup(btn, "용지 설정 (이미지를 PDF로 만들 때)")
+        self._sub(body, "용지")
+        self._choices(body, self.paper_var, list(cv.PAPER_SIZES_MM), width=7)
+        self._sub(body, "방향")
+        self._choices(body, self.orient_var, ["자동", "세로", "가로"], width=7)
+        self._sub(body, "여백 (mm)")
+        ttk.Spinbox(body, from_=0, to=50, textvariable=self.margin_var, width=6).pack(anchor="w")
+        tk.Label(body, text="PDF 파일은 원래 크기 그대로 합칩니다.", bg="white", fg="#999",
+                 font=("Malgun Gothic", 8)).pack(anchor="w", pady=(6, 0))
+        place()
+
+    def pop_out(self, btn):
+        pop, body, close, place = self._popup(btn, "저장 위치")
+        for text, val in (("원본과 같은 폴더", "same"), ("지정 폴더", "custom")):
+            tk.Radiobutton(body, text=text, value=val, variable=self.out_mode, bg="white",
+                           activebackground="white", highlightthickness=0, font=("Malgun Gothic", 9)).pack(anchor="w")
+        f = tk.Frame(body, bg="white")
+        f.pack(anchor="w", padx=(22, 0))
+        lbl = tk.Label(f, textvariable=self.out_dir, bg="white", fg="#777", font=("Malgun Gothic", 8),
+                       wraplength=220, justify="left")
+
+        def pick():
+            pop.grab_release()
+            self.pick_out_dir()
+            if pop.winfo_exists():
+                pop.grab_set()
+        ttk.Button(f, text="폴더 고르기…", command=pick).pack(anchor="w")
+        lbl.pack(anchor="w")
+        tk.Checkbutton(body, text="여러 파일이 나올 때 하위 폴더 만들기", variable=self.sub_var, bg="white",
+                       activebackground="white", highlightthickness=0, font=("Malgun Gothic", 9)).pack(anchor="w", pady=(8, 0))
+        place()
 
     def _right_wheel(self, e, holder):
         # 오른쪽 기능 영역 위에서 휠을 돌리면 그 영역만 스크롤
@@ -1650,6 +1809,40 @@ class App(_BaseTk):
             return f"파일 {len(paths)}개를 합쳐 {target.name} ({n}쪽)로 저장했습니다.", target.parent
         self._start(job)
 
+    def do_image_pdfs(self):
+        """이미지 파일을 한 장씩 PDF 한 개로 저장 (목록에서 여러 개 고르면 고른 이미지 모두)."""
+        sel = list(self.file_lb.curselection())
+        docs = [self.docs[i] for i in sel] if len(sel) > 1 else ([self.cur] if self.cur else [])
+        docs = [d for d in docs if not d.is_pdf]
+        if not docs:
+            imgs = [d for d in self.docs if not d.is_pdf]
+            if not imgs:
+                messagebox.showinfo(APP_NAME, "PDF로 만들 이미지 파일을 열어 주세요.")
+                return
+            messagebox.showinfo(APP_NAME, "왼쪽 '열린 파일'에서 PDF로 만들 이미지를 골라 주세요.\n"
+                                          "(여러 개를 고르면 한 장씩 각각 PDF로 만듭니다)")
+            return
+        base = self._out_base(docs[0])
+        if base is None:
+            return
+        opts = self._paper_opts()
+        custom = self.out_mode.get() == "custom"
+
+        def job():
+            saved = []
+            for i, d in enumerate(docs):
+                self._report(i, len(docs), f"{d.path.name} → PDF")
+                src, pwd = self._edited_source(d)
+                folder = base if custom else d.path.parent
+                target = cv.unique_path(folder / f"{d.path.stem}.pdf")
+                cv.merge_files([src], target, {str(src): pwd} if pwd else None, **opts)
+                saved.append(target)
+            self._report(len(docs), len(docs), "완료")
+            if len(saved) == 1:
+                return f"{saved[0].name} 로 저장했습니다.", saved[0].parent
+            return f"이미지 {len(saved)}장을 PDF {len(saved)}개로 저장했습니다.", saved[0].parent
+        self._start(job)
+
     # ================= 업데이트 =================
     def check_update(self, manual=False):
         self.upd_btn.configure(state="disabled")
@@ -1794,7 +1987,8 @@ def _selftest_body(out_file, files, log):
     with tempfile.TemporaryDirectory() as tmp:
         app.out_mode.set("custom")
         app.out_dir.set(tmp)
-        actions = [lambda: app.do_images(True), app.do_extract, app.do_split_each, app.do_split_every]
+        actions = [lambda: app.do_images(True), app.do_extract, app.do_split_each, app.do_split_every,
+                   lambda: (app.show_doc(app.docs[-1]), app.do_image_pdfs())]
         for act in actions:
             app.select_all()
             act()

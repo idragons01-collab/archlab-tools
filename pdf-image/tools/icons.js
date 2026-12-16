@@ -31,4 +31,7 @@ module.exports = {
  split_each: '<circle cx="6" cy="7" r="2.5"/><circle cx="6" cy="17" r="2.5"/><path d="M8.2 8.3 20 18"/><path d="M8.2 15.7 20 6"/>',
  split_n: '<path d="M6 10V3h8l4 4v3"/><path d="M14 3v4h4"/><path d="M6 14v7h12v-7"/><path d="M3 12h2M8 12h2M13 12h2M18 12h3"/>',
  merge: '<rect x="3.5" y="3.5" width="7" height="8.5" rx="1"/><rect x="13.5" y="3.5" width="7" height="8.5" rx="1"/><path d="M7 12v2.5h10V12"/><path d="M12 14.5v6"/><path d="M9.5 18 12 20.5 14.5 18"/>',
+ page_range: '<rect x="3.5" y="5" width="5" height="14" rx="1"/><rect x="15.5" y="5" width="5" height="14" rx="1"/><path d="M10.5 12h3"/><path d="M11.8 10.3 10.3 12l1.5 1.7M12.2 10.3l1.5 1.7-1.5 1.7"/>',
+ save_to: '<path d="M3 18.5V6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v10a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/><path d="M12 10.5v6"/><path d="M9.5 14l2.5 2.5 2.5-2.5"/>',
+ img_to_pdf: '<rect x="2.5" y="6" width="9" height="9" rx="1.2"/><path d="M2.5 13l2.8-2.8 2.2 2.2 1.3-1.3 2.7 2.7"/><path d="M14 4h4.5L21.5 7v13H14z"/><path d="M18.5 4v3h3"/><path d="M15.8 12.5h3.8M15.8 15.5h3.8"/><path d="M11.5 18.5h1.3"/>',
 };
