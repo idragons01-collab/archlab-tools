@@ -18,7 +18,7 @@ import stampcore as S
 import updater
 
 APP_NAME = "Bstamp"
-APP_VERSION = "1.2.2"
+APP_VERSION = "1.3.0"
 FONT_UI = ("Malgun Gothic", 10)
 PREVIEW = 380
 
@@ -54,8 +54,9 @@ class App(tk.Tk):
         except Exception:
             pass
         k = max(1.0, self.winfo_fpixels("1i") / 96)
-        self.geometry(f"{int(1000 * k)}x{int(700 * k)}")
-        self.minsize(int(920 * k), int(650 * k))
+        sh = self.winfo_screenheight() - 80
+        self.geometry(f"{int(1000 * k)}x{min(int(790 * k), sh)}")
+        self.minsize(int(920 * k), min(int(760 * k), sh))
         self.configure(bg="#f4f5f7")
         self.q: queue.Queue = queue.Queue()
         self.fonts: list[fontscan.FontInfo] = []
@@ -134,6 +135,17 @@ class App(tk.Tk):
         self.center_row = ttk.Frame(self.txt_frame)
         ttk.Label(self.center_row, text="가운데 글자", width=9).pack(side="left")
         ttk.Entry(self.center_row, textvariable=self.center, width=22, font=("Malgun Gothic", 12)).pack(side="left")
+        self.mark = tk.StringVar(value=S.MARK_DOT)
+        self.mark_n = tk.IntVar(value=1)
+        self.mark_row = ttk.Frame(self.txt_frame)
+        ttk.Label(self.mark_row, text="맨 위 표시", width=9).pack(side="left")
+        ttk.Combobox(self.mark_row, textvariable=self.mark, values=S.MARKS, state="readonly",
+                     width=8).pack(side="left")
+        self.mark_n_lbl = ttk.Label(self.mark_row, text="개수")
+        self.mark_n_lbl.pack(side="left", padx=(10, 4))
+        ttk.Spinbox(self.mark_row, from_=1, to=9, increment=1, textvariable=self.mark_n, width=4,
+                    state="readonly", command=self.refresh_preview).pack(side="left")
+        ttk.Label(self.mark_row, text="(1~9)", style="Sub.TLabel").pack(side="left", padx=4)
         self.copy_tip = ttk.Label(self.txt_frame, text="글자는 '원본대조필'로 정해져 있습니다. 글씨체와 색만 고르세요.")
         self.center_tip = ttk.Label(self.txt_frame, style="Sub.TLabel",
                                     text="가운데 글자에 / 를 넣으면 줄을 나눕니다 (예: 대표/이사인)")
@@ -257,7 +269,9 @@ class App(tk.Tk):
         self.status = ttk.Label(self, style="Sub.TLabel", text="", padding=(14, 0, 14, 8))
         self.status.pack(fill="x")
 
-        for v in (self.name, self.ring, self.center, self.layout, self.size):
+        self.mark.trace_add("write", lambda *a: self.mark_n_lbl.configure(
+            text="숫자" if self.mark.get() == S.MARK_NUM else "개수"))
+        for v in (self.name, self.ring, self.center, self.layout, self.size, self.mark, self.mark_n):
             v.trace_add("write", lambda *a: self.refresh_preview())
         self._kind_changed(first=True)
 
@@ -266,7 +280,7 @@ class App(tk.Tk):
         office = self.kind.get() == S.KIND_OFFICE
         rnd = self.kind.get() == S.KIND_ROUND
         copy = self.kind.get() == S.KIND_COPY
-        for w in (self.copy_tip, self.size_fixed, self.size_spin, self.size_btns, self.name_row, self.ring_row, self.center_row, self.center_tip, self.layout_row,
+        for w in (self.mark_row, self.copy_tip, self.size_fixed, self.size_spin, self.size_btns, self.name_row, self.ring_row, self.center_row, self.center_tip, self.layout_row,
                   self.round_row, self.round_row2, self.oval_chk, self.fill_chk, self.double_chk, self.inner_chk):
             w.pack_forget()
         self.size_lbl.configure(text="크기" if copy else "지름(mm)")
@@ -286,6 +300,7 @@ class App(tk.Tk):
             self.ring_row.pack(fill="x", pady=2)
             self.center_row.pack(fill="x", pady=2)
             self.center_tip.pack(anchor="w")
+            self.mark_row.pack(fill="x", pady=(4, 0))
             self.layout_row.pack(fill="x", pady=(4, 0))
             self.oval_chk.pack_forget()
             self.fill_chk.pack_forget()
@@ -345,7 +360,13 @@ class App(tk.Tk):
             style=self.style_var.get(), font_path=f.path if f else "", font_index=f.index if f else 0,
             size_mm=self._size(), oval=self.oval.get(), fill_border=self.fill.get(), layout=self.layout.get(),
             border_mm=round(b, 2) if b >= 0.2 else 0.0, double_ring=self.double.get(), inner_ring=self.inner.get(), color=self.color.get(),
-            worn=self.worn.get(), seed=self.seed, add_in=self.add_in.get(), order=self.order.get())
+            worn=self.worn.get(), seed=self.seed, mark=self.mark.get(), mark_n=self._mark_n(), add_in=self.add_in.get(), order=self.order.get())
+
+    def _mark_n(self) -> int:
+        try:
+            return max(1, min(9, int(self.mark_n.get())))
+        except Exception:
+            return 1
 
     def _font_info(self) -> fontscan.FontInfo | None:
         name = self.font_var.get()
@@ -514,13 +535,16 @@ class App(tk.Tk):
         c = self.cfg
         for key, var in (("kind", self.kind), ("style", self.style_var), ("name", self.name),
                          ("ring", self.ring), ("center", self.center), ("color", self.color),
-                         ("layout", self.layout), ("order", self.order)):
+                         ("layout", self.layout), ("order", self.order),
+                         ("mark", self.mark)):
             if c.get(key):
                 var.set(c[key])
         for key, var in (("oval2", self.oval), ("double2", self.double), ("inner2", self.inner), ("fill", self.fill),
                          ("add_in", self.add_in)):
             if key in c:
                 var.set(bool(c[key]))
+        if c.get("mark_n"):
+            self.mark_n.set(int(c["mark_n"]))
         if c.get("size"):
             try:
                 self.size.set(float(c["size"]))
@@ -533,7 +557,7 @@ class App(tk.Tk):
         sp = self.spec()
         self.cfg.update(kind=sp.kind, style=sp.style, name=self.name.get(), ring=self.ring.get(),
                         center=self.center.get(), color=sp.color, layout=sp.layout, oval=sp.oval,
-                        double2=sp.double_ring, inner2=sp.inner_ring, fill=sp.fill_border, add_in=sp.add_in, order=sp.order, size=sp.size_mm)
+                        double2=sp.double_ring, inner2=sp.inner_ring, fill=sp.fill_border, add_in=sp.add_in, order=sp.order, mark=sp.mark, mark_n=sp.mark_n, size=sp.size_mm)
         save_settings(self.cfg)
         self.destroy()
 

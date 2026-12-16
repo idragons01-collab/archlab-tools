@@ -36,6 +36,9 @@ def main():
         assert q.read_bytes()[:5] == b"%PDF-"
         q = S.save_pdf(S.StampSpec(style=style), tmp / f"{style}_a4.pdf", a4=True)
         assert q.stat().st_size > 1000
+    for m in S.MARKS:
+        for k in (1, 5, 9):
+            S.render(S.StampSpec(kind=S.KIND_OFFICE, mark=m, mark_n=k), 10)
     im = S.render(S.StampSpec(kind=S.KIND_COPY), 20)
     assert abs(im.width / 20 - 51.6) < 0.2 and abs(im.height / 20 - 11.6) < 0.2, im.size
     assert S.round_grid(S.StampSpec(kind=S.KIND_ROUND, name="김철수")) == [["김", "철"], ["수", "인"]]

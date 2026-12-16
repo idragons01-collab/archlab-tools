@@ -41,6 +41,12 @@ BUILTIN = "기본 내장 글꼴"
 KIND_NAME = "막도장"
 KIND_ROUND = "원형 도장"
 KIND_OFFICE = "사무소 원형 도장"
+MARK_NONE = "없음"
+MARK_DOT = "점 ∙"
+MARK_STAR = "별 ★"
+MARK_NUM = "숫자"
+MARKS = (MARK_DOT, MARK_STAR, MARK_NUM, MARK_NONE)
+
 KIND_COPY = "원본대조필"
 KINDS = (KIND_NAME, KIND_ROUND, KIND_OFFICE, KIND_COPY)
 COPY_TEXT = "원본대조필"
@@ -84,6 +90,8 @@ class StampSpec:
     font_index: int = 0
     size_mm: float = 12.0                # 지름(타원이면 가로)
     oval: bool = False                   # 막도장 타원형
+    mark: str = MARK_DOT                 # 사무소 도장 맨 위 표시 (점, 별, 숫자, 없음)
+    mark_n: int = 1                      # 점·별이면 개수, 숫자면 그 숫자 (1~9)
     add_in: bool = True                  # 원형 도장 끝에 '인' 붙이기
     order: str = ORDER_AUTO              # 원형 도장 글자 읽는 순서
     fill_border: bool = True             # 막도장 글자를 테두리 모양에 맞춰 꽉 채우기
@@ -494,27 +502,47 @@ def _render_office(spec: StampSpec, ppm: float) -> Image.Image:
         d.ellipse([c - r_in, c - r_in, c + r_in, c + r_in], outline=255, width=thin)
     else:
         thin = 0
-    # 바깥 고리 글자: 맨 위 점에서 시작해 시계 방향으로 고르게
+    # 바깥 고리 글자: 맨 위 표시(점·별·숫자)에서 시작해 시계 방향으로 고르게
     ring = [ch for ch in (spec.ring_text or "") if not ch.isspace()]
+    mark = spec.mark if spec.mark in MARKS else MARK_DOT
+    mn = max(1, min(9, int(spec.mark_n or 1)))
+    if mark == MARK_NONE:
+        slots = 0
+    elif mark == MARK_NUM:
+        slots = 1
+    else:
+        slots = 1 + (mn - 1) // 3   # 점·별이 많으면 자리를 더 쓴다
     if ring:
         n = len(ring)
-        step = 360 / (n + 1)          # 글자 n개 + 맨 위 점 한 칸
+        total = n + slots if slots else n
+        step = 360 / total
         r_mid = (r_out + r_in + thin) / 2
         ch_h = int((r_out - r_in - thin) * 0.96)
         arc = 2 * math.pi * r_mid * step / 360
         ch_w = int(min(ch_h * 1.1, arc * 0.90))
+        first = step * slots / 2 + step / 2 if slots else 0  # 표시가 없으면 첫 글자가 맨 위
         for i, ch in enumerate(ring):
-            ang = (step * (i + 1)) % 360  # 0=위, 시계 방향
+            ang = (first + step * i) % 360
             g = glyph_mask(ch, spec, max(2, ch_w), max(2, ch_h))
-            big = Image.new("L", (int(ch_h * 2.2), int(ch_h * 2.2)), 0)
-            big.paste(g, ((big.width - g.width) // 2, (big.height - g.height) // 2))
-            rot = big.rotate(-ang, resample=Image.BICUBIC)
-            t = math.radians(ang)
-            px, py = c + r_mid * math.sin(t), c - r_mid * math.cos(t)
-            im.paste(255, (int(px - rot.width / 2), int(py - rot.height / 2)), rot)
-        # 맨 위에 작은 점 (시작과 끝 구분)
-        dr = max(1.5, (r_out - r_in) * 0.13)
-        d.ellipse([c - dr, c - r_mid - dr, c + dr, c - r_mid + dr], fill=255)
+            _paste_on_ring(im, g, c, r_mid, ang, ch_h)
+        # 맨 위 표시
+        band_h = r_out - r_in - thin
+        span = step * slots  # 표시에 쓰는 각도
+        if mark == MARK_NUM:
+            g = glyph_mask(str(mn), spec.copy(font_path="", style=GOIN), max(2, int(ch_w * 0.7)),
+                           max(2, int(ch_h * 0.75)), fill=False)
+            _paste_on_ring(im, g, c, r_mid, 0, ch_h)
+        elif mark in (MARK_DOT, MARK_STAR):
+            gap = min(span / mn, 14 if mark == MARK_DOT else 18)
+            for k in range(mn):
+                a = (k - (mn - 1) / 2) * gap
+                t = math.radians(a)
+                x, y = c + r_mid * math.sin(t), c - r_mid * math.cos(t)
+                if mark == MARK_DOT:
+                    dr = max(1.5, band_h * 0.14)
+                    d.ellipse([x - dr, y - dr, x + dr, y + dr], fill=255)
+                else:
+                    _star(d, x, y, max(2.0, band_h * (0.34 if mn <= 3 else 0.26)), rot=a)
     # 가운데 글자
     center = (spec.center_text or "").strip()
     if center:
@@ -535,10 +563,19 @@ def _render_office(spec: StampSpec, ppm: float) -> Image.Image:
     return im
 
 
-def _star(d: ImageDraw.ImageDraw, x: float, y: float, r: float) -> None:
+def _paste_on_ring(im: Image.Image, g: Image.Image, c: float, r_mid: float, ang: float, ch_h: int) -> None:
+    big = Image.new("L", (int(ch_h * 2.2), int(ch_h * 2.2)), 0)
+    big.paste(g, ((big.width - g.width) // 2, (big.height - g.height) // 2))
+    rot = big.rotate(-ang, resample=Image.BICUBIC)
+    t = math.radians(ang)
+    px, py = c + r_mid * math.sin(t), c - r_mid * math.cos(t)
+    im.paste(255, (int(px - rot.width / 2), int(py - rot.height / 2)), rot)
+
+
+def _star(d: ImageDraw.ImageDraw, x: float, y: float, r: float, rot: float = 0.0) -> None:
     pts = []
     for k in range(10):
-        a = math.radians(-90 + k * 36)
+        a = math.radians(-90 + rot + k * 36)
         rr = r if k % 2 == 0 else r * 0.42
         pts.append((x + rr * math.cos(a), y + rr * math.sin(a)))
     d.polygon(pts, fill=255)
