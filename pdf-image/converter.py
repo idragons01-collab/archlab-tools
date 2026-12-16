@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import os
+import tempfile
+import threading
 from pathlib import Path
 from typing import Callable, Iterable
 
@@ -22,6 +24,22 @@ PAPER_SIZES_MM = {
 }
 
 Progress = Callable[[int, int, str], None]
+
+# PDFium은 여러 스레드에서 동시에 쓰면 안 되므로 모든 호출을 이 잠금으로 감싼다.
+PDFIUM_LOCK = threading.RLock()
+
+
+def unique_path(path: str | os.PathLike) -> Path:
+    """같은 이름 파일이 있으면 '이름 (2).pdf' 식으로 바꿔 덮어쓰기를 막는다."""
+    path = Path(path)
+    if not path.exists():
+        return path
+    n = 2
+    while True:
+        cand = path.with_name(f"{path.stem} ({n}){path.suffix}")
+        if not cand.exists():
+            return cand
+        n += 1
 
 
 def parse_page_range(text: str, page_count: int) -> list[int]:
@@ -46,12 +64,13 @@ def parse_page_range(text: str, page_count: int) -> list[int]:
     return [p for p in pages if not (p in seen or seen.add(p))]
 
 
-def pdf_page_count(path: str | os.PathLike) -> int:
-    pdf = pdfium.PdfDocument(str(path))
-    try:
-        return len(pdf)
-    finally:
-        pdf.close()
+def pdf_page_count(path: str | os.PathLike, password: str | None = None) -> int:
+    with PDFIUM_LOCK:
+        pdf = pdfium.PdfDocument(str(path), password=password)
+        try:
+            return len(pdf)
+        finally:
+            pdf.close()
 
 
 def pdf_to_images(
@@ -284,3 +303,163 @@ def split_pdf(
     finally:
         src.close()
     return saved
+
+
+# ---------------- 화면(미리보기)에서 고른 페이지 번호로 작업 ----------------
+# pages 는 0부터 시작하는 페이지 번호 목록
+
+_EXT = {"PNG": ".png", "JPG": ".jpg", "JPEG": ".jpg", "TIFF": ".tif", "BMP": ".bmp"}
+
+
+def _save_image(img: Image.Image, target: Path, fmt: str, dpi: int, quality: int) -> None:
+    fmt = fmt.upper()
+    if fmt in ("JPG", "JPEG"):
+        _to_rgb(img).save(target, "JPEG", quality=quality, dpi=(dpi, dpi), optimize=True)
+    elif fmt == "TIFF":
+        img.save(target, "TIFF", compression="tiff_lzw", dpi=(dpi, dpi))
+    elif fmt == "BMP":
+        _to_rgb(img).save(target, "BMP")
+    else:
+        img.save(target, "PNG", dpi=(dpi, dpi))
+
+
+def open_pdf(path, password=None):
+    with PDFIUM_LOCK:
+        return pdfium.PdfDocument(str(path), password=password)
+
+
+def export_pages_as_images(path, pages, out_dir, fmt="PNG", dpi=200, quality=92,
+                           password=None, progress: Progress | None = None) -> list[Path]:
+    """PDF 또는 이미지 파일의 지정 페이지를 이미지로 저장."""
+    path, out_dir = Path(path), Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    ext = _EXT[fmt.upper()]
+    saved = []
+    if is_pdf(path):
+        with PDFIUM_LOCK:
+            pdf = pdfium.PdfDocument(str(path), password=password)
+            try:
+                width = len(str(len(pdf)))
+                for i, idx in enumerate(pages):
+                    if progress:
+                        progress(i, len(pages), f"{path.name} {idx + 1}쪽 → 이미지")
+                    page = pdf[idx]
+                    img = page.render(scale=dpi / 72.0, fill_color=(255, 255, 255, 255)).to_pil()
+                    page.close()
+                    if img.mode not in ("RGB", "L"):
+                        img = img.convert("RGB")
+                    target = unique_path(out_dir / f"{path.stem}_{str(idx + 1).zfill(width)}{ext}")
+                    _save_image(img, target, fmt, dpi, quality)
+                    saved.append(target)
+            finally:
+                pdf.close()
+    else:
+        frames = _load_frames(path)
+        for i, idx in enumerate(pages):
+            if progress:
+                progress(i, len(pages), f"{path.name} 변환 중")
+            img = frames[idx]
+            d = img.info.get("dpi") or (dpi, dpi)
+            fdpi = int(round(d[0])) if d and d[0] and d[0] > 1 else dpi
+            suffix = f"_{idx + 1}" if len(frames) > 1 else ""
+            target = unique_path(out_dir / f"{path.stem}{suffix}{ext}")
+            _save_image(img if fmt.upper() in ("PNG", "TIFF") else _to_rgb(img), target, fmt, fdpi, quality)
+            saved.append(target)
+    if progress:
+        progress(len(pages), len(pages), "완료")
+    return saved
+
+
+def _frames_to_pdf(frames, out_pdf, paper="원본 크기", orientation="자동", margin_mm=0, default_dpi=200):
+    paper_mm = PAPER_SIZES_MM.get(paper)
+    pages = []
+    for frame in frames:
+        dpi = frame.info.get("dpi") or (0, 0)
+        dpi_x = int(round(dpi[0])) if dpi and dpi[0] and dpi[0] > 1 else default_dpi
+        img = _to_rgb(frame)
+        if paper_mm:
+            img = _place_on_paper(img, paper_mm, margin_mm, orientation)
+        else:
+            img.info["dpi"] = (dpi_x, dpi_x)
+        pages.append(img)
+    res = pages[0].info.get("dpi", (default_dpi, default_dpi))[0]
+    rest = []
+    for img in pages[1:]:
+        d = img.info.get("dpi", (res, res))[0]
+        if d != res:
+            img = img.resize((max(1, round(img.width * res / d)), max(1, round(img.height * res / d))),
+                             Image.LANCZOS)
+        rest.append(img)
+    pages[0].save(out_pdf, "PDF", resolution=float(res), save_all=True, append_images=rest)
+
+
+def extract_pages_to_pdf(path, pages, out_pdf, password=None, paper="원본 크기",
+                         orientation="자동", margin_mm=0) -> Path:
+    """지정 페이지만 모아 PDF 하나로 저장."""
+    path, out_pdf = Path(path), Path(out_pdf)
+    out_pdf.parent.mkdir(parents=True, exist_ok=True)
+    if is_pdf(path):
+        with PDFIUM_LOCK:
+            src = pdfium.PdfDocument(str(path), password=password)
+            dest = pdfium.PdfDocument.new()
+            try:
+                dest.import_pages(src, list(pages))
+                dest.save(str(out_pdf))
+            finally:
+                dest.close()
+                src.close()
+    else:
+        frames = _load_frames(path)
+        _frames_to_pdf([frames[i] for i in pages], out_pdf, paper, orientation, margin_mm)
+    return out_pdf
+
+
+def split_pages_to_pdfs(path, groups, out_dir, password=None, progress: Progress | None = None,
+                        paper="원본 크기", orientation="자동", margin_mm=0) -> list[Path]:
+    """groups(페이지 번호 묶음 목록)마다 PDF 하나씩 저장."""
+    path, out_dir = Path(path), Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    total = pdf_page_count(path, password) if is_pdf(path) else len(_load_frames(path))
+    width = len(str(total))
+    saved = []
+    for gi, group in enumerate(groups):
+        if progress:
+            progress(gi, len(groups), f"{path.name} 나누는 중 ({gi + 1}/{len(groups)})")
+        a, b = group[0] + 1, group[-1] + 1
+        label = str(a).zfill(width) if len(group) == 1 else f"{str(a).zfill(width)}-{str(b).zfill(width)}"
+        target = unique_path(out_dir / f"{path.stem}_{label}.pdf")
+        extract_pages_to_pdf(path, group, target, password, paper, orientation, margin_mm)
+        saved.append(target)
+    if progress:
+        progress(len(groups), len(groups), "완료")
+    return saved
+
+
+def merge_files(paths, out_pdf, passwords: dict | None = None, paper="원본 크기", orientation="자동",
+                margin_mm=0, progress: Progress | None = None) -> Path:
+    """PDF와 이미지를 섞어서 목록 순서대로 PDF 하나로 합친다."""
+    paths = [Path(p) for p in paths]
+    out_pdf = Path(out_pdf)
+    out_pdf.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp, PDFIUM_LOCK:
+        dest = pdfium.PdfDocument.new()
+        try:
+            for i, p in enumerate(paths):
+                if progress:
+                    progress(i, len(paths), f"{p.name} 합치는 중")
+                if is_pdf(p):
+                    src_path, pwd = p, (passwords or {}).get(str(p))
+                else:
+                    src_path, pwd = Path(tmp) / f"{i}.pdf", None
+                    _frames_to_pdf(_load_frames(p), src_path, paper, orientation, margin_mm)
+                src = pdfium.PdfDocument(str(src_path), password=pwd)
+                try:
+                    dest.import_pages(src, index=len(dest))
+                finally:
+                    src.close()
+            if progress:
+                progress(len(paths), len(paths), "PDF 저장 중")
+            dest.save(str(out_pdf))
+        finally:
+            dest.close()
+    return out_pdf

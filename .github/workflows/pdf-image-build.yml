@@ -44,17 +44,22 @@ jobs:
       - name: 실행 파일 자체 점검
         run: |
           $out = "$env:RUNNER_TEMP\selftest.txt"
-          $p = Start-Process -FilePath "dist\PDF이미지변환기\PDF이미지변환기.exe" -ArgumentList "--selftest", $out -PassThru
+          $pdf = "$env:RUNNER_TEMP\샘플 도면.pdf"
+          $jpg = "$env:RUNNER_TEMP\현장사진.jpg"
+          python -c "import sys; sys.path.insert(0,'pdf-image'); import converter as c; from PIL import Image; Image.new('RGB',(900,600),'orange').save(sys.argv[2]); c.images_to_pdf([sys.argv[2]]*5, sys.argv[1], paper='A3')" $pdf $jpg
+          $p = Start-Process -FilePath "dist\PDF이미지변환기\PDF이미지변환기.exe" -ArgumentList "--selftest", "`"$out`"", "`"$pdf`"", "`"$jpg`"" -PassThru
           if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "selftest timed out" }
           $r = Get-Content $out -Encoding utf8
           Write-Host $r
           if ($r -notmatch "dnd=True") { throw "drag and drop not available: $r" }
+          if ($r -notmatch "docs=2 thumbs=5 preview=True actions=done,done,done,done") { throw "selftest failed: $r" }
 
       - name: 설치 프로그램 만들기 (Inno Setup)
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" pdf-image\installer\setup.iss
-          Compress-Archive -Path "dist\PDF이미지변환기\*" -DestinationPath "dist-installer\PDF이미지변환기_무설치판.zip"
+          $ver = (Select-String -Path pdf-image/app.py -Pattern 'APP_VERSION = "(.+)"').Matches[0].Groups[1].Value
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" pdf-image\installer\setup.iss
+          Compress-Archive -Path "dist\PDF이미지변환기\*" -DestinationPath "dist-installer\PDF-Image-Converter-Portable.zip"
           Get-ChildItem dist-installer
 
       - uses: actions/upload-artifact@v4
@@ -66,11 +71,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "pdf-image-v1.0.0"
+          $ver = (Select-String -Path pdf-image/app.py -Pattern 'APP_VERSION = "(.+)"').Matches[0].Groups[1].Value
+          $tag = "pdf-image-v$ver"
           $files = Get-ChildItem dist-installer | ForEach-Object { $_.FullName }
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag @files --clobber
           } else {
-            gh release create $tag @files --target $env:GITHUB_SHA --title "PDF·이미지 변환기 1.0.0" --notes "윈도우 설치 파일과 무설치(zip)판"
+            gh release create $tag @files --target $env:GITHUB_SHA --title "PDF·이미지 변환기 $ver" --notes "윈도우 설치 파일과 무설치(zip)판"
           }

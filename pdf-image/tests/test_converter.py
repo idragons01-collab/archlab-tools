@@ -30,3 +30,25 @@ with tempfile.TemporaryDirectory() as d:
     assert [c.pdf_page_count(x) for x in ev] == [4, 2]
     assert c.parse_page_range("1,3-", 5) == [0, 2, 3, 4]
 print("모든 테스트 통과")
+
+# 화면용(페이지 번호 기반) 기능
+with tempfile.TemporaryDirectory() as d:
+    d = Path(d)
+    pics = []
+    for i in range(3):
+        p = d / f"사진{i}.jpg"
+        Image.new("RGB", (400 + i * 100, 300), "gray").save(p)
+        pics.append(p)
+    pdf = c.images_to_pdf(pics, d / "doc.pdf")
+    assert len(c.export_pages_as_images(pdf, [0, 2], d / "img", "JPG", 100)) == 2
+    assert len(c.export_pages_as_images(pics[0], [0], d / "img", "PNG")) == 1
+    e = c.extract_pages_to_pdf(pdf, [2, 0], d / "e.pdf")
+    assert c.pdf_page_count(e) == 2
+    e2 = c.extract_pages_to_pdf(pics[1], [0], d / "e2.pdf", paper="A4")
+    assert c.pdf_page_count(e2) == 1
+    sp = c.split_pages_to_pdfs(pdf, [[0], [1, 2]], d / "sp")
+    assert [c.pdf_page_count(x) for x in sp] == [1, 2]
+    mg = c.merge_files([pdf, pics[0], e], d / "mg.pdf")
+    assert c.pdf_page_count(mg) == 6
+    assert c.unique_path(mg).name == "mg (2).pdf"
+print("화면용 기능 테스트 통과")
