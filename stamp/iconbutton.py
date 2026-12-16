@@ -25,8 +25,9 @@ class IconSet:
             want = 1.0
         self.scale = min(self.idx["scales"], key=lambda s: abs(s - want))
         self.flat = Image.open(os.path.join(d, f"flat@{self.scale}.png")).convert("RGBA")
+        # B급stamp 는 small·square 만 쓴다 (설치 파일 크기를 줄이려고 round 시트는 넣지 않음)
         self.sheets = {k: Image.open(os.path.join(d, f"{k}@{self.scale}.png")).convert("RGBA")
-                       for k in ("round", "small", "square")}
+                       for k in ("round", "small", "square") if os.path.exists(os.path.join(d, f"{k}@{self.scale}.png"))}
         self.cells = {"round": round(self.idx["cell"] * self.scale), "small": round(self.idx["small_cell"] * self.scale),
                       "square": round(self.idx["square_cell"] * self.scale)}
         mp = os.path.join(d, f"small_mask@{self.scale}.png")
