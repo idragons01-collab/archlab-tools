@@ -60,6 +60,7 @@ jobs:
           if ($r -notmatch "dnd=True") { throw "drag and drop not available: $r" }
           if ($r -notmatch "docs=2 thumbs=5 preview=True actions=done,done,done,done,done") { throw "selftest failed: $r" }
           if ($r -notmatch "edit:highlight,pen,retext,stamp,strike,text,underline,whiteout moved=True saved=5 stampmm=True") { throw "edit selftest failed: $r" }
+          if ($r -notmatch "capture=True") { throw "capture selftest failed: $r" }
           if ($r -notmatch "printers:\d+") { throw "printing selftest failed: $r" }
 
       - name: 설치 프로그램 만들기 (Inno Setup)

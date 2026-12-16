@@ -463,3 +463,51 @@ def merge_files(paths, out_pdf, passwords: dict | None = None, paper="원본 크
         finally:
             dest.close()
     return out_pdf
+
+
+# ---------------- 영역 캡처 ----------------
+def capture_region(src_pdf, page_index: int, rect, out_path, password=None, as_pdf=True,
+                   fmt="PNG", dpi=300, quality=92) -> Path:
+    """페이지의 일부(rect: 화면 기준 pt, 왼쪽 위 원점)를 PDF(벡터 그대로) 또는 이미지로 저장."""
+    x0, y0, x1, y1 = rect
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    if as_pdf:
+        from pypdf import PdfReader, PdfWriter
+        from pypdf.generic import RectangleObject
+        rd = PdfReader(str(src_pdf))
+        if rd.is_encrypted:
+            rd.decrypt(password or "")
+        w = PdfWriter()
+        page = w.add_page(rd.pages[page_index])
+        if (page.get("/Rotate") or 0) % 360:
+            page.transfer_rotation_to_content()
+        cb = page.cropbox
+        L, T = float(cb.left), float(cb.top)
+        box = RectangleObject((L + x0, T - y1, L + x1, T - y0))
+        page.mediabox = box
+        page.cropbox = box
+        with open(out_path, "wb") as f:
+            w.write(f)
+        return out_path
+    # 이미지: 먼저 그 부분만 남긴 임시 PDF를 만든 뒤 해상도에 맞춰 그린다 (회전된 쪽도 정확)
+    with tempfile.TemporaryDirectory() as tmp:
+        part = capture_region(src_pdf, page_index, rect, Path(tmp) / "part.pdf", password, as_pdf=True)
+        with PDFIUM_LOCK:
+            pdf = pdfium.PdfDocument(str(part))
+            try:
+                page = pdf[0]
+                img = page.render(scale=dpi / 72, fill_color=(255, 255, 255, 255)).to_pil()
+                page.close()
+            finally:
+                pdf.close()
+    img = img.convert("RGB")
+    fmt = fmt.upper()
+    kw = {"dpi": (dpi, dpi)}
+    if fmt in ("JPG", "JPEG"):
+        img.save(out_path, "JPEG", quality=int(quality), **kw)
+    elif fmt in ("TIF", "TIFF"):
+        img.save(out_path, "TIFF", compression="tiff_lzw", **kw)
+    else:
+        img.save(out_path, {"PNG": "PNG", "BMP": "BMP"}.get(fmt, "PNG"), **kw)
+    return out_path

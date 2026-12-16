@@ -27,7 +27,7 @@ import printing
 import updater
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.7.0"
+APP_VERSION = "1.7.1"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -475,6 +475,8 @@ class App(_BaseTk):
             self.do_split_each, "orange", busy=True)
         row("split_n", "split_n", "전체를 나누기", "", self.do_split_every, "orange",
             long=lambda btn: self.pop_split_n(btn), busy=True)
+        row("capture", "capture", "영역 캡처 → 이미지·PDF", "", self.start_capture, "orange",
+            long=lambda btn: self.pop_image_opts(btn), busy=True)
         sep()
         # 합치기 · PDF 만들기
         row("merge", "merge", "열린 파일 합치기 → PDF 하나", "", self.do_merge, "orange",
@@ -508,6 +510,7 @@ class App(_BaseTk):
         img = f"{fmt} · {self.dpi_var.get()} DPI{q}{hold}"
         d["img_sel"].set(img)
         d["img_all"].set(img)
+        d["capture"].set(f"미리보기에서 끌어 고른 부분만 저장 · 이미지 {fmt} {self.dpi_var.get()} DPI{hold}")
         d["split_n"].set(f"{self.n_var.get()}쪽마다 PDF로 나누기{hold}")
         paper = self.paper_var.get()
         if paper == "원본 크기":
@@ -1199,6 +1202,7 @@ class App(_BaseTk):
         "underline": "밑줄 그을 글씨 위를 왼쪽에서 오른쪽으로 끌어 주세요.  (단추를 길게 누르면 색·굵기 설정)",
         "strike": "가운데 줄을 그을 글씨 위를 끌어 주세요.  (단추를 길게 누르면 색·굵기 설정)",
         "pen": "마우스를 누른 채로 그립니다.  (단추를 길게 누르면 색·굵기 설정)",
+        "capture": "캡처할 부분을 미리보기에서 끌어 주세요. 다 하면 [선택] 또는 Esc.",
         "stamp": "넣을 곳을 클릭하세요. 페이지마다 클릭하면 같은 크기로 계속 들어갑니다. 두 번 클릭하면 크기를 숫자로 고칩니다.",
     }
 
@@ -1282,7 +1286,7 @@ class App(_BaseTk):
             else:
                 self.prev_cv.scan_mark(e.x, e.y)
                 self._drag = ("pan",)
-        elif t in E.TOOLS_BOX:
+        elif t in E.TOOLS_BOX or t == "capture":
             self._drag = ("box", x, y)
         elif t == "pen":
             self._drag = ("pen", [(x, y)])
@@ -1347,7 +1351,7 @@ class App(_BaseTk):
             c.delete("tmp")
             X0, Y0 = self._to_cv(d[1], d[2])
             X1, Y1 = self._to_cv(x, y)
-            col = {"highlight": self.hl_color, "underline": self.pen_color, "strike": self.pen_color}.get(self.tool, "#333")
+            col = {"capture": "#ff6a1f", "highlight": self.hl_color, "underline": self.pen_color, "strike": self.pen_color}.get(self.tool, "#333")
             c.create_rectangle(X0, Y0, X1, Y1, outline=col, dash=(4, 2), width=2, tags="tmp")
         elif d[0] == "pen":
             pts = d[1]
@@ -1384,6 +1388,9 @@ class App(_BaseTk):
             if (x1 - x0) < 3 or (y1 - y0) < 2:
                 return
             t = self.tool
+            if t == "capture":
+                self._finish_capture((x0, y0, x1, y1))
+                return
             lw = self._num(self.line_w, 1.5)
             if t == "retext":
                 res = dialogs.TextDialog(self, "글씨 수정 (덮어쓰기)", color=self.pen_color, show_size=False).show()
@@ -1809,6 +1816,53 @@ class App(_BaseTk):
             return f"파일 {len(paths)}개를 합쳐 {target.name} ({n}쪽)로 저장했습니다.", target.parent
         self._start(job)
 
+    def start_capture(self):
+        if not self.cur:
+            messagebox.showinfo(APP_NAME, "먼저 파일을 열어 주세요.")
+            return
+        self.set_tool("capture")
+
+    def _finish_capture(self, rect):
+        doc, page = self.cur, self.cur_page
+        W, H = doc.page_size(page)
+        x0, y0, x1, y1 = rect
+        x0, y0, x1, y1 = max(0, x0), max(0, y0), min(W, x1), min(H, y1)
+        if x1 - x0 < 3 or y1 - y0 < 3:
+            return
+        rect = (x0, y0, x1, y1)
+        mm = 25.4 / 72
+        res = dialogs.CaptureDialog(self, (x1 - x0) * mm, (y1 - y0) * mm, self.fmt_var.get(),
+                                    self.dpi_var.get()).show()
+        if not res:
+            return
+        as_pdf = res == "pdf"
+        base = self._out_base(doc)
+        if base is None:
+            return
+        fmt = self.fmt_var.get()
+        ext = ".pdf" if as_pdf else {"JPG": ".jpg", "TIFF": ".tif", "BMP": ".bmp"}.get(fmt, ".png")
+        target = filedialog.asksaveasfilename(
+            title="캡처 저장", defaultextension=ext, initialdir=str(base),
+            initialfile=cv.unique_path(base / f"{doc.path.stem}_{page + 1}쪽_캡처{ext}").name,
+            filetypes=[("PDF 파일", "*.pdf")] if as_pdf else [(f"{fmt} 그림", f"*{ext}")])
+        if not target:
+            return
+        target = Path(target)
+        try:
+            dpi = int(float(self.dpi_var.get()))
+            quality = int(float(self.q_var.get()))
+        except ValueError:
+            dpi, quality = 300, 92
+
+        def job():
+            src, pwd = self._edited_source(doc)
+            if not cv.is_pdf(src):
+                src, pwd = doc.src_pdf, doc.src_pwd
+            cv.capture_region(src, page, rect, target, pwd, as_pdf=as_pdf, fmt=fmt, dpi=dpi, quality=quality)
+            kind = "PDF" if as_pdf else f"{fmt} 이미지"
+            return f"고른 부분을 {kind}로 저장했습니다: {target.name}", target.parent
+        self._start(job)
+
     def do_image_pdfs(self):
         """이미지 파일을 한 장씩 PDF 한 개로 저장 (목록에서 여러 개 고르면 고른 이미지 모두)."""
         sel = list(self.file_lb.curselection())
@@ -1998,6 +2052,22 @@ def _selftest_body(out_file, files, log):
                 app.update()
                 time.sleep(0.02)
             results.append("error" if app.status.cget("text").startswith("오류") else "done")
+        # 영역 캡처 (이미지·PDF)
+        app.show_doc(app.docs[0])
+        app.update()
+        cap_ok = []
+        for kind in ("image", "pdf"):
+            dialogs.CaptureDialog = type("C", (), {"__init__": lambda self, *a, **k: None,
+                                                    "show": lambda self, k=kind: k})
+            tgt = Path(tmp) / f"캡처.{'pdf' if kind == 'pdf' else 'png'}"
+            filedialog.asksaveasfilename = lambda t=tgt, **k: str(t)
+            app._finish_capture((50, 50, 250, 200))
+            import time
+            while app.busy:
+                app.update()
+                time.sleep(0.02)
+            cap_ok.append(tgt.exists() and tgt.stat().st_size > 0)
+        log.append(f"capture={all(cap_ok)}")
         made = sum(1 for _ in Path(tmp).rglob("*.*"))
         # 편집: 미리보기에서 마우스로 형광펜·지우기·밑줄을 긋고, 글자·도장을 넣어 저장
         app.show_doc(app.docs[0])

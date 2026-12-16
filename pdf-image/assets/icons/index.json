@@ -33,7 +33,8 @@
   "merge",
   "page_range",
   "save_to",
-  "img_to_pdf"
+  "img_to_pdf",
+  "capture"
  ],
  "variants": [
   "gray",

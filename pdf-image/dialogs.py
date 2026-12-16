@@ -454,7 +454,28 @@ class StampSizeDialog(_Modal):
         self.destroy()
 
 
-# ---------------- 인쇄 ----------------
+# ---------------- 영역 캡처 ----------------
+class CaptureDialog(_Modal):
+    def __init__(self, master, w_mm, h_mm, fmt, dpi):
+        super().__init__(master, "영역 캡처")
+        f = ttk.Frame(self, padding=14)
+        f.pack()
+        ttk.Label(f, text=f"고른 부분: 가로 {w_mm:.0f} × 세로 {h_mm:.0f} mm").pack(anchor="w")
+        ttk.Label(f, text="어떻게 저장할까요?").pack(anchor="w", pady=(8, 6))
+        b = ttk.Frame(f)
+        b.pack(fill="x")
+        ttk.Button(b, text=f"이미지로 저장 ({fmt}, {dpi} DPI)", command=lambda: self.done("image")).pack(fill="x")
+        ttk.Button(b, text="PDF로 저장 (선·글자 그대로, 확대해도 선명)", command=lambda: self.done("pdf")).pack(
+            fill="x", pady=(4, 0))
+        ttk.Label(f, text="이미지 형식·DPI는 [영역 캡처] 단추를 길게 눌러 바꿉니다.", foreground="#777",
+                  font=("Malgun Gothic", 8)).pack(anchor="w", pady=(8, 0))
+        ttk.Button(f, text="취소", command=self.cancel).pack(anchor="e", pady=(8, 0))
+
+    def done(self, kind):
+        self.result = kind
+        self.destroy()
+
+
 class PrintDialog(_Modal):
     def __init__(self, master, printers, default, page_count, cur_page, selected, has_edits, props_cb):
         super().__init__(master, "인쇄")
