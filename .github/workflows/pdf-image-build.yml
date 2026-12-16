@@ -37,7 +37,7 @@ jobs:
       - name: 실행 파일 만들기 (PyInstaller)
         run: |
           pyinstaller --noconfirm --windowed --name "PDF이미지변환기" `
-            --icon pdf-image/app.ico --add-data "pdf-image/app.ico;." `
+            --icon pdf-image/app.ico --add-data "pdf-image/app.ico;." --add-data "pdf-image/assets;assets" `
             --collect-all tkinterdnd2 --collect-all pypdfium2 --collect-all pypdfium2_raw `
             --collect-submodules reportlab --hidden-import win32ui --hidden-import win32print `
             --paths pdf-image pdf-image/app.py

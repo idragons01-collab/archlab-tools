@@ -31,4 +31,6 @@
 - 인쇄: 프린터·범위·매수·맞춤/실제 크기·흑백 (pywin32 GDI)
 - 자동 업데이트: 켤 때 GitHub 릴리스에서 새 버전 확인 → 받아서 조용히 설치 후 다시 실행 (저장소가 공개여야 동작)
 
+단추 아이콘: `pdf-image/tools/icons.js`(선 아이콘 원본)와 `make_icons.js`(Playwright로 `assets/icons` 스프라이트 생성).
+
 설치 파일은 GitHub Actions(`.github/workflows/pdf-image-build.yml`)가 윈도우에서 빌드해 릴리스 `pdf-image-v<버전>`에 올립니다.

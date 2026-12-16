@@ -1,0 +1,47 @@
+// 단추 아이콘 스프라이트 만들기: node make_icons.js  (Playwright 필요)
+// 결과: ../assets/icons/round@{배율}.png, flat@{배율}.png, index.json
+const fs = require('fs'); const path = require('path'); const { chromium } = require('playwright');
+const I = require('./icons.js');
+const names = Object.keys(I);
+const VARIANTS = ['gray', 'gray_hover', 'orange', 'orange_hover', 'active', 'disabled'];
+const CELL = 60, D = 46, FCELL = 24, FS = 20;
+const OUT = path.join(__dirname, '..', 'assets', 'icons');
+const css = `
+body{margin:0;background:transparent}
+.grid{display:grid;grid-template-columns:repeat(${VARIANTS.length},${CELL}px);grid-auto-rows:${CELL}px}
+.c{display:flex;align-items:center;justify-content:center}
+.btn{position:relative;width:${D}px;height:${D}px;border-radius:50%;background:linear-gradient(160deg,#ffffff 0%,#eceef2 45%,#d3d5db 100%);
+ box-shadow:0 4px 7px rgba(40,45,60,.22),0 1px 2px rgba(40,45,60,.16),inset 0 1px 1px #fff;display:flex;align-items:center;justify-content:center}
+.btn::before{content:'';position:absolute;inset:4px;border-radius:50%;background:linear-gradient(180deg,#f6f7f9,#e3e5ea);
+ box-shadow:inset 0 1.5px 2px rgba(255,255,255,.9),inset 0 -1.5px 3px rgba(0,0,0,.06),0 1px 1px rgba(0,0,0,.08)}
+.hover::before{background:linear-gradient(180deg,#ffffff,#eef0f3)}
+.hover{box-shadow:0 5px 9px rgba(40,45,60,.26),0 1px 2px rgba(40,45,60,.16),inset 0 1px 1px #fff}
+.active::before{background:linear-gradient(180deg,#dfe1e6,#eff0f3);box-shadow:inset 0 3px 5px rgba(0,0,0,.18),inset 0 -1px 2px rgba(255,255,255,.8)}
+.active{box-shadow:0 2px 4px rgba(40,45,60,.16),inset 0 1px 1px #fff}
+.disabled{opacity:.45}
+svg.ic{position:relative;width:24px;height:24px;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;stroke:#9a9da6}
+.o svg.ic{stroke:url(#og)}
+.fgrid{display:grid;grid-template-columns:repeat(2,${FCELL}px);grid-auto-rows:${FCELL}px}
+svg.f{width:${FS}px;height:${FS}px;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;stroke:#8d9099}
+svg.f.o{stroke:url(#og)}`;
+const defs = `<svg width="0" height="0" style="position:absolute"><defs><linearGradient id="og" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="24" y2="24"><stop offset="0" stop-color="#ffa34a"/><stop offset="1" stop-color="#ff5a1f"/></linearGradient></defs></svg>`;
+const cls = { gray: '', gray_hover: 'hover', orange: 'o', orange_hover: 'o hover', active: 'o active', disabled: 'disabled' };
+const round = `<div class="grid" id="g">${names.map(n => VARIANTS.map(v =>
+  `<div class="c"><div class="btn ${cls[v]}"><svg class="ic" viewBox="0 0 24 24">${I[n]}</svg></div></div>`).join('')).join('')}</div>`;
+const flat = `<div class="fgrid" id="f">${names.map(n =>
+  `<div class="c"><svg class="f" viewBox="0 0 24 24">${I[n]}</svg></div><div class="c"><svg class="f o" viewBox="0 0 24 24">${I[n]}</svg></div>`).join('')}</div>`;
+(async () => {
+  fs.mkdirSync(OUT, { recursive: true });
+  const b = await chromium.launch();
+  for (const s of [1, 1.25, 1.5, 2]) {
+    const p = await b.newPage({ viewport: { width: 800, height: 2400 }, deviceScaleFactor: s });
+    await p.setContent(`<!DOCTYPE html><html><head><style>${css}</style></head><body>${defs}${round}<div style="height:20px"></div>${flat}</body></html>`);
+    await (await p.$('#g')).screenshot({ path: path.join(OUT, `round@${s}.png`), omitBackground: true });
+    await (await p.$('#f')).screenshot({ path: path.join(OUT, `flat@${s}.png`), omitBackground: true });
+    await p.close();
+  }
+  await b.close();
+  fs.writeFileSync(path.join(OUT, 'index.json'), JSON.stringify({ names, variants: VARIANTS, cell: CELL, flat_cell: FCELL,
+    flat_variants: ['gray', 'orange'], scales: [1, 1.25, 1.5, 2] }, null, 1));
+  console.log('done', names.length);
+})();

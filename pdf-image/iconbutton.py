@@ -1,0 +1,122 @@
+"""둥근 입체 단추 아이콘 (assets/icons 의 스프라이트를 잘라 쓴다)."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tkinter as tk
+
+from PIL import Image, ImageTk
+
+
+def _asset_dir() -> str:
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, "assets", "icons")
+
+
+class IconSet:
+    def __init__(self, root: tk.Misc):
+        d = _asset_dir()
+        with open(os.path.join(d, "index.json"), encoding="utf-8") as f:
+            self.idx = json.load(f)
+        try:
+            want = root.winfo_fpixels("1i") / 96.0
+        except Exception:
+            want = 1.0
+        self.scale = min(self.idx["scales"], key=lambda s: abs(s - want))
+        self.round = Image.open(os.path.join(d, f"round@{self.scale}.png")).convert("RGBA")
+        self.flat = Image.open(os.path.join(d, f"flat@{self.scale}.png")).convert("RGBA")
+        self.names = self.idx["names"]
+        self._cache: dict[tuple, ImageTk.PhotoImage] = {}
+        self.cell = round(self.idx["cell"] * self.scale)
+        self.fcell = round(self.idx["flat_cell"] * self.scale)
+
+    def get(self, name: str, variant: str) -> ImageTk.PhotoImage:
+        key = ("r", name, variant)
+        if key not in self._cache:
+            r = self.names.index(name)
+            c = self.idx["variants"].index(variant)
+            n = self.cell
+            self._cache[key] = ImageTk.PhotoImage(self.round.crop((c * n, r * n, (c + 1) * n, (r + 1) * n)))
+        return self._cache[key]
+
+    def flat_icon(self, name: str, color: str = "orange") -> ImageTk.PhotoImage:
+        key = ("f", name, color)
+        if key not in self._cache:
+            r = self.names.index(name)
+            c = self.idx["flat_variants"].index(color)
+            n = self.fcell
+            self._cache[key] = ImageTk.PhotoImage(self.flat.crop((c * n, r * n, (c + 1) * n, (r + 1) * n)))
+        return self._cache[key]
+
+
+class IconButton(tk.Label):
+    """둥근 입체 단추. color: 'gray'(보조) 또는 'orange'(주요). set_active(True)면 눌린 주황 모양."""
+
+    def __init__(self, master, icons: IconSet, name: str, command=None, color: str = "gray",
+                 bg: str | None = None, tooltip: str | None = None):
+        self._ib_icons, self._ib_name, self._ib_color = icons, name, color
+        self._ib_command = command
+        self._enabled, self._active, self._hover, self._down = True, False, False, False
+        super().__init__(master, image=icons.get(name, color), bd=0, highlightthickness=0,
+                         cursor="hand2", **({"bg": bg} if bg else {}))
+        self.bind("<Enter>", lambda e: self._set(hover=True))
+        self.bind("<Leave>", lambda e: self._set(hover=False, down=False))
+        self.bind("<ButtonPress-1>", lambda e: self._set(down=True))
+        self.bind("<ButtonRelease-1>", self._release)
+        self._ib_tip = None
+        if tooltip:
+            self.bind("<Enter>", lambda e: (self._set(hover=True), self._show_tip(tooltip)), add="")
+            self.bind("<Leave>", lambda e: (self._set(hover=False, down=False), self._hide_tip()), add="")
+
+    def _variant(self) -> str:
+        if not self._enabled:
+            return "disabled"
+        if self._active or self._down:
+            return "active"
+        base = self._ib_color
+        return f"{base}_hover" if self._hover else base
+
+    def _set(self, **kw):
+        for k, v in kw.items():
+            setattr(self, f"_{k}", v)  # _hover, _down, _active
+        super().configure(image=self._ib_icons.get(self._ib_name, self._variant()))
+
+    def _release(self, e):
+        was_down = self._down
+        self._set(down=False)
+        inside = 0 <= e.x < self.winfo_width() and 0 <= e.y < self.winfo_height()
+        if was_down and inside and self._enabled and self._ib_command:
+            self._ib_command()
+
+    def set_active(self, on: bool):
+        self._set(active=bool(on))
+
+    def configure(self, cnf=None, **kw):  # state="disabled"/"normal" 지원
+        if "state" in kw:
+            self._enabled = kw.pop("state") != "disabled"
+            self._set()
+            self.configure_cursor()
+        if cnf or kw:
+            return super().configure(cnf, **kw)
+        return None
+
+    config = configure
+
+    def configure_cursor(self):
+        super().configure(cursor="hand2" if self._enabled else "arrow")
+
+    def _show_tip(self, text):
+        self._hide_tip()
+        x, y = self.winfo_rootx() + self.winfo_width() // 2, self.winfo_rooty() + self.winfo_height() + 2
+        t = tk.Toplevel(self)
+        t.wm_overrideredirect(True)
+        t.wm_geometry(f"+{x - 40}+{y}")
+        tk.Label(t, text=text, bg="#ffffe6", relief="solid", bd=1, font=("Malgun Gothic", 9),
+                 padx=4, pady=1).pack()
+        self._ib_tip = t
+
+    def _hide_tip(self):
+        if self._ib_tip is not None:
+            self._ib_tip.destroy()
+            self._ib_tip = None

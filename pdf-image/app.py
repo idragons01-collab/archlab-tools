@@ -21,12 +21,13 @@ from PIL import Image, ImageTk
 
 import converter as cv
 import dialogs
+from iconbutton import IconButton, IconSet
 import editor as E
 import printing
 import updater
 
 APP_NAME = "PDF·이미지 변환기"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -202,6 +203,8 @@ class App(_BaseTk):
         self.hl_color = "#ffe600"
         self.protocol("WM_DELETE_WINDOW", self.on_close)
 
+        self.icons = IconSet(self)
+        self._bg = style.lookup("TFrame", "background") or self.cget("bg")
         self._build_toolbar()
         self._build_body()
         self._build_statusbar()
@@ -214,28 +217,46 @@ class App(_BaseTk):
         self.after(100, self._poll)
 
     # ================= 화면 만들기 =================
+    def _icon_cell(self, parent, name, label, command, color="gray", tip=None, width=64):
+        """둥근 아이콘 단추 + 아래 이름(+작은 설명) 묶음."""
+        bg = self._bg
+        f = tk.Frame(parent, bg=bg, width=width)
+        b = IconButton(f, self.icons, name, command, color=color, bg=bg)
+        b.pack()
+        tk.Label(f, text=label, bg=bg, fg="#333", font=("Malgun Gothic", 8, "bold")).pack()
+        if tip:
+            tk.Label(f, text=tip, bg=bg, fg="#777", font=("Malgun Gothic", 7), justify="center").pack()
+        return f, b
+
     def _build_toolbar(self):
-        bar = ttk.Frame(self, padding=(8, 6))
+        bar = tk.Frame(self, bg=self._bg, padx=8, pady=2)
         bar.pack(fill="x")
-        ttk.Button(bar, text="📂 파일 열기", command=self.open_files).pack(side="left")
-        ttk.Button(bar, text="📁 폴더 열기", command=self.open_folder).pack(side="left", padx=4)
-        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=8)
-        ttk.Button(bar, text="◀ 이전", command=lambda: self.goto(self.cur_page - 1)).pack(side="left")
+
+        def put(name, label, cmd, color="gray", padx=(0, 0)):
+            f, b = self._icon_cell(bar, name, label, cmd, color)
+            f.pack(side="left", padx=padx)
+            return b
+        put("open_file", "파일 열기", self.open_files, "orange")
+        put("open_folder", "폴더 열기", self.open_folder, "orange")
+        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=8, pady=8)
+        put("prev", "이전", lambda: self.goto(self.cur_page - 1))
+        pg = tk.Frame(bar, bg=self._bg)
+        pg.pack(side="left", padx=2)
         self.page_var = tk.StringVar(value="")
-        ent = ttk.Entry(bar, textvariable=self.page_var, width=5, justify="center")
-        ent.pack(side="left", padx=4)
+        ent = ttk.Entry(pg, textvariable=self.page_var, width=5, justify="center")
+        ent.pack(side="left")
         ent.bind("<Return>", self._on_page_entry)
-        self.page_total = ttk.Label(bar, text="/ 0")
-        self.page_total.pack(side="left")
-        ttk.Button(bar, text="다음 ▶", command=lambda: self.goto(self.cur_page + 1)).pack(side="left", padx=4)
-        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=8)
-        ttk.Button(bar, text="－", width=3, command=lambda: self.set_zoom(self.zoom / 1.25)).pack(side="left")
+        self.page_total = ttk.Label(pg, text="/ 0")
+        self.page_total.pack(side="left", padx=(3, 0))
+        put("next", "다음", lambda: self.goto(self.cur_page + 1))
+        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=8, pady=8)
+        put("zoom_out", "축소", lambda: self.set_zoom(self.zoom / 1.25))
         self.zoom_lbl = ttk.Label(bar, text="맞춤", width=6, anchor="center")
         self.zoom_lbl.pack(side="left")
-        ttk.Button(bar, text="＋", width=3, command=lambda: self.set_zoom(self.zoom * 1.25)).pack(side="left")
-        ttk.Button(bar, text="화면 맞춤", command=lambda: self.set_zoom(1.0)).pack(side="left", padx=4)
-        self.upd_btn = ttk.Button(bar, text="업데이트 확인", command=lambda: self.check_update(manual=True))
-        self.upd_btn.pack(side="right")
+        put("zoom_in", "확대", lambda: self.set_zoom(self.zoom * 1.25))
+        put("fit", "화면 맞춤", lambda: self.set_zoom(1.0))
+        f, self.upd_btn = self._icon_cell(bar, "update", "업데이트", lambda: self.check_update(manual=True))
+        f.pack(side="right")
         ttk.Label(bar, text=f"v{APP_VERSION}", style="Sub.TLabel").pack(side="right", padx=6)
         hint = "파일을 창에 끌어다 놓아도 열립니다" if HAS_DND else ""
         ttk.Label(bar, text=hint, style="Sub.TLabel").pack(side="right", padx=10)
@@ -321,8 +342,9 @@ class App(_BaseTk):
         self._build_actions(right)
         self.set_tool("select")
 
-    def _act_btn(self, parent, text, cmd):
-        b = ttk.Button(parent, text=text, style="Act.TButton", command=cmd)
+    def _act_btn(self, parent, text, cmd, icon=None):
+        kw = {"image": self.icons.flat_icon(icon), "compound": "left"} if icon else {}
+        b = ttk.Button(parent, text=text, style="Act.TButton", command=cmd, **kw)
         b.pack(fill="x", pady=2)
         self.action_buttons.append(b)
         return b
@@ -358,7 +380,8 @@ class App(_BaseTk):
         self.sel_lbl.pack(anchor="w", pady=(2, 4))
         row = ttk.Frame(sel)
         row.pack(fill="x")
-        ttk.Button(row, text="전체 선택", command=self.select_all).pack(side="left", expand=True, fill="x")
+        ttk.Button(row, text=" 전체 선택", command=self.select_all, image=self.icons.flat_icon("select_all", "gray"),
+                   compound="left").pack(side="left", expand=True, fill="x")
         ttk.Button(row, text="선택 해제", command=self.select_none).pack(side="left", expand=True, fill="x", padx=2)
         ttk.Button(row, text="홀/짝", command=self.select_odd_even).pack(side="left", expand=True, fill="x")
         row2 = ttk.Frame(sel)
@@ -387,21 +410,22 @@ class App(_BaseTk):
         ttk.Label(row, text="품질").pack(side="left")
         self.q_var = tk.StringVar(value="92")
         ttk.Spinbox(row, from_=50, to=100, textvariable=self.q_var, width=4).pack(side="left", padx=4)
-        self._act_btn(img, "🖼  선택 페이지 → 이미지", lambda: self.do_images(False))
-        self._act_btn(img, "🖼  전체 페이지 → 이미지", lambda: self.do_images(True))
+        self._act_btn(img, " 선택 페이지 → 이미지", lambda: self.do_images(False), "to_image")
+        self._act_btn(img, " 전체 페이지 → 이미지", lambda: self.do_images(True), "all_images")
         ttk.Label(img, text="도면 출력용은 300 DPI 이상 권장", style="Sub.TLabel").pack(anchor="w")
 
         # ③ PDF 추출·분리
         ext = ttk.LabelFrame(r, text=" ③ PDF 추출·분리 ", padding=8)
         ext.pack(fill="x", pady=(8, 0))
-        self._act_btn(ext, "📄  선택 페이지 → PDF 하나로 추출", self.do_extract)
-        self._act_btn(ext, "✂  선택 페이지 → 한 쪽씩 PDF 분리", self.do_split_each)
+        self._act_btn(ext, " 선택 페이지 → PDF 하나로 추출", self.do_extract, "extract")
+        self._act_btn(ext, " 선택 페이지 → 한 쪽씩 PDF 분리", self.do_split_each, "split_each")
         row = ttk.Frame(ext)
         row.pack(fill="x", pady=(2, 0))
         self.n_var = tk.StringVar(value="2")
         ttk.Spinbox(row, from_=1, to=999, textvariable=self.n_var, width=4).pack(side="left")
         ttk.Label(row, text="쪽마다").pack(side="left", padx=(4, 6))
-        b = ttk.Button(row, text="✂ 전체를 나누기", style="Act.TButton", command=self.do_split_every)
+        b = ttk.Button(row, text=" 전체를 나누기", style="Act.TButton", command=self.do_split_every,
+                       image=self.icons.flat_icon("split_n"), compound="left")
         b.pack(side="left", fill="x", expand=True)
         self.action_buttons.append(b)
 
@@ -421,7 +445,7 @@ class App(_BaseTk):
         self.margin_var = tk.StringVar(value="0")
         ttk.Spinbox(row, from_=0, to=50, textvariable=self.margin_var, width=3).pack(side="left", padx=2)
         ttk.Label(row, text="mm").pack(side="left")
-        self._act_btn(mg, "🔗  열린 파일 합치기 → PDF 하나", self.do_merge)
+        self._act_btn(mg, " 열린 파일 합치기 → PDF 하나", self.do_merge, "merge")
         ttk.Label(mg, text="'열린 파일' 순서대로 합칩니다(▲▼로 순서 변경). 목록에서 여러 개를 "
                            "골라 두면 고른 것만 합칩니다. 용지 설정은 이미지에만 적용.",
                   style="Sub.TLabel", wraplength=300, justify="left").pack(anchor="w")
@@ -804,37 +828,35 @@ class App(_BaseTk):
         style.configure("ToolOn.TButton", font=("Segoe UI Symbol", 13, "bold"), padding=(2, 0),
                         foreground=ACCENT)
         style.configure("Cap.TLabel", font=("Malgun Gothic", 8), foreground="#555")
-        cells: list[tuple[ttk.Frame, bool]] = []
+        cells: list[tuple[tk.Frame, bool]] = []
+        bar.configure(style="TFrame")
 
-        def cell(key, icon, name, tip, cmd, gap=False):
-            f = ttk.Frame(bar, width=72, height=84)
-            f.pack_propagate(False)
-            b = ttk.Button(f, text=icon, width=4, style="Tool.TButton", command=cmd)
-            b.pack()
-            ttk.Label(f, text=name, style="Cap.TLabel", font=("Malgun Gothic", 8, "bold"),
-                      anchor="center").pack(fill="x")
-            ttk.Label(f, text=tip, style="Cap.TLabel", justify="center", anchor="center").pack(fill="x")
+        def cell(key, name, label, tip, cmd, gap=False, color="gray"):
+            f, b = self._icon_cell(bar, name, label, cmd, color, tip)
             if key:
                 self.tool_btns[key] = b
             cells.append((f, gap))
             return b
 
-        for key, icon, name, tip in EDIT_TOOLS:
-            cell(key, icon, name, tip, lambda k=key: self.set_tool(k))
-        cell(None, "↶", "실행 취소", "Ctrl+Z", self.undo, gap=True)
-        cell(None, "↷", "다시 실행", "Ctrl+Y", self.redo)
-        cell(None, "🗑", "편집 비우기", "이 쪽\n모두 지움", self.clear_page_edits)
-        b = cell(None, "💾", "편집 저장", "새 PDF로\n저장", self.save_edits, gap=True)
+        for key, icon, label, tip in EDIT_TOOLS:
+            cell(key, key, label, tip, lambda k=key: self.set_tool(k))
+        cell(None, "undo", "실행 취소", "Ctrl+Z", self.undo, gap=True)
+        cell(None, "redo", "다시 실행", "Ctrl+Y", self.redo)
+        cell(None, "clear", "편집 비우기", "이 쪽\n모두 지움", self.clear_page_edits)
+        b = cell(None, "save", "편집 저장", "새 PDF로\n저장", self.save_edits, gap=True, color="orange")
         self.action_buttons.append(b)
-        b = cell(None, "🖨", "인쇄", "프린터로\n출력", self.print_doc)
+        b = cell(None, "print", "인쇄", "프린터로\n출력", self.print_doc, color="orange")
         self.action_buttons.append(b)
 
         def reflow(_e=None):
             width = max(bar.winfo_width(), 200)
             x = y = 0
-            row_h = 86
+            f0 = cells[0][0]
+            f0.update_idletasks()
+            row_h = max(f.winfo_reqheight() for f, _ in cells) + 4
+            cw = max(68, max(f.winfo_reqwidth() for f, _ in cells))
             for f, gap in cells:
-                w = 74 + (10 if gap else 0)
+                w = cw + 2 + (10 if gap else 0)
                 if x + w > width and x > 0:
                     x, y = 0, y + row_h
                     gap = False
@@ -910,7 +932,7 @@ class App(_BaseTk):
                 self.pending_stamp = Path(p)
         self.tool = key
         for k, b in self.tool_btns.items():
-            b.configure(style="ToolOn.TButton" if k == key else "Tool.TButton")
+            b.set_active(k == key)
         cursor = TOOL_CURSOR.get(key, "crosshair")
         self.prev_cv.configure(cursor=cursor)
         self.tool_hint.configure(text=self.HINTS.get(key, ""))
@@ -1010,7 +1032,7 @@ class App(_BaseTk):
             self.sel_annot = a
             self.tool = "select"
             for k, b in self.tool_btns.items():
-                b.configure(style="ToolOn.TButton" if k == "select" else "Tool.TButton")
+                b.set_active(k == "select")
             self.prev_cv.configure(cursor="arrow")
             self.tool_hint.configure(text="서명·도장을 넣었습니다. 끌어서 옮기고, 파란 네모로 크기를 조절하세요.")
             self._after_edit()
