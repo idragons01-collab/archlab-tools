@@ -17,6 +17,9 @@ def main():
             S.StampSpec(kind=S.KIND_NAME, name="홍길동", style=style, size_mm=12),
             S.StampSpec(kind=S.KIND_NAME, name="남궁민수", style=style, oval=True, layout=S.LAYOUT_TWO),
             S.StampSpec(kind=S.KIND_NAME, name="김", style=style, layout=S.LAYOUT_ROW),
+            S.StampSpec(kind=S.KIND_ROUND, name="김철수", style=style, size_mm=15),
+            S.StampSpec(kind=S.KIND_ROUND, name="金惠元", style=style, size_mm=15),
+            S.StampSpec(kind=S.KIND_ROUND, name="홍길", style=style, size_mm=15),
             S.StampSpec(kind=S.KIND_OFFICE, ring_text="아크랩건축사사무소", center_text="대표\n이사인",
                         style=style, size_mm=21, worn=True),
         ):
@@ -33,6 +36,8 @@ def main():
         assert q.read_bytes()[:5] == b"%PDF-"
         q = S.save_pdf(S.StampSpec(style=style), tmp / f"{style}_a4.pdf", a4=True)
         assert q.stat().st_size > 1000
+    assert S.round_grid(S.StampSpec(kind=S.KIND_ROUND, name="김철수")) == [["김", "철"], ["수", "인"]]
+    assert S.round_grid(S.StampSpec(kind=S.KIND_ROUND, name="金惠元")) == [["元", "金"], ["印", "惠"]]
     print("stampcore ok:", ", ".join(S.STYLES))
 
 

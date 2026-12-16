@@ -18,12 +18,13 @@ import stampcore as S
 import updater
 
 APP_NAME = "도장 만들기"
-APP_VERSION = "1.0.5"
+APP_VERSION = "1.1.0"
 FONT_UI = ("Malgun Gothic", 10)
 PREVIEW = 380
 
 NAME_SIZES = (10.5, 12.0, 13.5, 15.0, 18.0)
 OFFICE_SIZES = (18.0, 21.0, 24.0, 27.0)
+ROUND_SIZES = (12.0, 13.5, 15.0, 18.0, 21.0)
 
 
 def settings_path() -> Path:
@@ -111,7 +112,8 @@ class App(tk.Tk):
         self.kind = tk.StringVar(value=S.KIND_NAME)
         lf = ttk.LabelFrame(left, text=" 1. 도장 종류 ", padding=8)
         lf.pack(fill="x")
-        for k, tip in ((S.KIND_NAME, "목도장, 이름만"), (S.KIND_OFFICE, "상호 + 가운데 글자")):
+        for k, tip in ((S.KIND_NAME, "목도장, 이름만"), (S.KIND_ROUND, "이름 + 인, 네 글자"),
+                       (S.KIND_OFFICE, "상호 + 가운데 글자")):
             r = ttk.Frame(lf)
             r.pack(side="left", padx=(0, 14))
             ttk.Radiobutton(r, text=k, value=k, variable=self.kind, command=self._kind_changed).pack(anchor="w")
@@ -139,6 +141,15 @@ class App(tk.Tk):
         ttk.Label(self.layout_row, text="글자 배치", width=9).pack(side="left")
         ttk.Combobox(self.layout_row, textvariable=self.layout, values=S.LAYOUTS, state="readonly",
                      width=22).pack(side="left")
+        self.add_in = tk.BooleanVar(value=True)
+        self.order = tk.StringVar(value=S.ORDER_AUTO)
+        self.round_row = ttk.Frame(self.txt_frame)
+        ttk.Label(self.round_row, text="읽는 순서", width=9).pack(side="left")
+        ttk.Combobox(self.round_row, textvariable=self.order, values=S.ORDERS, state="readonly",
+                     width=26).pack(side="left")
+        self.round_row2 = ttk.Frame(self.txt_frame)
+        ttk.Checkbutton(self.round_row2, text="이름 끝에 '인' 붙이기 (한자 이름이면 印)", variable=self.add_in,
+                        command=self.refresh_preview).pack(side="left", padx=(66, 0))
 
         # 글씨체
         lf = ttk.LabelFrame(left, text=" 3. 글씨체 ", padding=8)
@@ -249,9 +260,15 @@ class App(tk.Tk):
     # ------------------------------------------------------------ 상태
     def _kind_changed(self, first=False):
         office = self.kind.get() == S.KIND_OFFICE
-        for w in (self.name_row, self.ring_row, self.center_row, self.center_tip, self.layout_row):
+        rnd = self.kind.get() == S.KIND_ROUND
+        for w in (self.name_row, self.ring_row, self.center_row, self.center_tip, self.layout_row,
+                  self.round_row, self.round_row2, self.oval_chk, self.fill_chk, self.double_chk, self.inner_chk):
             w.pack_forget()
-        if office:
+        if rnd:
+            self.name_row.pack(fill="x", pady=2)
+            self.round_row2.pack(fill="x", pady=2)
+            self.round_row.pack(fill="x", pady=(4, 0))
+        elif office:
             self.ring_row.pack(fill="x", pady=2)
             self.center_row.pack(fill="x", pady=2)
             self.center_tip.pack(anchor="w")
@@ -271,7 +288,7 @@ class App(tk.Tk):
 
         for w in self.size_btns.winfo_children():
             w.destroy()
-        sizes = OFFICE_SIZES if office else NAME_SIZES
+        sizes = OFFICE_SIZES if office else ROUND_SIZES if rnd else NAME_SIZES
         for s_ in sizes:
             ttk.Button(self.size_btns, text=f"{s_:g}", width=4,
                        command=lambda v=s_: self.size.set(v)).pack(side="left", padx=1)
@@ -279,7 +296,9 @@ class App(tk.Tk):
             cur = self._size()
             if office and cur < 16:
                 self.size.set(21.0)
-            elif not office and cur > 20:
+            elif rnd and not (12 <= cur <= 21):
+                self.size.set(15.0)
+            elif not office and not rnd and cur > 20:
                 self.size.set(12.0)
         self.refresh_preview()
 
@@ -312,7 +331,7 @@ class App(tk.Tk):
             style=self.style_var.get(), font_path=f.path if f else "", font_index=f.index if f else 0,
             size_mm=self._size(), oval=self.oval.get(), fill_border=self.fill.get(), layout=self.layout.get(),
             border_mm=round(b, 2) if b >= 0.2 else 0.0, double_ring=self.double.get(), inner_ring=self.inner.get(), color=self.color.get(),
-            worn=self.worn.get(), seed=self.seed)
+            worn=self.worn.get(), seed=self.seed, add_in=self.add_in.get(), order=self.order.get())
 
     def _font_info(self) -> fontscan.FontInfo | None:
         name = self.font_var.get()
@@ -411,7 +430,7 @@ class App(tk.Tk):
     # ------------------------------------------------------------ 저장
     def _label(self) -> str:
         sp = self.spec()
-        t = sp.name if sp.kind == S.KIND_NAME else (sp.ring_text or sp.center_text)
+        t = sp.name if sp.kind in (S.KIND_NAME, S.KIND_ROUND) else (sp.ring_text or sp.center_text)
         t = "".join(ch for ch in t if ch not in '\\/:*?"<>|\n').strip() or "도장"
         return f"{t}_{sp.style}"
 
@@ -475,10 +494,11 @@ class App(tk.Tk):
         c = self.cfg
         for key, var in (("kind", self.kind), ("style", self.style_var), ("name", self.name),
                          ("ring", self.ring), ("center", self.center), ("color", self.color),
-                         ("layout", self.layout)):
+                         ("layout", self.layout), ("order", self.order)):
             if c.get(key):
                 var.set(c[key])
-        for key, var in (("oval2", self.oval), ("double2", self.double), ("inner2", self.inner), ("fill", self.fill)):
+        for key, var in (("oval2", self.oval), ("double2", self.double), ("inner2", self.inner), ("fill", self.fill),
+                         ("add_in", self.add_in)):
             if key in c:
                 var.set(bool(c[key]))
         if c.get("size"):
@@ -493,7 +513,7 @@ class App(tk.Tk):
         sp = self.spec()
         self.cfg.update(kind=sp.kind, style=sp.style, name=self.name.get(), ring=self.ring.get(),
                         center=self.center.get(), color=sp.color, layout=sp.layout, oval=sp.oval,
-                        double2=sp.double_ring, inner2=sp.inner_ring, fill=sp.fill_border, size=sp.size_mm)
+                        double2=sp.double_ring, inner2=sp.inner_ring, fill=sp.fill_border, add_in=sp.add_in, order=sp.order, size=sp.size_mm)
         save_settings(self.cfg)
         self.destroy()
 
@@ -570,6 +590,7 @@ def _selftest(out_file: str) -> None:
         png = pdf = 0
         for st in S.STYLES:
             for sp in (S.StampSpec(kind=S.KIND_NAME, name="홍길동", style=st),
+                       S.StampSpec(kind=S.KIND_ROUND, name="김철수", style=st, size_mm=15),
                        S.StampSpec(kind=S.KIND_OFFICE, ring_text="아크랩건축사사무소", center_text="건축사인",
                                    style=st, size_mm=21, worn=True)):
                 p = S.save_png(sp, tmp / f"{st}_{sp.kind}.png")

@@ -39,7 +39,14 @@ STYLE_KEYWORDS = {
 BUILTIN = "기본 내장 글꼴"
 
 KIND_NAME = "막도장"
+KIND_ROUND = "원형 도장"
 KIND_OFFICE = "사무소 원형 도장"
+KINDS = (KIND_NAME, KIND_ROUND, KIND_OFFICE)
+
+ORDER_AUTO = "자동 (한글 가로, 한자 세로)"
+ORDER_ROW = "가로로 읽기 (김철/수인)"
+ORDER_COL = "세로로 읽기 (오른쪽 줄부터)"
+ORDERS = (ORDER_AUTO, ORDER_ROW, ORDER_COL)
 
 LAYOUT_AUTO = "자동"
 LAYOUT_COL = "세로 한 줄"
@@ -74,6 +81,8 @@ class StampSpec:
     font_index: int = 0
     size_mm: float = 12.0                # 지름(타원이면 가로)
     oval: bool = False                   # 막도장 타원형
+    add_in: bool = True                  # 원형 도장 끝에 '인' 붙이기
+    order: str = ORDER_AUTO              # 원형 도장 글자 읽는 순서
     fill_border: bool = True             # 막도장 글자를 테두리 모양에 맞춰 꽉 채우기
     layout: str = LAYOUT_AUTO
     border_mm: float = 0.0               # 0이면 크기에 맞춰 자동
@@ -270,6 +279,8 @@ def render_mask(spec: StampSpec, ppm: float = 40.0) -> Image.Image:
     """도장 모양 마스크(L, 255=잉크). ppm = 1mm 당 픽셀 수."""
     if spec.kind == KIND_OFFICE:
         return _render_office(spec, ppm)
+    if spec.kind == KIND_ROUND:
+        return _render_round(spec, ppm)
     return _render_name(spec, ppm)
 
 
@@ -334,6 +345,95 @@ def _place(im: Image.Image, spec: StampSpec, cells, cx: float, cy: float, rx: fl
     e = clip_e
     ImageDraw.Draw(clip).ellipse([cx - rx * e, cy - ry * e, cx + rx * e, cy + ry * e], fill=255)
     im.paste(255, (0, 0), ImageChops.multiply(layer, clip))
+
+
+def _is_hanja(ch: str) -> bool:
+    o = ord(ch)
+    return 0x4E00 <= o <= 0x9FFF or 0x3400 <= o <= 0x4DBF or 0xF900 <= o <= 0xFAFF
+
+
+def round_chars(spec: StampSpec) -> list[str]:
+    chars = [c for c in (spec.name or "").strip() if not c.isspace()] or ["인"]
+    hanja = all(_is_hanja(c) for c in chars)
+    if spec.add_in and chars[-1] not in ("인", "印", "之印"):
+        chars.append("印" if hanja else "인")
+    return chars
+
+
+def round_grid(spec: StampSpec) -> list[list[str]]:
+    """원형 도장 글자 배치. 반환: 줄(row) 목록, 각 줄은 왼쪽→오른쪽 칸. 빈 칸은 ''."""
+    chars = round_chars(spec)
+    n = len(chars)
+    order = spec.order
+    if order == ORDER_AUTO:
+        order = ORDER_COL if all(_is_hanja(c) for c in chars) else ORDER_ROW
+    if n == 1:
+        return [[chars[0]]]
+    if n == 2:
+        return [[chars[0]], [chars[1]]] if order == ORDER_COL else [[chars[0], chars[1]]]
+    if n == 3:  # 첫 글자(성)는 오른쪽에 길게, 나머지 두 글자는 왼쪽 위아래
+        return [[chars[1], chars[0]], [chars[2], ""]]
+    cols = 2 if n <= 6 else 3
+    rows = -(-n // cols)
+    grid = [["" for _ in range(cols)] for _ in range(rows)]
+    for i, ch in enumerate(chars):
+        if order == ORDER_COL:  # 오른쪽 줄부터 위→아래
+            c, r = cols - 1 - i // rows, i % rows
+        else:                   # 위 줄부터 왼쪽→오른쪽
+            r, c = divmod(i, cols)
+        if r < rows and 0 <= c < cols:
+            grid[r][c] = ch
+    return grid
+
+
+def _render_round(spec: StampSpec, ppm: float) -> Image.Image:
+    """원형 도장: 원 하나에 이름(+인)을 2×2 등으로 꽉 채운다. 글자 모서리는 테두리에 겹쳐도 된다."""
+    D = mm_to_px(spec.size_mm, ppm)
+    pad = max(2, int(ppm * 0.3))
+    S_ = D + 2 * pad
+    im = Image.new("L", (S_, S_), 0)
+    d = ImageDraw.Draw(im)
+    c = S_ / 2
+    R = D / 2
+    bw = max(1, round((spec.border_mm or _auto_border(spec.size_mm) * 0.6) * ppm))
+    d.ellipse([c - R, c - R, c + R - 1, c + R - 1], outline=255, width=bw)
+    grid = round_grid(spec)
+    rows, cols = len(grid), max(len(r) for r in grid)
+    ri = R - bw
+    k = 0.86 if rows * cols > 1 else 0.80
+    side_w = 2 * ri * k
+    side_h = 2 * ri * k
+    if rows != cols:  # 1×2, 2×1 은 원 안에서 조금 더 길게
+        if rows > cols:
+            side_h = 2 * ri * 0.94
+            side_w = 2 * ri * (0.70 if cols == 1 else 0.86)
+        else:
+            side_w = 2 * ri * 0.94
+            side_h = 2 * ri * (0.70 if rows == 1 else 0.86)
+    gap = ri * 0.06
+    cw = (side_w - gap * (cols - 1)) / cols
+    chh = (side_h - gap * (rows - 1)) / rows
+    layer = Image.new("L", im.size, 0)
+    x0 = c - side_w / 2
+    y0 = c - side_h / 2
+    for r, row in enumerate(grid):
+        for ci, ch in enumerate(row):
+            if not ch:
+                continue
+            w, h = int(cw), int(chh)
+            # 3글자일 때 한 줄에 글자가 하나뿐이면 그 칸을 세로로 길게(위아래 두 칸) 쓴다
+            x = x0 + ci * (cw + gap)
+            if rows == 2 and cols == 2 and r == 0 and not grid[1][ci]:
+                h = int(side_h)
+            elif rows > 2 and sum(1 for t in row if t) == 1 and cols > 1:  # 한 줄에 한 글자뿐이면 가로로 넓게
+                w, x = int(side_w), x0
+            g = glyph_mask(ch, spec, max(2, w), max(2, h), stretch_limit=2.6)
+            layer.paste(255, (int(x), int(y0 + r * (chh + gap))), g)
+    clip = Image.new("L", im.size, 0)
+    e = R - bw * 0.5
+    ImageDraw.Draw(clip).ellipse([c - e, c - e, c + e, c + e], fill=255)
+    im.paste(255, (0, 0), ImageChops.multiply(layer, clip))
+    return im
 
 
 def _render_office(spec: StampSpec, ppm: float) -> Image.Image:
