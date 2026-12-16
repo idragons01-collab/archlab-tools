@@ -27,7 +27,7 @@ import printing
 import updater
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.6.4"
+APP_VERSION = "1.6.5"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -264,19 +264,28 @@ class App(_BaseTk):
         self.action_buttons.append(put("save", "편집 저장", self.save_edits, "orange"))
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=4, pady=8)
         put("prev", "이전", lambda: self.goto(self.cur_page - 1))
+        # 페이지 칸: 아이콘 칸과 같은 높이에 세로 가운데 맞춤, 아래에 이름
         pg = tk.Frame(bar, bg=self._bg)
-        pg.pack(side="left", padx=2)
+        pg.pack(side="left", padx=3)
+        ih = self.icons.cells["square"]
+        row = tk.Frame(pg, bg=self._bg, height=ih)
+        row.pack(fill="x")
+        row.pack_propagate(False)
+        inner = tk.Frame(row, bg=self._bg)
+        inner.place(relx=0.5, rely=0.5, anchor="center")
         self.page_var = tk.StringVar(value="")
-        ent = ttk.Entry(pg, textvariable=self.page_var, width=5, justify="center")
+        ent = ttk.Entry(inner, textvariable=self.page_var, width=4, justify="center")
         ent.pack(side="left")
         ent.bind("<Return>", self._on_page_entry)
-        self.page_total = ttk.Label(pg, text="/ 0")
+        self.page_total = tk.Label(inner, text="/ 0", bg=self._bg, fg="#333", font=("Malgun Gothic", 9))
         self.page_total.pack(side="left", padx=(3, 0))
+        tk.Label(pg, text="페이지", bg=self._bg, fg="#333", font=("Malgun Gothic", 8, "bold")).pack()
+        tk.Frame(pg, bg=self._bg, width=26, height=4).pack(pady=(1, 0))
+        inner.update_idletasks()
+        row.configure(width=max(inner.winfo_reqwidth() + 4, 70))
         put("next", "다음", lambda: self.goto(self.cur_page + 1))
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=4, pady=8)
         put("zoom_out", "축소", lambda: self.set_zoom(self.zoom / 1.25))
-        self.zoom_lbl = ttk.Label(bar, text="맞춤", width=6, anchor="center")
-        self.zoom_lbl.pack(side="left")
         put("zoom_in", "확대", lambda: self.set_zoom(self.zoom * 1.25))
         put("fit", "화면 맞춤", lambda: self.set_zoom(1.0))
         f, self.upd_btn = self._icon_cell(bar, "update", "업데이트", lambda: self.check_update(manual=True),
@@ -785,7 +794,6 @@ class App(_BaseTk):
 
     def set_zoom(self, z, redraw=True):
         self.zoom = max(0.25, min(8.0, z))
-        self.zoom_lbl.configure(text="맞춤" if abs(self.zoom - 1) < 1e-6 else f"{int(self.zoom * 100)}%")
         if redraw:
             self._schedule_preview()
 
@@ -842,7 +850,8 @@ class App(_BaseTk):
         self._draw_selection()
         size = f"{w / 72 * 25.4:.0f}×{h / 72 * 25.4:.0f} mm"
         edited = " · ✎편집 중" if doc.has_edits() else ""
-        self.prev_title.configure(text=f"미리보기 · {doc.path.name} · {self.cur_page + 1}쪽 · {size}{edited}")
+        self.prev_title.configure(text=f"미리보기 · {doc.path.name} · {self.cur_page + 1}쪽 · {size}"
+                                       f"{'' if abs(self.zoom - 1) < 1e-6 else f' · {int(self.zoom * 100)}%'}{edited}")
 
     # ================= 편집 =================
     def _build_edit_bar(self, parent):
