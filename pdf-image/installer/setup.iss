@@ -1,5 +1,5 @@
-; PDF변환,편집기 설치 프로그램 (Inno Setup 6)
-#define AppName "PDF변환,편집기"
+; BPDF 편집기 설치 프로그램 (Inno Setup 6)
+#define AppName "BPDF 편집기"
 #ifndef AppVersion
   #define AppVersion "1.0.0"
 #endif
@@ -45,6 +45,9 @@ Source: "..\..\dist\PDF이미지변환기\*"; DestDir: "{app}"; Flags: ignorever
 Type: files; Name: "{autodesktop}\PDF·이미지 변환기.lnk"
 Type: files; Name: "{usersendto}\PDF·이미지 변환기.lnk"
 Type: filesandordirs; Name: "{autoprograms}\PDF·이미지 변환기"
+Type: files; Name: "{autodesktop}\PDF변환,편집기.lnk"
+Type: files; Name: "{usersendto}\PDF변환,편집기.lnk"
+Type: filesandordirs; Name: "{autoprograms}\PDF변환,편집기"
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"

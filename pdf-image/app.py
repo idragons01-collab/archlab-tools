@@ -1,4 +1,4 @@
-"""PDF변환,편집기 - 윈도우용 데스크톱 프로그램.
+"""BPDF 편집기 - 윈도우용 데스크톱 프로그램.
 
 화면 구성
   왼쪽   : 열린 파일 목록, 페이지 썸네일
@@ -26,8 +26,8 @@ import editor as E
 import printing
 import updater
 
-APP_NAME = "PDF변환,편집기"
-APP_VERSION = "1.6.0"
+APP_NAME = "BPDF 편집기"
+APP_VERSION = "1.6.1"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
