@@ -39,6 +39,11 @@ def main():
     for m in S.MARKS:
         for k in (1, 5, 9):
             S.render(S.StampSpec(kind=S.KIND_OFFICE, mark=m, mark_n=k), 10)
+    for al in S.ALIGNS:
+        lines = [(t, sz, al) for _f, t, sz, _a in S.PLATE_DEFAULT]
+        im = S.render(S.StampSpec(kind=S.KIND_PLATE, plate_lines=lines, plate_border=True), 20)
+        assert abs(im.width / 20 - 65.6) < 0.2 and abs(im.height / 20 - 30.6) < 0.2, im.size
+        assert im.getchannel("A").getbbox()
     im = S.render(S.StampSpec(kind=S.KIND_COPY), 20)
     assert abs(im.width / 20 - 51.6) < 0.2 and abs(im.height / 20 - 11.6) < 0.2, im.size
     assert S.round_grid(S.StampSpec(kind=S.KIND_ROUND, name="김철수")) == [["김", "철"], ["수", "인"]]

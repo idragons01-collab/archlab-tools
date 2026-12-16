@@ -47,8 +47,23 @@ MARK_STAR = "별 ★"
 MARK_NUM = "숫자"
 MARKS = (MARK_DOT, MARK_STAR, MARK_NUM, MARK_NONE)
 
+KIND_PLATE = "명판"
+ALIGN_LEFT = "왼쪽"
+ALIGN_JUSTIFY = "배분"
+ALIGN_RIGHT = "오른쪽"
+ALIGNS = (ALIGN_LEFT, ALIGN_JUSTIFY, ALIGN_RIGHT)
+PLATE_FIELDS = ("사업자등록번호", "상호", "대표", "성명", "주소", "업태·종목", "전화", "직접 입력")
+PLATE_DEFAULT = [
+    ("사업자등록번호", "등록번호 : 000-00-00000", 3.6, ALIGN_LEFT),
+    ("상호", "○○건축사사무소", 5.0, ALIGN_JUSTIFY),
+    ("대표", "대표 : 홍 길 동", 3.6, ALIGN_LEFT),
+    ("주소", "서울특별시 ○○구 ○○로 00", 3.2, ALIGN_LEFT),
+    ("업태·종목", "업태 : 서비스   종목 : 건축설계", 3.2, ALIGN_LEFT),
+]
+PLATE_SIZE_MM = (65.0, 30.0)
+
 KIND_COPY = "원본대조필"
-KINDS = (KIND_NAME, KIND_ROUND, KIND_OFFICE, KIND_COPY)
+KINDS = (KIND_NAME, KIND_ROUND, KIND_OFFICE, KIND_COPY, KIND_PLATE)
 COPY_TEXT = "원본대조필"
 COPY_SIZE_MM = (51.0, 11.0)  # 가로, 세로
 
@@ -92,6 +107,10 @@ class StampSpec:
     oval: bool = False                   # 막도장 타원형
     mark: str = MARK_DOT                 # 사무소 도장 맨 위 표시 (점, 별, 숫자, 없음)
     mark_n: int = 1                      # 점·별이면 개수, 숫자면 그 숫자 (1~9)
+    plate_lines: list = field(default_factory=lambda: [(t, sz, al) for _f, t, sz, al in PLATE_DEFAULT])
+    plate_w: float = PLATE_SIZE_MM[0]
+    plate_h: float = PLATE_SIZE_MM[1]
+    plate_border: bool = False
     add_in: bool = True                  # 원형 도장 끝에 '인' 붙이기
     order: str = ORDER_AUTO              # 원형 도장 글자 읽는 순서
     fill_border: bool = True             # 막도장 글자를 테두리 모양에 맞춰 꽉 채우기
@@ -141,6 +160,8 @@ def glyph_mask(ch: str, spec: StampSpec, cell_w: int, cell_h: int, fill: bool = 
     big = max(64, int(max(cell_w, cell_h) * 1.6))
     weight = BUILTIN_FONTS.get(spec.style, (None, None))[1] if builtin else None
     f = _load_font(path, index, big, weight)
+    if not _has_glyph(f, ch):
+        f = _load_font(str(builtin_font_path(JEONSEO)), 0, big, 500)
     canvas = Image.new("L", (big * 2, big * 2), 0)
     d = ImageDraw.Draw(canvas)
     d.text((big, big), ch, font=f, fill=255, anchor="mm")
@@ -294,6 +315,8 @@ def render_mask(spec: StampSpec, ppm: float = 40.0) -> Image.Image:
         return _render_round(spec, ppm)
     if spec.kind == KIND_COPY:
         return _render_copy(spec, ppm)
+    if spec.kind == KIND_PLATE:
+        return _render_plate(spec, ppm)
     return _render_name(spec, ppm)
 
 
@@ -358,6 +381,133 @@ def _place(im: Image.Image, spec: StampSpec, cells, cx: float, cy: float, rx: fl
     e = clip_e
     ImageDraw.Draw(clip).ellipse([cx - rx * e, cy - ry * e, cx + rx * e, cy + ry * e], fill=255)
     im.paste(255, (0, 0), ImageChops.multiply(layer, clip))
+
+
+_glyph_cache: dict = {}
+
+
+def _has_glyph(f: ImageFont.FreeTypeFont, ch: str) -> bool:
+    key = (id(f), ch)
+    v = _glyph_cache.get(key)
+    if v is None:
+        try:
+            a, b = f.getmask(ch), f.getmask("\uffff")
+            v = bool(a.getbbox()) and (a.size != b.size or bytes(a) != bytes(b))
+        except Exception:
+            v = False
+        _glyph_cache[key] = v
+    return v
+
+
+def _char_tile(ch: str, spec: StampSpec, size_px: int):
+    """한 글자를 글꼴 본래 비율 그대로 그린 조각. 반환: (마스크, 글자 폭, 위쪽 기준선 거리)."""
+    builtin = _is_builtin(spec)
+    path = str(builtin_font_path(spec.style)) if builtin else spec.font_path
+    index = 0 if builtin else spec.font_index
+    weight = BUILTIN_FONTS.get(spec.style, (None, None))[1] if builtin else None
+    fpx = max(6, int(size_px * 1.12))
+    f = _load_font(path, index, fpx, weight)
+    if ch.strip() and not _has_glyph(f, ch):  # 이 글꼴에 없는 글자(○ 등)는 내장 고딕으로
+        f = _load_font(str(builtin_font_path(JEONSEO)), 0, fpx, 500)
+    ref = f.getbbox("가", anchor="ls")       # 한글 높이를 기준으로 줄 높이를 맞춘다
+    asc = -ref[1]
+    adv = f.getlength(ch) if ch.strip() else fpx * 0.35
+    pad = int(fpx * 0.3)
+    W, H = int(adv + 2 * pad) + 1, int(fpx * 1.5) + 2 * pad
+    g = Image.new("L", (W, H), 0)
+    base = pad + asc
+    if ch.strip():
+        ImageDraw.Draw(g).text((pad, base), ch, font=f, fill=255, anchor="ls")
+        if builtin and spec.style == JEONSEO:
+            k = _odd(size_px * 0.06)
+            g = g.filter(ImageFilter.GaussianBlur(k / 3.0)).point(lambda v: 255 if v > 95 else 0)
+            g = g.filter(ImageFilter.GaussianBlur(1.0))
+        elif builtin and spec.style == GOIN:
+            rnd = random.Random(ord(ch))
+            soft = g.filter(ImageFilter.GaussianBlur(size_px * 0.035))
+            sm = Image.new("L", (max(4, W // 10), max(4, H // 10)))
+            sm.putdata([rnd.randint(0, 255) for _ in range(sm.width * sm.height)])
+            g = Image.blend(soft, sm.resize((W, H), Image.BICUBIC), 0.2).point(lambda v: 255 if v > 112 else 0)
+            g = g.filter(ImageFilter.GaussianBlur(1.0))
+        elif builtin and spec.style == CHOSEO:
+            g = g.filter(ImageFilter.MaxFilter(_odd(size_px * 0.05)))
+    return g, adv, pad, base, asc
+
+
+def _render_plate(spec: StampSpec, ppm: float) -> Image.Image:
+    """명판: 사각형(테두리는 선택) 안에 여러 줄. 줄마다 글자 크기·정렬(왼쪽, 배분, 오른쪽)."""
+    Wmm = max(10.0, float(spec.plate_w or PLATE_SIZE_MM[0]))
+    Hmm = max(5.0, float(spec.plate_h or PLATE_SIZE_MM[1]))
+    W, H = mm_to_px(Wmm, ppm), mm_to_px(Hmm, ppm)
+    pad = max(2, int(ppm * 0.3))
+    im = Image.new("L", (W + 2 * pad, H + 2 * pad), 0)
+    d = ImageDraw.Draw(im)
+    bw = max(1, round((spec.border_mm or 0.45) * ppm))
+    if spec.plate_border:
+        d.rectangle([pad, pad, pad + W - 1, pad + H - 1], outline=255, width=bw)
+    margin_x = ppm * (2.2 if spec.plate_border else 1.2)
+    margin_y = ppm * (1.6 if spec.plate_border else 0.8)
+    lines = [(str(t or ""), float(sz or 3.5), al) for t, sz, al in (spec.plate_lines or [])]
+    if not lines:
+        return im
+    sizes = [max(1.0, sz) * ppm for _t, sz, _a in lines]
+    avail_h = H - 2 * margin_y
+    k = min(1.0, avail_h * 0.92 / sum(sizes))  # 줄이 넘치면 모두 같은 비율로 줄인다
+    sizes = [sz * k for sz in sizes]
+    gap = (avail_h - sum(sizes)) / max(1, len(lines) - 1) if len(lines) > 1 else 0
+    y = pad + margin_y + (avail_h - sum(sizes)) / 2 if len(lines) == 1 else pad + margin_y
+    left, right = pad + margin_x, pad + W - margin_x
+    avail_w = right - left
+    for (text, _sz, align), spx in zip(lines, sizes):
+        text = text.rstrip()
+        if text:
+            tiles = [_char_tile(ch, spec, int(spx)) for ch in text]
+            if align == ALIGN_JUSTIFY:
+                tiles2 = [t for t, ch in zip(tiles, text) if ch.strip()]
+                total = sum(t[1] for t in tiles2)
+                n = len(tiles2)
+                g_ = (avail_w - total) / (n - 1) if n > 1 else 0
+                sx = 1.0
+                if g_ < spx * 0.02:
+                    g_ = spx * 0.02
+                    sx = avail_w / (total + g_ * max(0, n - 1))
+                xs, x = [], 0.0
+                for t in tiles2:
+                    xs.append(x)
+                    x += t[1] + g_ / sx
+                line_w, use = x - g_ / sx, tiles2
+                if n == 1:
+                    xs = [(avail_w / sx - total) / 2]
+            else:
+                total = sum(t[1] for t in tiles)
+                sx = min(1.0, avail_w / max(1.0, total))
+                xs, x = [], 0.0
+                for t in tiles:
+                    xs.append(x)
+                    x += t[1]
+                line_w, use = total, tiles
+            lw = int(max(line_w, max((xx + t[0].width) for xx, t in zip(xs, use))) + 4)
+            th = max(t[0].height for t in use)
+            row = Image.new("L", (lw + max(t[2] for t in use) * 2, th), 0)
+            base = max(t[3] for t in use)
+            for xx, (g, adv, p_, b_, asc) in zip(xs, use):
+                row.paste(255, (int(xx), int(base - b_)), g)
+            ox = max(t[2] for t in use)
+            asc = use[0][4]
+            if sx < 1.0:
+                row = row.resize((max(1, int(row.width * sx)), row.height), Image.LANCZOS)
+                ox = int(ox * sx)
+                line_w *= sx
+            if align == ALIGN_RIGHT:
+                x0 = right - line_w
+            elif align == ALIGN_JUSTIFY:
+                x0 = left
+            else:
+                x0 = left
+            # 줄 칸의 위쪽(y)에 한글 윗선이 오도록
+            im.paste(255, (int(x0 - ox), int(y + spx - (base) - (spx - asc) * 0)), row)
+        y += spx + gap
+    return im
 
 
 def _render_copy(spec: StampSpec, ppm: float) -> Image.Image:

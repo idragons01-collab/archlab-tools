@@ -18,7 +18,7 @@ import stampcore as S
 import updater
 
 APP_NAME = "Bstamp"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 FONT_UI = ("Malgun Gothic", 10)
 PREVIEW = 380
 
@@ -104,8 +104,25 @@ class App(tk.Tk):
 
         body = ttk.Frame(self, padding=(14, 4, 14, 10))
         body.pack(fill="both", expand=True)
-        left = ttk.Frame(body)
-        left.pack(side="left", fill="y")
+        louter = ttk.Frame(body)
+        louter.pack(side="left", fill="y")
+        self.lcanvas = tk.Canvas(louter, highlightthickness=0, bg="#f4f5f7", width=470)
+        lsb = ttk.Scrollbar(louter, orient="vertical", command=self.lcanvas.yview)
+        self.lcanvas.configure(yscrollcommand=lsb.set)
+        self.lcanvas.pack(side="left", fill="y")
+        lsb.pack(side="left", fill="y")
+        left = ttk.Frame(self.lcanvas)
+        self.lcanvas.create_window((0, 0), window=left, anchor="nw")
+
+        def _fit(_e=None):
+            self.lcanvas.configure(scrollregion=self.lcanvas.bbox("all"), width=left.winfo_reqwidth())
+        left.bind("<Configure>", _fit)
+
+        def _wheel(e):
+            if left.winfo_reqheight() > self.lcanvas.winfo_height():
+                self.lcanvas.yview_scroll(int(-e.delta / 120) or (-1 if getattr(e, "num", 0) == 4 else 1), "units")
+        for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self.lcanvas.bind_all(seq, lambda e: _wheel(e) if str(e.widget).startswith(str(self.lcanvas)) else None)
         right = ttk.Frame(body)
         right.pack(side="left", fill="both", expand=True, padx=(14, 0))
 
@@ -114,7 +131,8 @@ class App(tk.Tk):
         lf = ttk.LabelFrame(left, text=" 1. 도장 종류 ", padding=8)
         lf.pack(fill="x")
         for i, (k, tip) in enumerate(((S.KIND_NAME, "목도장, 이름만"), (S.KIND_ROUND, "이름 + 인, 네 글자"),
-                                      (S.KIND_OFFICE, "상호 + 가운데 글자"), (S.KIND_COPY, "51×11mm 스탬프"))):
+                                      (S.KIND_OFFICE, "상호 + 가운데 글자"), (S.KIND_COPY, "51×11mm 스탬프"),
+                                      (S.KIND_PLATE, "사업자 정보 여러 줄"))):
             r = ttk.Frame(lf)
             r.grid(row=i // 2, column=i % 2, sticky="w", padx=(0, 30), pady=(0, 4))
             ttk.Radiobutton(r, text=k, value=k, variable=self.kind, command=self._kind_changed).pack(anchor="w")
@@ -146,6 +164,7 @@ class App(tk.Tk):
         ttk.Spinbox(self.mark_row, from_=1, to=9, increment=1, textvariable=self.mark_n, width=4,
                     state="readonly", command=self.refresh_preview).pack(side="left")
         ttk.Label(self.mark_row, text="(1~9)", style="Sub.TLabel").pack(side="left", padx=4)
+        self._build_plate()
         self.copy_tip = ttk.Label(self.txt_frame, text="글자는 '원본대조필'로 정해져 있습니다. 글씨체와 색만 고르세요.")
         self.center_tip = ttk.Label(self.txt_frame, style="Sub.TLabel",
                                     text="가운데 글자에 / 를 넣으면 줄을 나눕니다 (예: 대표/이사인)")
@@ -199,8 +218,20 @@ class App(tk.Tk):
         self.size_fixed = ttk.Label(r, text="가로 51 × 세로 11 mm (정해진 크기)")
         self.size_btns = ttk.Frame(r)
         self.size_btns.pack(side="left")
+        ps = self.plate_size = ttk.Frame(r)
+        ttk.Label(ps, text="가로").pack(side="left")
+        ttk.Spinbox(ps, from_=10, to=200, increment=1, width=6, textvariable=self.plate_w,
+                    command=self.refresh_preview).pack(side="left", padx=4)
+        ttk.Label(ps, text="× 세로").pack(side="left")
+        ttk.Spinbox(ps, from_=5, to=150, increment=1, width=6, textvariable=self.plate_h,
+                    command=self.refresh_preview).pack(side="left", padx=4)
+        ttk.Label(ps, text="mm").pack(side="left")
+        ttk.Button(ps, text="65×30", width=6, command=lambda: (self.plate_w.set(65), self.plate_h.set(30))).pack(
+            side="left", padx=6)
         r = ttk.Frame(lf)
         r.pack(fill="x", pady=(6, 0))
+        self.plate_border_chk = ttk.Checkbutton(r, text="사각 테두리 넣기", variable=self.plate_border,
+                                                command=self.refresh_preview)
         self.oval = tk.BooleanVar(value=True)
         self.oval_chk = ttk.Checkbutton(r, text="타원형 (세로로 길게)", variable=self.oval, command=self.refresh_preview)
         self.fill = tk.BooleanVar(value=True)
@@ -275,23 +306,114 @@ class App(tk.Tk):
             v.trace_add("write", lambda *a: self.refresh_preview())
         self._kind_changed(first=True)
 
+    # ------------------------------------------------------------ 명판
+    def _build_plate(self):
+        f = self.plate_frame = ttk.Frame(self.txt_frame)
+        top = ttk.Frame(f)
+        top.pack(fill="x")
+        ttk.Label(top, text="줄 수").pack(side="left")
+        self.plate_n = tk.IntVar(value=len(S.PLATE_DEFAULT))
+        ttk.Spinbox(top, from_=1, to=8, increment=1, width=4, textvariable=self.plate_n, state="readonly",
+                    command=self._plate_rows).pack(side="left", padx=6)
+        ttk.Label(top, text="줄마다 항목, 글자, 크기(mm), 정렬을 고르세요", style="Sub.TLabel").pack(side="left", padx=6)
+        hdr = ttk.Frame(f)
+        hdr.pack(fill="x", pady=(6, 0))
+        for t, w in (("항목", 14), ("글자", 30), ("크기", 7), ("정렬", 7)):
+            ttk.Label(hdr, text=t, style="Sub.TLabel", width=w).pack(side="left", padx=1)
+        self.plate_box = ttk.Frame(f)
+        self.plate_box.pack(fill="x")
+        self.plate_vars: list[dict] = []
+        defaults = list(S.PLATE_DEFAULT)
+        for i in range(8):
+            fld, txt, sz, al = defaults[i] if i < len(defaults) else ("직접 입력", "", 3.2, S.ALIGN_LEFT)
+            v = {"field": tk.StringVar(value=fld), "text": tk.StringVar(value=txt),
+                 "size": tk.DoubleVar(value=sz), "align": tk.StringVar(value=al)}
+            row = ttk.Frame(self.plate_box)
+            cb = ttk.Combobox(row, textvariable=v["field"], values=S.PLATE_FIELDS, state="readonly", width=11)
+            cb.pack(side="left", padx=1)
+            cb.bind("<<ComboboxSelected>>", lambda e, vv=v: self._plate_field(vv))
+            ttk.Entry(row, textvariable=v["text"], width=24).pack(side="left", padx=1)
+            ttk.Spinbox(row, from_=1.5, to=15, increment=0.2, width=5, textvariable=v["size"],
+                        command=self.refresh_preview).pack(side="left", padx=1)
+            ttk.Combobox(row, textvariable=v["align"], values=S.ALIGNS, state="readonly", width=6).pack(
+                side="left", padx=1)
+            v["row"] = row
+            for key in ("text", "size", "align"):
+                v[key].trace_add("write", lambda *a: self.refresh_preview())
+            self.plate_vars.append(v)
+        self._plate_rows()
+        self.plate_border = tk.BooleanVar(value=False)
+        self.plate_w = tk.DoubleVar(value=S.PLATE_SIZE_MM[0])
+        self.plate_h = tk.DoubleVar(value=S.PLATE_SIZE_MM[1])
+        for v in (self.plate_w, self.plate_h):
+            v.trace_add("write", lambda *a: self.refresh_preview())
+
+    PLATE_TEMPLATES = {"사업자등록번호": "등록번호 : ", "상호": "", "대표": "대표 : ", "성명": "성명 : ",
+                       "주소": "", "업태·종목": "업태 :    종목 : ", "전화": "전화 : ", "직접 입력": ""}
+
+    def _plate_field(self, v):
+        t = v["text"].get().strip()
+        if not t or any(t == x.strip() for x in self.PLATE_TEMPLATES.values()):
+            v["text"].set(self.PLATE_TEMPLATES.get(v["field"].get(), ""))
+        self.refresh_preview()
+
+    def _plate_rows(self):
+        try:
+            n = max(1, min(8, int(self.plate_n.get())))
+        except Exception:
+            n = 5
+        for i, v in enumerate(self.plate_vars):
+            if i < n:
+                v["row"].pack(fill="x", pady=1)
+            else:
+                v["row"].pack_forget()
+        self.refresh_preview()
+
+    def _plate_lines(self):
+        try:
+            n = max(1, min(8, int(self.plate_n.get())))
+        except Exception:
+            n = 5
+        out = []
+        for v in self.plate_vars[:n]:
+            try:
+                sz = float(v["size"].get())
+            except Exception:
+                sz = 3.2
+            out.append((v["text"].get(), sz, v["align"].get()))
+        return out
+
+    def _plate_dim(self):
+        def num(var, dflt, lo, hi):
+            try:
+                return min(hi, max(lo, float(var.get())))
+            except Exception:
+                return dflt
+        return num(self.plate_w, 65.0, 10, 200), num(self.plate_h, 30.0, 5, 150)
+
     # ------------------------------------------------------------ 상태
     def _kind_changed(self, first=False):
         office = self.kind.get() == S.KIND_OFFICE
         rnd = self.kind.get() == S.KIND_ROUND
         copy = self.kind.get() == S.KIND_COPY
-        for w in (self.mark_row, self.copy_tip, self.size_fixed, self.size_spin, self.size_btns, self.name_row, self.ring_row, self.center_row, self.center_tip, self.layout_row,
+        plate = self.kind.get() == S.KIND_PLATE
+        for w in (self.plate_frame, self.plate_size, self.plate_border_chk, self.mark_row, self.copy_tip, self.size_fixed, self.size_spin, self.size_btns, self.name_row, self.ring_row, self.center_row, self.center_tip, self.layout_row,
                   self.round_row, self.round_row2, self.oval_chk, self.fill_chk, self.double_chk, self.inner_chk):
             w.pack_forget()
-        self.size_lbl.configure(text="크기" if copy else "지름(mm)")
+        self.size_lbl.configure(text="크기" if (copy or plate) else "지름(mm)")
         if copy:
             self.copy_tip.pack(anchor="w", pady=4)
             self.size_fixed.pack(side="left", padx=6)
+        elif plate:
+            self.plate_size.pack(side="left", padx=6)
+            self.plate_border_chk.pack(side="left")
         else:
             self.size_spin.pack(side="left", padx=6)
             self.size_btns.pack(side="left")
         if copy:
             pass
+        elif plate:
+            self.plate_frame.pack(fill="x")
         elif rnd:
             self.name_row.pack(fill="x", pady=2)
             self.round_row2.pack(fill="x", pady=2)
@@ -360,7 +482,9 @@ class App(tk.Tk):
             style=self.style_var.get(), font_path=f.path if f else "", font_index=f.index if f else 0,
             size_mm=self._size(), oval=self.oval.get(), fill_border=self.fill.get(), layout=self.layout.get(),
             border_mm=round(b, 2) if b >= 0.2 else 0.0, double_ring=self.double.get(), inner_ring=self.inner.get(), color=self.color.get(),
-            worn=self.worn.get(), seed=self.seed, mark=self.mark.get(), mark_n=self._mark_n(), add_in=self.add_in.get(), order=self.order.get())
+            worn=self.worn.get(), seed=self.seed, mark=self.mark.get(), mark_n=self._mark_n(), add_in=self.add_in.get(), order=self.order.get(),
+            plate_lines=self._plate_lines(), plate_w=self._plate_dim()[0], plate_h=self._plate_dim()[1],
+            plate_border=self.plate_border.get())
 
     def _mark_n(self) -> int:
         try:
@@ -444,6 +568,8 @@ class App(tk.Tk):
             w_mm = S.COPY_SIZE_MM[0] if sp.kind == S.KIND_COPY else sp.size_mm
             if sp.kind == S.KIND_COPY:
                 h_mm = S.COPY_SIZE_MM[1]
+            if sp.kind == S.KIND_PLATE:
+                w_mm, h_mm = sp.plate_w, sp.plate_h
             ppm = (PREVIEW - 20) / max(w_mm, h_mm)
             im = S.render(sp, ppm)
         except Exception as e:  # noqa: BLE001
@@ -465,13 +591,19 @@ class App(tk.Tk):
         dim = f"{sp.size_mm:g} × {sp.size_mm * S.OVAL_RATIO:g} mm" if shape == "타원" else f"지름 {sp.size_mm:g} mm"
         if sp.kind == S.KIND_COPY:
             shape, dim = "사각", "51 × 11 mm"
+        if sp.kind == S.KIND_PLATE:
+            shape, dim = "사각", f"{sp.plate_w:g} × {sp.plate_h:g} mm"
         self.real_lbl.configure(text=f"{sp.kind} · {shape} {dim} · {sp.style} · {fname}")
 
     # ------------------------------------------------------------ 저장
     def _label(self) -> str:
         sp = self.spec()
-        t = sp.name if sp.kind in (S.KIND_NAME, S.KIND_ROUND) else S.COPY_TEXT if sp.kind == S.KIND_COPY else (
-            sp.ring_text or sp.center_text)
+        if sp.kind == S.KIND_PLATE:
+            t = next((ln[0] for ln, v in zip(sp.plate_lines, self.plate_vars) if v["field"].get() == "상호"),
+                     "명판")
+        else:
+            t = sp.name if sp.kind in (S.KIND_NAME, S.KIND_ROUND) else S.COPY_TEXT if sp.kind == S.KIND_COPY else (
+                sp.ring_text or sp.center_text)
         t = "".join(ch for ch in t if ch not in '\\/:*?"<>|\n').strip() or "도장"
         return f"{t}_{sp.style}"
 
@@ -550,6 +682,18 @@ class App(tk.Tk):
                 self.size.set(float(c["size"]))
             except Exception:
                 pass
+        pl = c.get("plate")
+        if isinstance(pl, dict):
+            try:
+                self.plate_n.set(int(pl.get("n", 5)))
+                self.plate_w.set(float(pl.get("w", 65)))
+                self.plate_h.set(float(pl.get("h", 30)))
+                self.plate_border.set(bool(pl.get("border", False)))
+                for v, row in zip(self.plate_vars, pl.get("rows", [])):
+                    v["field"].set(row[0]); v["text"].set(row[1]); v["size"].set(float(row[2])); v["align"].set(row[3])
+                self._plate_rows()
+            except Exception:
+                pass
         self._kind_changed(first=True)
         self._fill_font_box()
 
@@ -558,6 +702,13 @@ class App(tk.Tk):
         self.cfg.update(kind=sp.kind, style=sp.style, name=self.name.get(), ring=self.ring.get(),
                         center=self.center.get(), color=sp.color, layout=sp.layout, oval=sp.oval,
                         double2=sp.double_ring, inner2=sp.inner_ring, fill=sp.fill_border, add_in=sp.add_in, order=sp.order, mark=sp.mark, mark_n=sp.mark_n, size=sp.size_mm)
+        try:
+            self.cfg["plate"] = {"n": int(self.plate_n.get()), "w": self._plate_dim()[0], "h": self._plate_dim()[1],
+                                 "border": bool(self.plate_border.get()),
+                                 "rows": [[v["field"].get(), v["text"].get(), float(v["size"].get()), v["align"].get()]
+                                          for v in self.plate_vars]}
+        except Exception:
+            pass
         save_settings(self.cfg)
         self.destroy()
 
@@ -636,6 +787,7 @@ def _selftest(out_file: str) -> None:
             for sp in (S.StampSpec(kind=S.KIND_NAME, name="홍길동", style=st),
                        S.StampSpec(kind=S.KIND_ROUND, name="김철수", style=st, size_mm=15),
                        S.StampSpec(kind=S.KIND_COPY, style=st),
+                       S.StampSpec(kind=S.KIND_PLATE, style=st, plate_border=True),
                        S.StampSpec(kind=S.KIND_OFFICE, ring_text="아크랩건축사사무소", center_text="건축사인",
                                    style=st, size_mm=21, worn=True)):
                 p = S.save_png(sp, tmp / f"{st}_{sp.kind}.png")
