@@ -9,7 +9,7 @@ from PIL import Image, ImageDraw, ImageTk
 
 import editor as E
 
-APP_NAME = "PDF·이미지 변환기"
+APP_NAME = "PDF변환,편집기"
 
 
 class _Modal(tk.Toplevel):

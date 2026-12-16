@@ -1,5 +1,5 @@
-; PDF·이미지 변환기 설치 프로그램 (Inno Setup 6)
-#define AppName "PDF·이미지 변환기"
+; PDF변환,편집기 설치 프로그램 (Inno Setup 6)
+#define AppName "PDF변환,편집기"
 #ifndef AppVersion
   #define AppVersion "1.0.0"
 #endif
@@ -39,6 +39,12 @@ Name: "sendto"; Description: "파일 오른쪽 클릭 [보내기] 메뉴에 추�
 
 [Files]
 Source: "..\..\dist\PDF이미지변환기\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[InstallDelete]
+; 예전 이름(PDF·이미지 변환기) 바로가기 정리
+Type: files; Name: "{autodesktop}\PDF·이미지 변환기.lnk"
+Type: files; Name: "{usersendto}\PDF·이미지 변환기.lnk"
+Type: filesandordirs; Name: "{autoprograms}\PDF·이미지 변환기"
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
