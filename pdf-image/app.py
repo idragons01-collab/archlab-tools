@@ -27,7 +27,7 @@ import printing
 import updater
 
 APP_NAME = "PDF·이미지 변환기"
-APP_VERSION = "1.4.1"
+APP_VERSION = "1.4.2"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -217,11 +217,11 @@ class App(_BaseTk):
         self.after(100, self._poll)
 
     # ================= 화면 만들기 =================
-    def _icon_cell(self, parent, name, label, command, color="gray", tip=None, width=64):
-        """둥근 아이콘 단추 + 아래 이름(+작은 설명) 묶음."""
+    def _icon_cell(self, parent, name, label, command, color="gray", tip=None, small=False):
+        """둥근 아이콘 단추 + 아래 이름 묶음."""
         bg = self._bg
-        f = tk.Frame(parent, bg=bg, width=width)
-        b = IconButton(f, self.icons, name, command, color=color, bg=bg)
+        f = tk.Frame(parent, bg=bg)
+        b = IconButton(f, self.icons, name, command, color=color, bg=bg, small=small)
         b.pack()
         tk.Label(f, text=label, bg=bg, fg="#333", font=("Malgun Gothic", 8, "bold")).pack()
         return f, b
@@ -236,6 +236,11 @@ class App(_BaseTk):
             return b
         put("open_file", "파일 열기", self.open_files, "orange")
         put("open_folder", "폴더 열기", self.open_folder, "orange")
+        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=8, pady=8)
+        put("undo", "실행 취소", self.undo)
+        put("redo", "다시 실행", self.redo)
+        put("clear", "편집 비우기", self.clear_page_edits)
+        self.action_buttons.append(put("save", "편집 저장", self.save_edits, "orange"))
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=8, pady=8)
         put("prev", "이전", lambda: self.goto(self.cur_page - 1))
         pg = tk.Frame(bar, bg=self._bg)
@@ -830,7 +835,7 @@ class App(_BaseTk):
         bar.configure(style="TFrame")
 
         def cell(key, name, label, tip, cmd, gap=False, color="gray"):
-            f, b = self._icon_cell(bar, name, label, cmd, color, tip)
+            f, b = self._icon_cell(bar, name, label, cmd, color, small=True)
             if key:
                 self.tool_btns[key] = b
             cells.append((f, gap))
@@ -838,12 +843,7 @@ class App(_BaseTk):
 
         for key, icon, label, tip in EDIT_TOOLS:
             cell(key, key, label, tip, lambda k=key: self.set_tool(k))
-        cell(None, "undo", "실행 취소", "Ctrl+Z", self.undo, gap=True)
-        cell(None, "redo", "다시 실행", "Ctrl+Y", self.redo)
-        cell(None, "clear", "편집 비우기", "이 쪽\n모두 지움", self.clear_page_edits)
-        b = cell(None, "save", "편집 저장", "새 PDF로\n저장", self.save_edits, gap=True, color="orange")
-        self.action_buttons.append(b)
-        b = cell(None, "print", "인쇄", "프린터로\n출력", self.print_doc, color="orange")
+        b = cell(None, "print", "인쇄", "", self.print_doc, gap=True, color="orange")
         self.action_buttons.append(b)
 
         def reflow(_e=None):
@@ -852,7 +852,7 @@ class App(_BaseTk):
             f0 = cells[0][0]
             f0.update_idletasks()
             row_h = max(f.winfo_reqheight() for f, _ in cells) + 4
-            cw = max(68, max(f.winfo_reqwidth() for f, _ in cells))
+            cw = max(f.winfo_reqwidth() for f, _ in cells)
             for f, gap in cells:
                 w = cw + 2 + (10 if gap else 0)
                 if x + w > width and x > 0:

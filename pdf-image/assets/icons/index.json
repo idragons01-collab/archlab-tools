@@ -39,6 +39,7 @@
   "disabled"
  ],
  "cell": 60,
+ "small_cell": 46,
  "flat_cell": 24,
  "flat_variants": [
   "gray",
