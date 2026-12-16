@@ -18,7 +18,7 @@ import stampcore as S
 import updater
 
 APP_NAME = "도장 만들기"
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.0.2"
 FONT_UI = ("Malgun Gothic", 10)
 PREVIEW = 380
 
@@ -182,7 +182,7 @@ class App(tk.Tk):
         self.double = tk.BooleanVar(value=False)
         self.double_chk = ttk.Checkbutton(r, text="바깥 테두리 두 줄", variable=self.double,
                                           command=self.refresh_preview)
-        self.inner = tk.BooleanVar(value=False)
+        self.inner = tk.BooleanVar(value=True)
         self.inner_chk = ttk.Checkbutton(r, text="가운데 구분 원", variable=self.inner,
                                          command=self.refresh_preview)
 
@@ -478,7 +478,7 @@ class App(tk.Tk):
                          ("layout", self.layout)):
             if c.get(key):
                 var.set(c[key])
-        for key, var in (("oval2", self.oval), ("double2", self.double), ("inner", self.inner), ("fill", self.fill)):
+        for key, var in (("oval2", self.oval), ("double2", self.double), ("inner2", self.inner), ("fill", self.fill)):
             if key in c:
                 var.set(bool(c[key]))
         if c.get("size"):
@@ -493,7 +493,7 @@ class App(tk.Tk):
         sp = self.spec()
         self.cfg.update(kind=sp.kind, style=sp.style, name=self.name.get(), ring=self.ring.get(),
                         center=self.center.get(), color=sp.color, layout=sp.layout, oval=sp.oval,
-                        double2=sp.double_ring, inner=sp.inner_ring, fill=sp.fill_border, size=sp.size_mm)
+                        double2=sp.double_ring, inner2=sp.inner_ring, fill=sp.fill_border, size=sp.size_mm)
         save_settings(self.cfg)
         self.destroy()
 

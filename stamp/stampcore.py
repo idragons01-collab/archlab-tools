@@ -78,7 +78,7 @@ class StampSpec:
     layout: str = LAYOUT_AUTO
     border_mm: float = 0.0               # 0이면 크기에 맞춰 자동
     double_ring: bool = False            # 사무소 도장 바깥 이중 테두리
-    inner_ring: bool = False             # 사무소 도장 고리 글자와 가운데 글자 사이 구분 원
+    inner_ring: bool = True              # 사무소 도장 고리 글자와 가운데 글자 사이 구분 원
     color: str = "#c8161d"
     worn: bool = False                   # 실제 찍은 듯한 인주 느낌
     seed: int = 7
@@ -311,25 +311,23 @@ def _fill_layer(cols: list[list[str]], spec: StampSpec, rx: float, ry: float) ->
         t = min(1.0, abs(y) / ry)
         return rx * math.sqrt(max(0.0, 1 - t * t))
 
+    # 모든 글자를 같은 폭으로: 바깥 글자(맨 위·아래)의 안쪽 끝에서 잰 타원 폭
+    if n == 1:
+        hw = half_w(Hd * 0.18) * 0.96
+    else:
+        hw = half_w(Hd / 2 - row_h) * 0.94
     for ri, ch in enumerate(col):
         y0 = ri * (row_h + gy)
-        y1 = y0 + row_h
-        ym = (y0 + y1) / 2 - Hd / 2
-        # 칸 높이 안에서 가장 넓은 곳과 가장 좁은 곳의 중간 폭을 쓴다
-        edge = max(abs(y0 - Hd / 2), abs(y1 - Hd / 2))
-        inner = min(abs(y0 - Hd / 2), abs(y1 - Hd / 2)) if (y0 - Hd / 2) * (y1 - Hd / 2) > 0 else 0
-        hw = (half_w(inner) * 0.55 + half_w(edge) * 0.45) * 0.97
         w, h = max(2, int(2 * hw)), max(2, int(row_h))
         g = glyph_mask(ch, spec, w, h, stretch_limit=2.3)
-        # 줄마다 폭을 타원 곡선에 맞게 조금씩 늘이고 줄인다
+        # 맨 위·아래 글자만 타원 곡선을 따라 끝을 좁힌다 (넓히지는 않음)
         warped = Image.new("L", (Wd, h), 0)
         for yy in range(h):
             row = g.crop((0, yy, w, yy + 1))
             if not row.getbbox():
                 continue
             ty = y0 + yy - Hd / 2
-            k = half_w(ty) / max(1.0, hw)
-            k = min(1.12, max(0.55, k))
+            k = min(1.0, max(0.5, half_w(ty) * 0.98 / max(1.0, hw)))
             nw = max(1, int(w * k))
             warped.paste(row.resize((nw, 1), Image.BILINEAR), ((Wd - nw) // 2, yy))
         layer.paste(255, (0, int(y0)), warped)
@@ -374,7 +372,7 @@ def _render_office(spec: StampSpec, ppm: float) -> Image.Image:
     # 고리 글자 띠
     band = R * 0.30
     r_in = r_out - band
-    thin = max(1, round(bw * 0.6))
+    thin = max(1, round(bw * 0.5))
     if spec.inner_ring:
         d.ellipse([c - r_in, c - r_in, c + r_in, c + r_in], outline=255, width=thin)
     else:
