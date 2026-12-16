@@ -1,5 +1,5 @@
-; 도장 만들기 설치 프로그램 (Inno Setup 6)
-#define AppName "도장 만들기"
+; Bstamp(도장 만들기) 설치 프로그램 (Inno Setup 6)
+#define AppName "Bstamp"
 #ifndef AppVersion
   #define AppVersion "1.0.0"
 #endif
@@ -18,7 +18,7 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=..\..\dist-installer
-OutputBaseFilename=Stamp-Maker-Setup-{#AppVersion}
+OutputBaseFilename=Bstamp-Setup-{#AppVersion}
 SetupIconFile=..\app.ico
 UninstallDisplayIcon={app}\{#AppExe}
 Compression=lzma2
@@ -38,6 +38,11 @@ Name: "desktopicon"; Description: "바탕화면에 바로가기 만들기"; Grou
 
 [Files]
 Source: "..\..\dist\도장만들기\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[InstallDelete]
+; 예전 이름(도장 만들기) 바로가기 정리
+Type: files; Name: "{autodesktop}\도장 만들기.lnk"
+Type: filesandordirs; Name: "{autoprograms}\도장 만들기"
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"

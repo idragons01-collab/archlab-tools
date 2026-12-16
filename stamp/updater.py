@@ -17,7 +17,7 @@ OWNER_REPO = "idragons01-collab/archlab-tools"
 TAG_PREFIX = "stamp-v"
 API_URL = f"https://api.github.com/repos/{OWNER_REPO}/releases?per_page=30"
 PAGE_URL = f"https://github.com/{OWNER_REPO}/releases"
-USER_AGENT = "Stamp-Maker-Updater"
+USER_AGENT = "Bstamp-Updater"
 
 
 class UpdateUnavailable(Exception):
@@ -81,7 +81,7 @@ def check(current_version: str, timeout: float = 8) -> Release | None:
 def download(rel: Release, progress: Callable[[int, int], None] | None = None) -> Path:
     folder = Path(tempfile.gettempdir()) / "도장만들기_업데이트"
     folder.mkdir(parents=True, exist_ok=True)
-    target = folder / f"Stamp-Maker-Setup-{rel.version}.exe"
+    target = folder / f"Bstamp-Setup-{rel.version}.exe"
     part = target.with_suffix(".part")
     req = urllib.request.Request(rel.url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=30, context=ssl.create_default_context()) as resp, \
