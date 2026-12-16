@@ -1045,16 +1045,12 @@ def _selftest_body(out_file, files, log):
         for act in actions:
             app.select_all()
             act()
-            # 작업 스레드 완료 대기 (완료 알림창 없이)
+            # 작업 스레드 완료 대기 (_poll 이 결과를 처리하고, 알림창은 기록만 남긴다)
+            import time
             while app.busy:
                 app.update()
-                try:
-                    item = app.q.get(timeout=0.05)
-                except queue.Empty:
-                    continue
-                if item[0] in ("done", "error"):
-                    app._set_busy(False)
-                    results.append(item[0])
+                time.sleep(0.02)
+            results.append("error" if app.status.cget("text").startswith("오류") else "done")
         made = sum(1 for _ in Path(tmp).rglob("*.*"))
     try:
         r = updater.check("0.0.1", timeout=10)
