@@ -27,7 +27,7 @@ import printing
 import updater
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.7.2"
+APP_VERSION = "1.7.3"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -212,8 +212,10 @@ class App(_BaseTk):
         self._base_cache = (None, None)
         self._scale = 1.0
         self._origin = (0.0, 0.0)
-        self.pen_color = "#d0201b"
-        self.hl_color = "#ffe600"
+        # 도구마다 따로 쓰는 색·선 굵기 (한 도구의 색을 바꿔도 다른 도구는 그대로)
+        self.tool_colors = {"text": "#d0201b", "retext": "#111111", "highlight": "#ffe600",
+                            "underline": "#d0201b", "strike": "#d0201b", "pen": "#d0201b"}
+        self.tool_widths = {"underline": 1.5, "strike": 1.5, "pen": 1.5}
         self.protocol("WM_DELETE_WINDOW", self.on_close)
 
         self.icons = IconSet(self)
@@ -1028,7 +1030,7 @@ class App(_BaseTk):
 
         def cell(key, name, label, tip, cmd, gap=False, color="gray"):
             st = TOOL_SETTINGS.get(key)
-            sw = (self.hl_color if st[0] == "hl" else self.pen_color) if st else None
+            sw = self.tool_colors.get(key) if st else None
             f, b = self._icon_cell(bar, name, label, cmd, color, kind="small",
                                    long_press=(lambda btn, k=key: self.open_tool_settings(k, btn)) if st else None,
                                    swatch=sw)
@@ -1064,25 +1066,29 @@ class App(_BaseTk):
         self.tool_hint = ttk.Label(parent, text="", style="Cap.TLabel", foreground=ACCENT)
         self.tool_hint.pack(fill="x", pady=(0, 3))
 
-    def set_color(self, which, c):
-        if which == "pen":
-            self.pen_color = c
-        else:
-            self.hl_color = c
-        for k, b in self.tool_btns.items():
-            st = TOOL_SETTINGS.get(k)
-            if st and st[0] == which:
-                b.set_tint(c)
+    def set_color(self, key, c):
+        """key 도구 하나의 색만 바꾼다."""
+        self.tool_colors[key] = c
+        b = self.tool_btns.get(key)
+        if b is not None:
+            b.set_tint(c)
         a = self.sel_annot
-        if a and self.cur:  # 고른 편집 항목 색도 바꾼다
-            if (which == "hl") == (a["kind"] == "highlight") and a["kind"] not in ("whiteout", "stamp"):
-                self.cur.push_undo()
-                a["color"] = c
-                self._after_edit()
+        if a and self.cur and a["kind"] == key:  # 고른 편집 항목이 같은 도구로 만든 것이면 그 색도
+            self.cur.push_undo()
+            a["color"] = c
+            self._after_edit()
 
-    def _apply_width(self):
+    def _col(self, key):
+        return self.tool_colors.get(key, "#d0201b")
+
+    def _width(self, key):
+        return float(self.tool_widths.get(key, 1.5))
+
+    def _apply_width(self, key=None):
+        if key:
+            self.tool_widths[key] = self._num(self.line_w, 1.5)
         a = self.sel_annot
-        if a and self.cur and a["kind"] in ("underline", "strike", "pen"):
+        if a and self.cur and a["kind"] in ("underline", "strike", "pen") and (key is None or a["kind"] == key):
             a["width"] = self._num(self.line_w, 1.5)
             self._after_edit()
 
@@ -1111,12 +1117,12 @@ class App(_BaseTk):
                  font=("Malgun Gothic", 8)).pack(anchor="w", pady=(6, 2))
         grid = tk.Frame(body, bg="white")
         grid.pack(anchor="w")
-        cur = self.hl_color if which == "hl" else self.pen_color
+        cur = self._col(key)
         palette = HL_COLORS if which == "hl" else PEN_COLORS
         cells = []
 
         def choose(c):
-            self.set_color(which, c)
+            self.set_color(key, c)
             for cc, w in cells:
                 w.configure(highlightbackground=ACCENT if cc == c else "#cccccc",
                             highlightthickness=2 if cc == c else 1)
@@ -1132,7 +1138,7 @@ class App(_BaseTk):
         def other():
             from tkinter import colorchooser
             pop.grab_release()
-            c = colorchooser.askcolor(self.hl_color if which == "hl" else self.pen_color, parent=self)[1]
+            c = colorchooser.askcolor(self._col(key), parent=self)[1]
             if c:
                 choose(c)
             if pop.winfo_exists():
@@ -1143,8 +1149,8 @@ class App(_BaseTk):
         if show_w:
             tk.Label(body, text="선 굵기 (pt)", bg="white", fg="#555", font=("Malgun Gothic", 8)).pack(anchor="w", pady=(8, 0))
             sc = tk.Scale(body, from_=0.5, to=8, resolution=0.5, orient="horizontal", length=170, bg="white",
-                          highlightthickness=0, variable=tk.DoubleVar(value=self._num(self.line_w, 1.5)),
-                          command=lambda v: (self.line_w.set(v), self._apply_width()))
+                          highlightthickness=0, variable=tk.DoubleVar(value=self._width(key)),
+                          command=lambda v: (self.line_w.set(v), self._apply_width(key)))
             sc.pack(anchor="w")
         if show_size:
             tk.Label(body, text="글자 크기 (pt)", bg="white", fg="#555", font=("Malgun Gothic", 8)).pack(anchor="w", pady=(8, 0))
@@ -1286,7 +1292,7 @@ class App(_BaseTk):
         elif t == "pen":
             self._drag = ("pen", [(x, y)])
         elif t == "text":
-            res = dialogs.TextDialog(self, "글자 넣기", size=self._num(self.font_size, 12), color=self.pen_color).show()
+            res = dialogs.TextDialog(self, "글자 넣기", size=self._num(self.font_size, 12), color=self._col("text")).show()
             if res:
                 text, size, color = res
                 self.cur.push_undo()
@@ -1346,14 +1352,14 @@ class App(_BaseTk):
             c.delete("tmp")
             X0, Y0 = self._to_cv(d[1], d[2])
             X1, Y1 = self._to_cv(x, y)
-            col = {"capture": "#ff6a1f", "highlight": self.hl_color, "underline": self.pen_color, "strike": self.pen_color}.get(self.tool, "#333")
+            col = "#ff6a1f" if self.tool == "capture" else self.tool_colors.get(self.tool, "#333")
             c.create_rectangle(X0, Y0, X1, Y1, outline=col, dash=(4, 2), width=2, tags="tmp")
         elif d[0] == "pen":
             pts = d[1]
             lx, ly = self._to_cv(*pts[-1])
             X, Y = self._to_cv(x, y)
-            w = max(1, self._num(self.line_w, 1.5) * self._scale)
-            c.create_line(lx, ly, X, Y, fill=self.pen_color, width=w, capstyle="round", tags="tmp")
+            w = max(1, self._width("pen") * self._scale)
+            c.create_line(lx, ly, X, Y, fill=self._col("pen"), width=w, capstyle="round", tags="tmp")
             pts.append((x, y))
 
     def _schedule_light(self):
@@ -1386,18 +1392,18 @@ class App(_BaseTk):
             if t == "capture":
                 self._finish_capture((x0, y0, x1, y1))
                 return
-            lw = self._num(self.line_w, 1.5)
+            lw = self._width(t)
             if t == "retext":
-                res = dialogs.TextDialog(self, "글씨 수정 (덮어쓰기)", color=self.pen_color, show_size=False).show()
+                res = dialogs.TextDialog(self, "글씨 수정 (덮어쓰기)", color=self._col("retext"), show_size=False).show()
                 if not res:
                     return
                 a = E.make("retext", rect=(x0, y0, x1, y1), text=res[0], color=res[2])
             elif t == "whiteout":
                 a = E.make("whiteout", rect=(x0, y0, x1, y1))
             elif t == "highlight":
-                a = E.make("highlight", rect=(x0, y0, x1, y1), color=self.hl_color, alpha=0.35)
+                a = E.make("highlight", rect=(x0, y0, x1, y1), color=self._col("highlight"), alpha=0.35)
             else:
-                a = E.make(t, rect=(x0, y0, x1, y1), color=self.pen_color, width=lw)
+                a = E.make(t, rect=(x0, y0, x1, y1), color=self._col(t), width=lw)
             self.cur.push_undo()
             self._page_annots().append(a)
             self._after_edit()
@@ -1405,8 +1411,8 @@ class App(_BaseTk):
             pts = d[1]
             if len(pts) >= 2:
                 self.cur.push_undo()
-                self._page_annots().append(E.make("pen", points=pts, color=self.pen_color,
-                                                  width=self._num(self.line_w, 1.5)))
+                self._page_annots().append(E.make("pen", points=pts, color=self._col("pen"),
+                                                  width=self._width("pen")))
                 self._after_edit()
 
     def _p_double(self, e):
