@@ -18,7 +18,7 @@ import stampcore as S
 import updater
 
 APP_NAME = "도장 만들기"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.2.1"
 FONT_UI = ("Malgun Gothic", 10)
 PREVIEW = 380
 

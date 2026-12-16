@@ -545,18 +545,27 @@ def _star(d: ImageDraw.ImageDraw, x: float, y: float, r: float) -> None:
 
 
 def _worn(mask: Image.Image, seed: int, ppm: float) -> Image.Image:
-    """인주가 고르지 않게 묻은 느낌."""
+    """2~3년 쓴 도장처럼 인주가 살짝 고르지 않게 묻은 느낌 (거칠지 않게)."""
     rnd = random.Random(seed)
     w, h = mask.size
-    small = Image.new("L", (max(4, w // 6), max(4, h // 6)))
+    # 큰 얼룩: 인주가 조금 덜 묻은 곳 (완전히 비지 않고 옅게만)
+    cell = max(4, int(ppm * 1.2))
+    small = Image.new("L", (max(4, w // cell), max(4, h // cell)))
     small.putdata([rnd.randint(0, 255) for _ in range(small.width * small.height)])
-    noise = small.resize((w, h), Image.BICUBIC).filter(ImageFilter.GaussianBlur(ppm * 0.08))
-    holes = noise.point(lambda v: 0 if v > 205 else 255)
-    fine = Image.effect_noise((w, h), 60).point(lambda v: 0 if v > 228 else 255)
-    m = ImageChops.multiply(mask, holes)
-    m = ImageChops.multiply(m, fine)
-    shade = noise.point(lambda v: 200 + v * 55 // 255)
-    return ImageChops.multiply(m, shade)
+    noise = small.resize((w, h), Image.BICUBIC).filter(ImageFilter.GaussianBlur(ppm * 0.5))
+    shade = noise.point(lambda v: 255 if v < 160 else max(185, 255 - (v - 160) * 2))
+    # 작은 점: 아주 드물게 인주가 빠진 자리
+    dots = Image.new("L", (w, h), 255)
+    dd = ImageDraw.Draw(dots)
+    for _ in range(int(w * h / (ppm * ppm) * 0.08)):
+        x, y = rnd.uniform(0, w), rnd.uniform(0, h)
+        r = rnd.uniform(0.04, 0.12) * ppm
+        dd.ellipse([x - r, y - r, x + r, y + r], fill=rnd.randint(60, 170))
+    dots = dots.filter(ImageFilter.GaussianBlur(max(0.5, ppm * 0.02)))
+    # 가장자리를 아주 살짝 부드럽게 (인주가 종이에 스민 느낌)
+    m = mask.filter(ImageFilter.GaussianBlur(max(0.4, ppm * 0.025)))
+    m = ImageChops.multiply(m, shade)
+    return ImageChops.multiply(m, dots)
 
 
 def hex_rgb(h: str) -> tuple[int, int, int]:
