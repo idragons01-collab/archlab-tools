@@ -320,7 +320,8 @@ def _fill_layer(cols: list[list[str]], spec: StampSpec, rx: float, ry: float) ->
     return layer
 
 
-def _place(im: Image.Image, spec: StampSpec, cells, cx: float, cy: float, rx: float, ry: float) -> None:
+def _place(im: Image.Image, spec: StampSpec, cells, cx: float, cy: float, rx: float, ry: float,
+           clip_e: float = 1.04) -> None:
     """글자를 그리고 안쪽 타원 밖으로 나간 부분은 잘라 테두리에 닿지 않게 한다."""
     layer = Image.new("L", im.size, 0)
     for ch, x0, y0, x1, y1 in cells:
@@ -330,7 +331,7 @@ def _place(im: Image.Image, spec: StampSpec, cells, cx: float, cy: float, rx: fl
         g = glyph_mask(ch, spec, w, h)
         layer.paste(255, (int(cx + x0), int(cy + y0)), g)
     clip = Image.new("L", im.size, 0)
-    e = 1.04
+    e = clip_e
     ImageDraw.Draw(clip).ellipse([cx - rx * e, cy - ry * e, cx + rx * e, cy + ry * e], fill=255)
     im.paste(255, (0, 0), ImageChops.multiply(layer, clip))
 
@@ -392,8 +393,13 @@ def _render_office(spec: StampSpec, ppm: float) -> Image.Image:
                          (LAYOUT_COL if len(chars) <= 2 else LAYOUT_TWO))
         else:  # 줄마다 오른쪽부터 세로 한 줄
             cols = [[ch for ch in ln if not ch.isspace()] for ln in lines]
-        rr = r_in - thin - ppm * 0.3 - (0 if spec.inner_ring else (r_out - r_in) * 0.12)
-        _place(im, spec, _fit_cells(cols, rr, rr, 0.94, slack=1.1), c, c, rr, rr)
+        if spec.inner_ring:
+            # 가운데 글자를 구분 원까지 꽉 채운다 (모서리는 구분 원에 겹쳐도 됨)
+            rr = r_in
+            _place(im, spec, _fit_cells(cols, rr, rr, 0.95, slack=1.16), c, c, rr, rr, clip_e=1.0 + thin / max(rr, 1))
+        else:
+            rr = r_in - ppm * 0.3 - (r_out - r_in) * 0.12
+            _place(im, spec, _fit_cells(cols, rr, rr, 0.94, slack=1.1), c, c, rr, rr)
     return im
 
 
