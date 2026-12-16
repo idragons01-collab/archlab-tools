@@ -83,5 +83,5 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag @files --clobber
           } else {
-            gh release create $tag @files --target $env:GITHUB_SHA --title "PDF·이미지 변환기 $ver" --notes "윈도우 설치 파일과 무설치(zip)판"
+            gh release create $tag @files --target $env:GITHUB_SHA --title "PDF·이미지 변환기 $ver" --notes-file pdf-image/RELEASE_NOTES.md
           }

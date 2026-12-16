@@ -52,3 +52,20 @@ with tempfile.TemporaryDirectory() as d:
     assert c.pdf_page_count(mg) == 6
     assert c.unique_path(mg).name == "mg (2).pdf"
 print("화면용 기능 테스트 통과")
+
+# 업데이트 버전 비교
+import updater as u  # noqa: E402
+rels = [
+    {"tag_name": "pdf-image-v1.1.0", "assets": [{"name": "PDF-Image-Converter-Setup-1.1.0.exe",
+                                                  "browser_download_url": "x1", "size": 1}]},
+    {"tag_name": "pdf-image-v1.10.0", "assets": [{"name": "PDF-Image-Converter-Setup-1.10.0.exe",
+                                                   "browser_download_url": "x10", "size": 1}]},
+    {"tag_name": "pdf-image-v2.0.0", "draft": True, "assets": []},
+    {"tag_name": "office-v9.0.0", "assets": [{"name": "Setup.exe", "browser_download_url": "z"}]},
+    {"tag_name": "pdf-image-v1.9.0", "assets": [{"name": "PDF-Image-Converter-Portable.zip",
+                                                  "browser_download_url": "zip"}]},
+]
+latest = u.pick_latest(rels)
+assert latest.version == "1.10.0" and latest.url == "x10", latest
+assert u.parse_version("1.10.0") > u.parse_version("1.9.9")
+print("업데이트 테스트 통과")

@@ -20,9 +20,10 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from PIL import Image, ImageTk
 
 import converter as cv
+import updater
 
 APP_NAME = "PDF·이미지 변환기"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -186,8 +187,11 @@ class App(_BaseTk):
         self.zoom_lbl.pack(side="left")
         ttk.Button(bar, text="＋", width=3, command=lambda: self.set_zoom(self.zoom * 1.25)).pack(side="left")
         ttk.Button(bar, text="화면 맞춤", command=lambda: self.set_zoom(1.0)).pack(side="left", padx=4)
+        self.upd_btn = ttk.Button(bar, text="업데이트 확인", command=lambda: self.check_update(manual=True))
+        self.upd_btn.pack(side="right")
+        ttk.Label(bar, text=f"v{APP_VERSION}", style="Sub.TLabel").pack(side="right", padx=6)
         hint = "파일을 창에 끌어다 놓아도 열립니다" if HAS_DND else ""
-        ttk.Label(bar, text=hint, style="Sub.TLabel").pack(side="right")
+        ttk.Label(bar, text=hint, style="Sub.TLabel").pack(side="right", padx=10)
 
     def _build_body(self):
         pw = ttk.PanedWindow(self, orient="horizontal")
@@ -895,6 +899,62 @@ class App(_BaseTk):
             return f"파일 {len(paths)}개를 합쳐 {target.name} ({n}쪽)로 저장했습니다.", target.parent
         self._start(job)
 
+    # ================= 업데이트 =================
+    def check_update(self, manual=False):
+        self.upd_btn.configure(state="disabled")
+
+        def run():
+            try:
+                rel = updater.check(APP_VERSION)
+                self.q.put(("upd_found", rel, manual))
+            except updater.UpdateUnavailable as e:
+                self.q.put(("upd_err", str(e), manual))
+        threading.Thread(target=run, daemon=True).start()
+
+    def _on_update_found(self, rel, manual):
+        self.upd_btn.configure(state="normal")
+        if rel is None:
+            if manual:
+                messagebox.showinfo(APP_NAME, f"지금 최신 버전(v{APP_VERSION})을 쓰고 있습니다.")
+            return
+        notes = f"\n\n바뀐 점:\n{rel.notes[:600]}" if rel.notes else ""
+        size = f" ({rel.size / 1048576:.0f}MB)" if rel.size else ""
+        if not messagebox.askyesno(
+                APP_NAME, f"새 버전 v{rel.version}이 나왔습니다. (지금 v{APP_VERSION}){notes}\n\n"
+                          f"지금 업데이트할까요?{size}\n받은 뒤 프로그램이 잠시 닫혔다가 새 버전으로 다시 열립니다."):
+            return
+        if self.busy:
+            messagebox.showinfo(APP_NAME, "작업이 끝난 뒤 [업데이트 확인]을 다시 눌러 주세요.")
+            return
+        self._set_busy(True)
+        self.upd_btn.configure(state="disabled")
+
+        def run():
+            try:
+                path = updater.download(rel, lambda d, t: self.q.put(
+                    ("progress", d, max(t, 1), f"새 버전 받는 중… {d / 1048576:.1f}MB")))
+                self.q.put(("upd_ready", path))
+            except Exception as e:  # noqa: BLE001
+                self.q.put(("error", f"업데이트를 받지 못했습니다.\n\n{e}"))
+        threading.Thread(target=run, daemon=True).start()
+
+    def _on_update_error(self, msg, manual):
+        self.upd_btn.configure(state="normal")
+        if manual and messagebox.askyesno(APP_NAME, f"{msg}\n\n다운로드 페이지를 브라우저로 열까요?"):
+            import webbrowser
+            webbrowser.open(updater.PAGE_URL)
+
+    def _on_update_ready(self, path):
+        self.status.configure(text="새 버전을 설치합니다…")
+        try:
+            updater.run_installer(path)
+        except Exception as e:  # noqa: BLE001
+            self._set_busy(False)
+            self.upd_btn.configure(state="normal")
+            messagebox.showerror(APP_NAME, f"설치 프로그램을 실행하지 못했습니다.\n\n{e}\n\n파일 위치: {path}")
+            return
+        self.after(300, self.destroy)
+
     # ================= 작업 스레드 =================
     def _report(self, done, total, msg):
         self.q.put(("progress", done, total, msg))
@@ -933,8 +993,15 @@ class App(_BaseTk):
                     self._schedule_preview()
                     if folder and messagebox.askyesno(APP_NAME, msg + "\n\n저장된 폴더를 열까요?"):
                         open_folder(folder)
+                elif item[0] == "upd_found":
+                    self._on_update_found(item[1], item[2])
+                elif item[0] == "upd_err":
+                    self._on_update_error(item[1], item[2])
+                elif item[0] == "upd_ready":
+                    self._on_update_ready(item[1])
                 elif item[0] == "error":
                     self._set_busy(False)
+                    self.upd_btn.configure(state="normal")
                     self.status.configure(text="오류가 발생했습니다.")
                     self._schedule_preview()
                     messagebox.showerror(APP_NAME, item[1])
@@ -989,6 +1056,12 @@ def _selftest_body(out_file, files, log):
                     app._set_busy(False)
                     results.append(item[0])
         made = sum(1 for _ in Path(tmp).rglob("*.*"))
+    try:
+        r = updater.check("0.0.1", timeout=10)
+        upd = f"latest={r.version if r else 'none'}"
+    except updater.UpdateUnavailable as e:
+        upd = f"unavailable({str(e)[:40]})"
+    log.append("update:" + upd)
     Path(out_file).write_text(
         f"ok dnd={HAS_DND} docs={len(app.docs)} thumbs={len(app.thumb_imgs)} "
         f"preview={app.preview_img is not None} actions={','.join(results)} files={made}\n" + "\n".join(log),
@@ -1007,6 +1080,7 @@ def main():
         _selftest(sys.argv[2], sys.argv[3:])
         return
     app = App()
+    app.after(2000, app.check_update)  # 켤 때 조용히 새 버전 확인
     if sys.argv[1:]:  # 보내기 메뉴·아이콘에 끌어다 놓기로 받은 파일
         app.after(200, lambda: app.add_paths(sys.argv[1:]))
     app.mainloop()

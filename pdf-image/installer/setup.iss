@@ -6,6 +6,8 @@
 #define AppExe "PDF이미지변환기.exe"
 
 [Setup]
+CloseApplications=force
+RestartApplications=no
 AppId={{7C1B8F2E-5A44-4E1B-9C1F-3D2A6B0E9A11}
 AppName={#AppName}
 AppVersion={#AppVersion}
@@ -46,3 +48,5 @@ Name: "{usersendto}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: sendto
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "지금 실행"; Flags: nowait postinstall skipifsilent
+; 자동 업데이트(조용한 설치) 뒤에는 프로그램을 다시 켠다
+Filename: "{app}\{#AppExe}"; Flags: nowait; Check: WizardSilent
