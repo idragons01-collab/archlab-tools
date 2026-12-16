@@ -18,7 +18,7 @@ import stampcore as S
 import updater
 
 APP_NAME = "도장 만들기"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 FONT_UI = ("Malgun Gothic", 10)
 PREVIEW = 380
 
@@ -112,10 +112,10 @@ class App(tk.Tk):
         self.kind = tk.StringVar(value=S.KIND_NAME)
         lf = ttk.LabelFrame(left, text=" 1. 도장 종류 ", padding=8)
         lf.pack(fill="x")
-        for k, tip in ((S.KIND_NAME, "목도장, 이름만"), (S.KIND_ROUND, "이름 + 인, 네 글자"),
-                       (S.KIND_OFFICE, "상호 + 가운데 글자")):
+        for i, (k, tip) in enumerate(((S.KIND_NAME, "목도장, 이름만"), (S.KIND_ROUND, "이름 + 인, 네 글자"),
+                                      (S.KIND_OFFICE, "상호 + 가운데 글자"), (S.KIND_COPY, "51×11mm 스탬프"))):
             r = ttk.Frame(lf)
-            r.pack(side="left", padx=(0, 14))
+            r.grid(row=i // 2, column=i % 2, sticky="w", padx=(0, 30), pady=(0, 4))
             ttk.Radiobutton(r, text=k, value=k, variable=self.kind, command=self._kind_changed).pack(anchor="w")
             ttk.Label(r, text=tip, style="Sub.TLabel").pack(anchor="w", padx=(20, 0))
 
@@ -134,6 +134,7 @@ class App(tk.Tk):
         self.center_row = ttk.Frame(self.txt_frame)
         ttk.Label(self.center_row, text="가운데 글자", width=9).pack(side="left")
         ttk.Entry(self.center_row, textvariable=self.center, width=22, font=("Malgun Gothic", 12)).pack(side="left")
+        self.copy_tip = ttk.Label(self.txt_frame, text="글자는 '원본대조필'로 정해져 있습니다. 글씨체와 색만 고르세요.")
         self.center_tip = ttk.Label(self.txt_frame, style="Sub.TLabel",
                                     text="가운데 글자에 / 를 넣으면 줄을 나눕니다 (예: 대표/이사인)")
         self.layout = tk.StringVar(value=S.LAYOUT_AUTO)
@@ -177,10 +178,13 @@ class App(tk.Tk):
         lf.pack(fill="x", pady=(8, 0))
         r = ttk.Frame(lf)
         r.pack(fill="x")
-        ttk.Label(r, text="지름(mm)").pack(side="left")
+        self.size_lbl = ttk.Label(r, text="지름(mm)")
+        self.size_lbl.pack(side="left")
         self.size = tk.DoubleVar(value=12.0)
-        ttk.Spinbox(r, from_=6, to=60, increment=0.5, textvariable=self.size, width=6,
-                    command=self.refresh_preview).pack(side="left", padx=6)
+        self.size_spin = ttk.Spinbox(r, from_=6, to=60, increment=0.5, textvariable=self.size, width=6,
+                                     command=self.refresh_preview)
+        self.size_spin.pack(side="left", padx=6)
+        self.size_fixed = ttk.Label(r, text="가로 51 × 세로 11 mm (정해진 크기)")
         self.size_btns = ttk.Frame(r)
         self.size_btns.pack(side="left")
         r = ttk.Frame(lf)
@@ -261,10 +265,20 @@ class App(tk.Tk):
     def _kind_changed(self, first=False):
         office = self.kind.get() == S.KIND_OFFICE
         rnd = self.kind.get() == S.KIND_ROUND
-        for w in (self.name_row, self.ring_row, self.center_row, self.center_tip, self.layout_row,
+        copy = self.kind.get() == S.KIND_COPY
+        for w in (self.copy_tip, self.size_fixed, self.size_spin, self.size_btns, self.name_row, self.ring_row, self.center_row, self.center_tip, self.layout_row,
                   self.round_row, self.round_row2, self.oval_chk, self.fill_chk, self.double_chk, self.inner_chk):
             w.pack_forget()
-        if rnd:
+        self.size_lbl.configure(text="크기" if copy else "지름(mm)")
+        if copy:
+            self.copy_tip.pack(anchor="w", pady=4)
+            self.size_fixed.pack(side="left", padx=6)
+        else:
+            self.size_spin.pack(side="left", padx=6)
+            self.size_btns.pack(side="left")
+        if copy:
+            pass
+        elif rnd:
             self.name_row.pack(fill="x", pady=2)
             self.round_row2.pack(fill="x", pady=2)
             self.round_row.pack(fill="x", pady=(4, 0))
@@ -406,7 +420,10 @@ class App(tk.Tk):
         sp = self.spec()
         try:
             h_mm = sp.size_mm * (S.OVAL_RATIO if sp.oval and sp.kind == S.KIND_NAME else 1)
-            ppm = (PREVIEW - 20) / max(sp.size_mm, h_mm)
+            w_mm = S.COPY_SIZE_MM[0] if sp.kind == S.KIND_COPY else sp.size_mm
+            if sp.kind == S.KIND_COPY:
+                h_mm = S.COPY_SIZE_MM[1]
+            ppm = (PREVIEW - 20) / max(w_mm, h_mm)
             im = S.render(sp, ppm)
         except Exception as e:  # noqa: BLE001
             self.status.configure(text=f"미리보기 오류: {e}")
@@ -425,12 +442,15 @@ class App(tk.Tk):
         fname = f.name if f else f"내장 글꼴({sp.style} 느낌)"
         shape = "타원" if sp.oval and sp.kind == S.KIND_NAME else "원형"
         dim = f"{sp.size_mm:g} × {sp.size_mm * S.OVAL_RATIO:g} mm" if shape == "타원" else f"지름 {sp.size_mm:g} mm"
+        if sp.kind == S.KIND_COPY:
+            shape, dim = "사각", "51 × 11 mm"
         self.real_lbl.configure(text=f"{sp.kind} · {shape} {dim} · {sp.style} · {fname}")
 
     # ------------------------------------------------------------ 저장
     def _label(self) -> str:
         sp = self.spec()
-        t = sp.name if sp.kind in (S.KIND_NAME, S.KIND_ROUND) else (sp.ring_text or sp.center_text)
+        t = sp.name if sp.kind in (S.KIND_NAME, S.KIND_ROUND) else S.COPY_TEXT if sp.kind == S.KIND_COPY else (
+            sp.ring_text or sp.center_text)
         t = "".join(ch for ch in t if ch not in '\\/:*?"<>|\n').strip() or "도장"
         return f"{t}_{sp.style}"
 
@@ -591,6 +611,7 @@ def _selftest(out_file: str) -> None:
         for st in S.STYLES:
             for sp in (S.StampSpec(kind=S.KIND_NAME, name="홍길동", style=st),
                        S.StampSpec(kind=S.KIND_ROUND, name="김철수", style=st, size_mm=15),
+                       S.StampSpec(kind=S.KIND_COPY, style=st),
                        S.StampSpec(kind=S.KIND_OFFICE, ring_text="아크랩건축사사무소", center_text="건축사인",
                                    style=st, size_mm=21, worn=True)):
                 p = S.save_png(sp, tmp / f"{st}_{sp.kind}.png")

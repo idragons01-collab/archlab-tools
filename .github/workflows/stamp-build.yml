@@ -51,7 +51,7 @@ jobs:
           }
           $r = Get-Content $out -Encoding utf8 -Raw
           Write-Host $r
-          if ($r -notmatch "styles=4 png=12 pdf=12 fonts=\d+") { throw "selftest failed: $r" }
+          if ($r -notmatch "styles=4 png=16 pdf=16 fonts=\d+") { throw "selftest failed: $r" }
           if ($r -notmatch "ui=ok preview=True") { throw "ui selftest failed: $r" }
 
       - name: 설치 프로그램 만들기 (Inno Setup)

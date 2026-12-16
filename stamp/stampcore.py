@@ -41,7 +41,10 @@ BUILTIN = "기본 내장 글꼴"
 KIND_NAME = "막도장"
 KIND_ROUND = "원형 도장"
 KIND_OFFICE = "사무소 원형 도장"
-KINDS = (KIND_NAME, KIND_ROUND, KIND_OFFICE)
+KIND_COPY = "원본대조필"
+KINDS = (KIND_NAME, KIND_ROUND, KIND_OFFICE, KIND_COPY)
+COPY_TEXT = "원본대조필"
+COPY_SIZE_MM = (51.0, 11.0)  # 가로, 세로
 
 ORDER_AUTO = "자동 (한글 가로, 한자 세로)"
 ORDER_ROW = "가로로 읽기 (김철/수인)"
@@ -281,6 +284,8 @@ def render_mask(spec: StampSpec, ppm: float = 40.0) -> Image.Image:
         return _render_office(spec, ppm)
     if spec.kind == KIND_ROUND:
         return _render_round(spec, ppm)
+    if spec.kind == KIND_COPY:
+        return _render_copy(spec, ppm)
     return _render_name(spec, ppm)
 
 
@@ -345,6 +350,33 @@ def _place(im: Image.Image, spec: StampSpec, cells, cx: float, cy: float, rx: fl
     e = clip_e
     ImageDraw.Draw(clip).ellipse([cx - rx * e, cy - ry * e, cx + rx * e, cy + ry * e], fill=255)
     im.paste(255, (0, 0), ImageChops.multiply(layer, clip))
+
+
+def _render_copy(spec: StampSpec, ppm: float) -> Image.Image:
+    """원본대조필 스탬프: 가로 51mm × 세로 11mm 사각 테두리, 왼쪽에 글자, 오른쪽 끝에 날인용 빈 칸."""
+    Wmm, Hmm = COPY_SIZE_MM
+    W, H = mm_to_px(Wmm, ppm), mm_to_px(Hmm, ppm)
+    pad = max(2, int(ppm * 0.3))
+    im = Image.new("L", (W + 2 * pad, H + 2 * pad), 0)
+    d = ImageDraw.Draw(im)
+    bw = max(1, round((spec.border_mm or 0.55) * ppm))
+    x0, y0, x1, y1 = pad, pad, pad + W - 1, pad + H - 1
+    d.rectangle([x0, y0, x1, y1], outline=255, width=bw)
+    box = H  # 오른쪽 정사각 칸 (세로와 같은 폭)
+    xd = x1 - box + bw
+    d.rectangle([xd - bw + 1, y0, xd, y1], fill=255)  # 나눔선
+    # 글자: 왼쪽 칸에 다섯 글자를 고르게
+    chars = list(COPY_TEXT)
+    left, right = x0 + bw + ppm * 1.6, xd - bw - ppm * 1.6
+    gh = int((H - 2 * bw) * 0.66)
+    step = (right - left) / len(chars)
+    gw = int(min(step * 0.86, gh * 1.0))
+    cy = (y0 + y1) / 2
+    for i, ch in enumerate(chars):
+        g = glyph_mask(ch, spec, max(2, gw), max(2, gh), fill=False)
+        cx = left + step * (i + 0.5)
+        im.paste(255, (int(cx - gw / 2), int(cy - gh / 2)), g)
+    return im
 
 
 def _is_hanja(ch: str) -> bool:
