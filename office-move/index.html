@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>사무실 이전 주소변경 도우미</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --card: #ffffff; --ink: #1f2328; --muted: #6b7078;
+    --line: #e3e1dc; --accent: #2f5d8a; --accent-soft: #e8eff6;
+    --done: #3c7d4f; --warn: #b4572c; --warn-soft: #fbefe8;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font-family: "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+    font-size: 15px; line-height: 1.55; }
+  header { background: var(--ink); color: #fff; padding: 20px 16px; }
+  header .wrap { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  header h1 { margin: 0; font-size: 20px; font-weight: 700; }
+  header p { margin: 0; color: #c9ccd1; font-size: 13px; }
+  .wrap { max-width: 980px; margin: 0 auto; }
+  main { padding: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+  h2 { font-size: 17px; margin: 0 0 12px; }
+  h3 { font-size: 15px; margin: 0; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 14px; }
+  label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 3px; }
+  input[type=text], input[type=date], input[type=tel], input[type=email], textarea, select {
+    width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px;
+    font: inherit; background: #fff; color: var(--ink); }
+  textarea { resize: vertical; }
+  .wide { grid-column: 1 / -1; }
+  .opts { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 12px; }
+  .opts label { display: flex; align-items: center; gap: 6px; color: var(--ink); font-size: 14px; margin: 0; cursor: pointer; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 16px; flex-wrap: wrap; }
+  .tab { border: 1px solid var(--line); background: var(--card); padding: 8px 14px; border-radius: 999px; cursor: pointer; font: inherit; }
+  .tab.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .progress { display: flex; align-items: center; gap: 12px; }
+  .bar { flex: 1; height: 10px; background: var(--line); border-radius: 99px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--done); width: 0; transition: width .3s; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .cat { margin-bottom: 18px; }
+  .cat-head { display: flex; justify-content: space-between; align-items: center; padding: 6px 2px; border-bottom: 2px solid var(--ink); margin-bottom: 4px; }
+  .item { display: grid; grid-template-columns: 28px 1fr auto; gap: 4px 10px; padding: 10px 2px; border-bottom: 1px solid var(--line); align-items: start; }
+  .item input[type=checkbox] { width: 20px; height: 20px; margin-top: 2px; accent-color: var(--done); cursor: pointer; }
+  .item .t { font-weight: 600; }
+  .item.done .t { text-decoration: line-through; color: var(--muted); }
+  .item .d { font-size: 13px; color: var(--muted); margin-top: 2px; }
+  .item .side { text-align: right; white-space: nowrap; }
+  .chip { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); }
+  .chip.must { background: var(--warn-soft); color: var(--warn); }
+  .chip.late { background: var(--warn); color: #fff; }
+  .chip.ok { background: #e6f2e9; color: var(--done); }
+  a.go { display: inline-block; margin-top: 4px; font-size: 13px; color: var(--accent); text-decoration: none; }
+  a.go:hover { text-decoration: underline; }
+  .memo { grid-column: 2 / -1; }
+  .memo input { font-size: 13px; padding: 5px 8px; }
+  .del { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 12px; }
+  button.btn { border: 1px solid var(--accent); background: var(--accent); color: #fff; padding: 8px 14px; border-radius: 6px; font: inherit; cursor: pointer; }
+  button.btn.ghost { background: #fff; color: var(--accent); }
+  button.btn.danger { border-color: var(--warn); background: #fff; color: var(--warn); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .filters { display: flex; gap: 14px; flex-wrap: wrap; margin: 10px 0 4px; }
+  .filters label { display: flex; gap: 6px; align-items: center; color: var(--ink); font-size: 14px; margin: 0; cursor: pointer; }
+  pre.letter { white-space: pre-wrap; background: #fbfaf7; border: 1px solid var(--line); border-radius: 8px; padding: 14px; font-family: inherit; font-size: 14px; margin: 10px 0; }
+  .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 8px 16px; border-radius: 6px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.show { opacity: 1; }
+  .hidden { display: none !important; }
+  .tl { list-style: none; padding: 0; margin: 0; }
+  .tl li { display: grid; grid-template-columns: 110px 1fr; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .tl .when { font-weight: 600; font-size: 13px; }
+  footer { text-align: center; color: var(--muted); font-size: 12px; padding: 20px 16px 40px; }
+  @media (max-width: 560px) {
+    .item { grid-template-columns: 26px 1fr; }
+    .item .side { grid-column: 2; text-align: left; }
+    .tl li { grid-template-columns: 1fr; gap: 2px; }
+  }
+  @media print {
+    header, .tabs, .no-print, a.go, .del, footer { display: none !important; }
+    body { background: #fff; }
+    .card { border: none; padding: 0; }
+    .section { display: block !important; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>사무실 이전 주소변경 도우미</h1>
+    <p>건축사사무소 이전 시 바꿔야 할 곳을 한 번에 챙깁니다. 입력한 내용은 이 브라우저에만 저장됩니다.</p>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="card">
+    <h2>1. 이전 정보</h2>
+    <div class="grid">
+      <div><label for="f-name">사무소명</label><input id="f-name" type="text" placeholder="예: ○○건축사사무소"></div>
+      <div><label for="f-ceo">대표자</label><input id="f-ceo" type="text" placeholder="예: 홍길동"></div>
+      <div><label for="f-date">이전일 (새 사무실 업무 시작일)</label><input id="f-date" type="date"></div>
+      <div><label for="f-tel">전화번호 (변경 시 새 번호)</label><input id="f-tel" type="tel" placeholder="02-000-0000"></div>
+      <div class="wide"><label for="f-old">기존 주소</label><input id="f-old" type="text" placeholder="서울시 ○○구 ○○로 00, 0층"></div>
+      <div class="wide"><label for="f-new">새 주소</label><input id="f-new" type="text" placeholder="서울시 ○○구 ○○로 00, 0층"></div>
+      <div><label for="f-fax">팩스 (선택)</label><input id="f-fax" type="tel"></div>
+      <div><label for="f-email">이메일 (선택)</label><input id="f-email" type="email"></div>
+    </div>
+    <div class="opts">
+      <label><input type="checkbox" id="o-corp"> 법인 사업자</label>
+      <label><input type="checkbox" id="o-staff" checked> 직원 있음 (4대보험)</label>
+      <label><input type="checkbox" id="o-public"> 공공입찰·설계공모 참여</label>
+      <label><input type="checkbox" id="o-eng"> 엔지니어링사업자 신고</label>
+      <label><input type="checkbox" id="o-region"> 시·도가 바뀌는 이전</label>
+    </div>
+  </section>
+
+  <nav class="tabs no-print">
+    <button class="tab on" data-tab="check">2. 체크리스트</button>
+    <button class="tab" data-tab="time">일정표</button>
+    <button class="tab" data-tab="letter">3. 이전 안내문</button>
+  </nav>
+
+  <section class="card section" id="sec-check">
+    <div class="progress">
+      <div class="bar"><i id="bar"></i></div>
+      <strong id="pct">0%</strong>
+    </div>
+    <p class="muted" id="count" style="margin:6px 0 0"></p>
+    <div class="filters no-print">
+      <label><input type="checkbox" id="flt-open"> 남은 일만 보기</label>
+      <label><input type="checkbox" id="flt-must"> 법정 신고만 보기</label>
+    </div>
+    <div id="list"></div>
+    <div class="no-print" style="margin-top:14px">
+      <h3 style="margin-bottom:8px">직접 항목 추가</h3>
+      <div class="row">
+        <select id="add-cat" style="width:auto"></select>
+        <input id="add-title" type="text" placeholder="예: ○○ 건축주에게 연락" style="flex:1;min-width:180px">
+        <button class="btn" id="add-btn">추가</button>
+      </div>
+    </div>
+    <div class="row no-print" style="margin-top:16px">
+      <button class="btn ghost" onclick="window.print()">체크리스트 인쇄</button>
+      <button class="btn danger" id="reset">전체 초기화</button>
+    </div>
+  </section>
+
+  <section class="card section hidden" id="sec-time">
+    <h2>이전일 기준 일정표</h2>
+    <p class="muted">이전일을 입력하면 날짜가 계산됩니다. 기한은 일반적인 기준이니, 정확한 기한은 각 기관에서 확인해 주세요.</p>
+    <ul class="tl" id="timeline"></ul>
+  </section>
+
+  <section class="card section hidden" id="sec-letter">
+    <h2>이전 안내문 작성</h2>
+    <p class="muted">위 이전 정보로 자동 작성됩니다. 복사해서 메일, 문자, 카카오톡에 붙여 넣으세요.</p>
+    <div class="row no-print">
+      <select id="letter-type" style="width:auto">
+        <option value="client">건축주·고객용 (정중한 공문체)</option>
+        <option value="partner">협력업체용 (구조·설비·시공사 등)</option>
+        <option value="sms">짧은 문자·카톡용</option>
+        <option value="official">공문 (수신처 지정)</option>
+      </select>
+      <input id="letter-to" type="text" placeholder="받는 분 (예: ○○○ 대표님)" style="flex:1;min-width:180px">
+    </div>
+    <pre class="letter" id="letter"></pre>
+    <div class="row no-print">
+      <button class="btn" id="copy">복사하기</button>
+      <button class="btn ghost" id="mail">메일 앱으로 열기</button>
+    </div>
+  </section>
+</main>
+
+<footer>
+  링크와 기한은 2026년 12월 기준 일반 정보이며, 법령 개정에 따라 달라질 수 있습니다.
+</footer>
+<div class="toast" id="toast"></div>
+
+<script>
+/* 체크리스트 항목.
+   due: 이전일 기준 일수 (음수 = 이전 전), must: 법정 신고 여부,
+   cond: 이전 정보의 옵션에 따라 보이는 항목 (corp, staff, public, eng, region) */
+const ITEMS = [
+  // 법정 신고·등록
+  { id: "biz", cat: "법정 신고·등록", must: true, due: 0, dueText: "이전 후 지체 없이",
+    title: "사업자등록 정정신고 (사업장 소재지 변경)",
+    desc: "홈택스 > 신청/제출 > 사업자등록 정정. 새 임대차계약서 사본 첨부. 정정 후 새 사업자등록증 발급.",
+    link: "https://www.hometax.go.kr", linkLabel: "홈택스" },
+  { id: "corpreg", cat: "법정 신고·등록", must: true, cond: "corp", due: 14, dueText: "이전 후 2주 이내",
+    title: "법인 본점 이전 등기",
+    desc: "기한을 넘기면 과태료 대상. 관할이 바뀌면 신·구 소재지 모두 등기. 법무사 의뢰 또는 인터넷등기소 전자신청.",
+    link: "https://www.iros.go.kr", linkLabel: "인터넷등기소" },
+  { id: "archoffice", cat: "법정 신고·등록", must: true, due: 0, dueText: "변경 사유 발생 후 (기한은 협회 확인)",
+    title: "건축사사무소 개설신고 사항 변경신고 (소재지)",
+    desc: "건축사법에 따른 사무소 소재지 변경신고. 대한건축사협회(시·도 건축사회)에 접수. 변경 후 개설신고확인증 재발급.",
+    link: "https://www.kira.or.kr", linkLabel: "대한건축사협회" },
+  { id: "insure", cat: "법정 신고·등록", must: true, cond: "staff", due: 14, dueText: "이전 후 14일 이내 (국민연금은 다음 달 15일까지)",
+    title: "4대보험 사업장 내용변경 신고",
+    desc: "4대사회보험 정보연계센터에서 한 번 신고하면 국민연금·건강보험·고용·산재에 함께 반영.",
+    link: "https://www.4insure.or.kr", linkLabel: "4대사회보험 정보연계센터" },
+  { id: "eng", cat: "법정 신고·등록", must: true, cond: "eng", due: 0, dueText: "변경 사유 발생 후 (기한은 협회 확인)",
+    title: "엔지니어링사업자 신고사항 변경",
+    desc: "한국엔지니어링협회에 소재지 변경 신고.",
+    link: "https://www.kenca.or.kr", linkLabel: "한국엔지니어링협회" },
+  { id: "localtax", cat: "법정 신고·등록", must: false, due: 30, dueText: "이전 후 확인",
+    title: "지방세(주민세 사업소분 등) 관할 확인",
+    desc: "구·군이 바뀌면 다음 과세 시 새 관할로 부과되는지 위택스에서 확인.",
+    link: "https://www.wetax.go.kr", linkLabel: "위택스" },
+
+  // 협회·공공 시스템
+  { id: "kira", cat: "협회·공공 시스템", due: 7, dueText: "이전 후 1주",
+    title: "대한건축사협회 회원정보·주소 변경",
+    desc: "회보, 교육 안내, 공제(배상책임보험) 우편물 수신 주소.",
+    link: "https://www.kira.or.kr", linkLabel: "대한건축사협회" },
+  { id: "region", cat: "협회·공공 시스템", cond: "region", due: 14, dueText: "이전 후 2주",
+    title: "소속 시·도 건축사회 이동 절차 확인",
+    desc: "시·도가 바뀌면 소속 건축사회 변경 및 회비·교육 이수 이관을 확인.",
+    link: "https://www.kira.or.kr", linkLabel: "대한건축사협회" },
+  { id: "seumteo", cat: "협회·공공 시스템", due: 7, dueText: "이전 후 1주",
+    title: "세움터 사용자(설계자) 정보 변경",
+    desc: "인허가 서류에 표기되는 사무소 주소·연락처 확인.",
+    link: "https://cloud.eais.go.kr", linkLabel: "세움터" },
+  { id: "g2b", cat: "협회·공공 시스템", cond: "public", must: true, due: 7, dueText: "이전 후 바로 (입찰 전 필수)",
+    title: "나라장터 조달업체 등록정보 변경",
+    desc: "사업자등록증 정정 후 변경 신청. 등록정보가 다르면 입찰·계약에서 불이익이 생길 수 있음.",
+    link: "https://www.g2b.go.kr", linkLabel: "나라장터" },
+  { id: "kocea", cat: "협회·공공 시스템", cond: "public", due: 14, dueText: "이전 후 2주",
+    title: "건설기술인 근무처 정보 확인 (직원)",
+    desc: "건설기술인협회에 등록된 직원의 근무처 주소 변경 여부 확인.",
+    link: "https://www.kocea.or.kr", linkLabel: "한국건설기술인협회" },
+  { id: "contest", cat: "협회·공공 시스템", cond: "public", due: 14, dueText: "이전 후 2주",
+    title: "설계공모·발주처 사이트 회원정보 변경",
+    desc: "LH, SH, 지자체 설계공모 사이트 등 자주 쓰는 곳.",
+    link: "", linkLabel: "" },
+
+  // 금융·세무·보험
+  { id: "bank", cat: "금융·세무·보험", due: 7, dueText: "이전 후 1주",
+    title: "거래 은행 사업자 주소 변경",
+    desc: "정정된 사업자등록증 지참 또는 기업뱅킹에서 변경. 대출·보증 약정이 있으면 함께 통보.",
+    link: "", linkLabel: "" },
+  { id: "card", cat: "금융·세무·보험", due: 7, dueText: "이전 후 1주",
+    title: "법인·사업자 카드 청구지 주소 변경",
+    desc: "카드사 앱 또는 홈페이지.", link: "", linkLabel: "" },
+  { id: "taxagent", cat: "금융·세무·보험", due: 0, dueText: "이전 전후",
+    title: "세무사·기장대리 사무실에 이전 통보",
+    desc: "사업자등록 정정 대행을 맡길 수도 있음.", link: "", linkLabel: "" },
+  { id: "liability", cat: "금융·세무·보험", due: 7, dueText: "이전 후 1주",
+    title: "건축사 업무배상책임보험(공제) 주소 변경",
+    desc: "대한건축사협회 공제 또는 가입 보험사에 통보.", link: "https://www.kira.or.kr", linkLabel: "대한건축사협회" },
+  { id: "fire", cat: "금융·세무·보험", due: -3, dueText: "이전 전",
+    title: "화재보험 등 사무실 보험 소재지 변경",
+    desc: "보험 목적물 소재지가 바뀌므로 이전 전에 변경해야 보장 공백이 없음.", link: "", linkLabel: "" },
+  { id: "lease", cat: "금융·세무·보험", due: 14, dueText: "이전 후 2주",
+    title: "리스·렌탈 계약 주소 변경 (차량, 장비)",
+    desc: "", link: "", linkLabel: "" },
+
+  // 통신·설비·우편
+  { id: "net", cat: "통신·설비·우편", due: -14, dueText: "이전 2주 전 신청",
+    title: "인터넷·전화 이전 설치 신청",
+    desc: "설치 예약이 밀릴 수 있으니 미리 신청. 대표번호 유지 가능 여부 확인.", link: "", linkLabel: "" },
+  { id: "post", cat: "통신·설비·우편", due: -7, dueText: "이전 1주 전",
+    title: "우편물 전송(주거이전) 서비스 신청",
+    desc: "옛 주소로 오는 우편물을 새 주소로 전송. 우체국 방문 또는 인터넷우체국. 사업자도 신청 가능.",
+    link: "https://service.epost.go.kr", linkLabel: "인터넷우체국" },
+  { id: "printer", cat: "통신·설비·우편", due: -7, dueText: "이전 1주 전",
+    title: "복합기·플로터 렌탈 이전 설치 요청",
+    desc: "대형 플로터는 이동·재설정 일정이 필요.", link: "", linkLabel: "" },
+  { id: "security", cat: "통신·설비·우편", due: -7, dueText: "이전 1주 전",
+    title: "보안업체·정수기·커피머신 등 이전 또는 해지",
+    desc: "", link: "", linkLabel: "" },
+  { id: "parcel", cat: "통신·설비·우편", due: 3, dueText: "이전 직후",
+    title: "택배·쇼핑몰 기본 배송지 변경",
+    desc: "쿠팡, 네이버, 사무용품몰, 출력소 배송지.", link: "", linkLabel: "" },
+
+  // 사무소 자료·홍보
+  { id: "titleblock", cat: "사무소 자료·홍보", due: -3, dueText: "이전 전 준비",
+    title: "도면 표제란(타이틀블록) 주소·연락처 수정",
+    desc: "CAD·BIM 템플릿, 시트 세트, 출력 양식. 진행 중 프로젝트 도면도 다음 출력부터 반영.", link: "", linkLabel: "" },
+  { id: "forms", cat: "사무소 자료·홍보", due: -3, dueText: "이전 전 준비",
+    title: "견적서·계약서·설계개요서·공문 양식 주소 수정",
+    desc: "", link: "", linkLabel: "" },
+  { id: "card2", cat: "사무소 자료·홍보", due: -7, dueText: "이전 1주 전 주문",
+    title: "명함·봉투·현판 새로 제작",
+    desc: "", link: "", linkLabel: "" },
+  { id: "signature", cat: "사무소 자료·홍보", due: 0, dueText: "이전일",
+    title: "이메일 서명 변경",
+    desc: "직원 전원의 메일 서명.", link: "", linkLabel: "" },
+  { id: "web", cat: "사무소 자료·홍보", due: 0, dueText: "이전일",
+    title: "홈페이지·포트폴리오 사이트 주소 수정",
+    desc: "", link: "", linkLabel: "" },
+  { id: "naver", cat: "사무소 자료·홍보", due: 3, dueText: "이전 직후",
+    title: "네이버 스마트플레이스 업체정보 변경",
+    desc: "지도 검색 노출 주소.", link: "https://smartplace.naver.com", linkLabel: "스마트플레이스" },
+  { id: "kakao", cat: "사무소 자료·홍보", due: 3, dueText: "이전 직후",
+    title: "카카오맵 장소 정보 수정 요청",
+    desc: "", link: "https://place.map.kakao.com", linkLabel: "카카오맵" },
+  { id: "google", cat: "사무소 자료·홍보", due: 3, dueText: "이전 직후",
+    title: "구글 비즈니스 프로필 주소 변경",
+    desc: "", link: "https://business.google.com", linkLabel: "구글 비즈니스" },
+  { id: "license", cat: "사무소 자료·홍보", due: 14, dueText: "이전 후 2주",
+    title: "소프트웨어 라이선스 등록 주소 변경",
+    desc: "CAD·BIM·렌더링 프로그램 계정의 회사 주소.", link: "", linkLabel: "" },
+
+  // 거래처·고객 안내
+  { id: "clients", cat: "거래처·고객 안내", due: -7, dueText: "이전 1주 전",
+    title: "진행 중 프로젝트 건축주에게 이전 안내",
+    desc: "'이전 안내문' 탭에서 문안 자동 작성.", link: "", linkLabel: "" },
+  { id: "partners", cat: "거래처·고객 안내", due: -7, dueText: "이전 1주 전",
+    title: "협력업체 안내 (구조·기계·전기·토목·조경·시공사)",
+    desc: "", link: "", linkLabel: "" },
+  { id: "vendors", cat: "거래처·고객 안내", due: -3, dueText: "이전 전",
+    title: "출력소·모형·인쇄업체 납품지 변경",
+    desc: "", link: "", linkLabel: "" },
+  { id: "officials", cat: "거래처·고객 안내", due: 7, dueText: "이전 후 1주",
+    title: "진행 중 인허가 담당 부서에 연락처 변경 안내",
+    desc: "보완 요청·공문 수신처가 바뀌지 않도록.", link: "", linkLabel: "" },
+  { id: "staff", cat: "거래처·고객 안내", cond: "staff", due: -14, dueText: "이전 2주 전",
+    title: "직원 안내 (출근 위치, 주차, 출입 방법)",
+    desc: "", link: "", linkLabel: "" },
+];
+
+const CATS = [...new Set(ITEMS.map(i => i.cat))];
+const KEY = "office-move-v1";
+const $ = s => document.querySelector(s);
+const FIELDS = ["name", "ceo", "date", "tel", "old", "new", "fax", "email"];
+const OPTS = ["corp", "staff", "public", "eng", "region"];
+
+let state = load();
+
+function load() {
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY));
+    if (s) return Object.assign({ info: {}, opts: { staff: true }, done: {}, memo: {}, custom: [] }, s);
+  } catch (e) {}
+  return { info: {}, opts: { staff: true }, done: {}, memo: {}, custom: [] };
+}
+function save() { localStorage.setItem(KEY, JSON.stringify(state)); }
+
+function visibleItems() {
+  const all = ITEMS.concat(state.custom);
+  return all.filter(i => !i.cond || state.opts[i.cond]);
+}
+
+function moveDate() {
+  const v = state.info.date;
+  if (!v) return null;
+  const d = new Date(v + "T00:00:00");
+  return isNaN(d) ? null : d;
+}
+function fmt(d) {
+  const w = "일월화수목금토"[d.getDay()];
+  return `${d.getMonth() + 1}/${d.getDate()}(${w})`;
+}
+function dueDate(item) {
+  const m = moveDate();
+  if (!m || item.due === undefined || item.due === null) return null;
+  const d = new Date(m); d.setDate(d.getDate() + item.due); return d;
+}
+function today() { const t = new Date(); t.setHours(0, 0, 0, 0); return t; }
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+
+function renderList() {
+  const items = visibleItems();
+  const onlyOpen = $("#flt-open").checked, onlyMust = $("#flt-must").checked;
+  const list = $("#list");
+  list.innerHTML = "";
+  const done = items.filter(i => state.done[i.id]).length;
+  const pct = items.length ? Math.round(done / items.length * 100) : 0;
+  $("#bar").style.width = pct + "%";
+  $("#pct").textContent = pct + "%";
+  const mustLeft = items.filter(i => i.must && !state.done[i.id]).length;
+  $("#count").textContent = `전체 ${items.length}개 중 ${done}개 완료` + (mustLeft ? ` · 남은 법정 신고 ${mustLeft}개` : " · 법정 신고 모두 완료");
+
+  for (const cat of CATS) {
+    let rows = items.filter(i => i.cat === cat);
+    if (onlyOpen) rows = rows.filter(i => !state.done[i.id]);
+    if (onlyMust) rows = rows.filter(i => i.must);
+    if (!rows.length) continue;
+    const all = items.filter(i => i.cat === cat);
+    const cdone = all.filter(i => state.done[i.id]).length;
+    const box = document.createElement("div");
+    box.className = "cat";
+    box.innerHTML = `<div class="cat-head"><h3>${esc(cat)}</h3><span class="muted">${cdone}/${all.length}</span></div>`;
+    for (const it of rows) {
+      const isDone = !!state.done[it.id];
+      const dd = dueDate(it);
+      let chip = "";
+      if (isDone) chip = `<span class="chip ok">완료</span>`;
+      else if (dd) {
+        const diff = Math.round((dd - today()) / 86400000);
+        const label = diff < 0 ? `${-diff}일 지남` : diff === 0 ? "오늘" : `D-${diff}`;
+        chip = `<span class="chip ${diff < 0 ? "late" : it.must ? "must" : ""}">${fmt(dd)} · ${label}</span>`;
+      } else if (it.dueText) chip = `<span class="chip ${it.must ? "must" : ""}">${esc(it.dueText)}</span>`;
+      const row = document.createElement("div");
+      row.className = "item" + (isDone ? " done" : "");
+      row.innerHTML = `
+        <input type="checkbox" ${isDone ? "checked" : ""} aria-label="${esc(it.title)} 완료">
+        <div>
+          <div class="t">${it.must ? "⚑ " : ""}${esc(it.title)}</div>
+          ${it.desc ? `<div class="d">${esc(it.desc)}</div>` : ""}
+          ${it.dueText && dd ? `<div class="d">기준: ${esc(it.dueText)}</div>` : ""}
+          ${it.link ? `<a class="go" href="${esc(it.link)}" target="_blank" rel="noopener">${esc(it.linkLabel || "바로가기")} 바로가기 ↗</a>` : ""}
+        </div>
+        <div class="side">${chip}${it.custom ? `<br><button class="del">삭제</button>` : ""}</div>
+        <div class="memo no-print"><input type="text" placeholder="메모 (접수번호, 담당자 등)" value="${esc(state.memo[it.id] || "")}"></div>`;
+      row.querySelector("input[type=checkbox]").addEventListener("change", e => {
+        state.done[it.id] = e.target.checked; save(); render();
+      });
+      row.querySelector(".memo input").addEventListener("input", e => {
+        state.memo[it.id] = e.target.value; save();
+      });
+      const del = row.querySelector(".del");
+      if (del) del.addEventListener("click", () => {
+        state.custom = state.custom.filter(c => c.id !== it.id); save(); render();
+      });
+      box.appendChild(row);
+    }
+    list.appendChild(box);
+  }
+  if (!list.children.length) list.innerHTML = `<p class="muted">표시할 항목이 없습니다.</p>`;
+}
+
+function renderTimeline() {
+  const ul = $("#timeline");
+  const m = moveDate();
+  const items = visibleItems().filter(i => i.due !== undefined && i.due !== null)
+    .sort((a, b) => a.due - b.due);
+  const groups = new Map();
+  for (const it of items) {
+    const key = it.due;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(it);
+  }
+  ul.innerHTML = "";
+  for (const [due, its] of groups) {
+    const rel = due === 0 ? "이전일" : due < 0 ? `이전 ${-due}일 전` : `이전 ${due}일 후`;
+    let when = rel;
+    if (m) { const d = new Date(m); d.setDate(d.getDate() + due); when = `${fmt(d)}<br><span class="muted">${rel}</span>`; }
+    const li = document.createElement("li");
+    li.innerHTML = `<div class="when">${when}</div><div>${its.map(i =>
+      `<div style="${state.done[i.id] ? "text-decoration:line-through;color:var(--muted)" : ""}">${i.must ? "⚑ " : ""}${esc(i.title)}</div>`).join("")}</div>`;
+    ul.appendChild(li);
+  }
+  if (!m) ul.insertAdjacentHTML("afterbegin", `<li><div class="when">안내</div><div class="muted">위에서 이전일을 입력하면 실제 날짜가 표시됩니다.</div></li>`);
+}
+
+function letterText() {
+  const i = state.info;
+  const name = i.name || "○○건축사사무소";
+  const ceo = i.ceo || "○○○";
+  const newAddr = i.new || "(새 주소)";
+  const oldAddr = i.old || "(기존 주소)";
+  let dateStr = "(이전일)";
+  const m = moveDate();
+  if (m) dateStr = `${m.getFullYear()}년 ${m.getMonth() + 1}월 ${m.getDate()}일(${"일월화수목금토"[m.getDay()]})`;
+  const to = $("#letter-to").value.trim();
+  const contact = [i.tel && `전화: ${i.tel}`, i.fax && `팩스: ${i.fax}`, i.email && `이메일: ${i.email}`].filter(Boolean).join("\n");
+  const contactLine = contact || "전화·이메일은 기존과 동일합니다.";
+  const type = $("#letter-type").value;
+
+  if (type === "sms") {
+    return `[${name}] 사무실 이전 안내
+${to ? to + ", " : ""}안녕하세요. ${name}입니다.
+${dateStr}부터 아래 주소로 사무실을 이전합니다.
+
+새 주소: ${newAddr}
+${contact ? contact + "\n" : ""}
+앞으로도 잘 부탁드립니다. 감사합니다.`;
+  }
+  if (type === "partner") {
+    return `${to ? to + "\n\n" : ""}안녕하세요, ${name} ${ceo}입니다.
+
+저희 사무소가 ${dateStr}부로 아래와 같이 이전하게 되어 알려드립니다.
+
+■ 새 주소: ${newAddr}
+■ 기존 주소: ${oldAddr}
+■ 업무 시작일: ${dateStr}
+${contact ? contact.split("\n").map(l => "■ " + l).join("\n") : "■ 전화·이메일은 기존과 동일합니다."}
+
+진행 중인 프로젝트의 도면·자료 송부, 우편물, 세금계산서 발행 시 새 주소로 부탁드립니다.
+사업자등록번호는 변경되지 않습니다.
+
+감사합니다.
+${name} ${ceo} 드림`;
+  }
+  if (type === "official") {
+    return `${name}
+
+수신: ${to || "(수신처)"}
+제목: 사무소 소재지 이전 안내
+
+1. 귀 기관(사)의 무궁한 발전을 기원합니다.
+
+2. 당 사무소는 ${dateStr}부로 사무소 소재지를 아래와 같이 이전하게 되었음을 알려드립니다.
+
+  가. 기존 소재지: ${oldAddr}
+  나. 변경 소재지: ${newAddr}
+  다. 이전일: ${dateStr}
+  라. 연락처: ${contact ? contact.replace(/\n/g, ", ") : "기존과 동일"}
+
+3. 향후 공문 및 우편물은 변경된 소재지로 송부하여 주시기 바랍니다.  끝.
+
+${name}  대표 ${ceo}`;
+  }
+  return `${to ? to + "께\n\n" : ""}안녕하십니까. ${name} 대표 ${ceo}입니다.
+
+늘 보내주시는 신뢰에 깊이 감사드립니다.
+저희 사무소가 더 나은 환경에서 업무를 이어가고자 ${dateStr}부로 아래 주소로 이전하게 되었습니다.
+
+새 주소: ${newAddr}
+${contactLine}
+
+진행 중인 설계 업무는 이전 기간에도 차질 없이 진행되며, 이전 당일 전후로 전화 연결이 잠시 원활하지 않을 수 있는 점 너그러이 양해 부탁드립니다.
+새 사무실에서도 변함없이 최선을 다하겠습니다.
+
+감사합니다.
+${name} ${ceo} 드림`;
+}
+
+function renderLetter() { $("#letter").textContent = letterText(); }
+
+function render() { renderList(); renderTimeline(); renderLetter(); }
+
+function toast(msg) {
+  const t = $("#toast"); t.textContent = msg; t.classList.add("show");
+  setTimeout(() => t.classList.remove("show"), 1600);
+}
+
+// 초기화
+for (const f of FIELDS) {
+  const el = $("#f-" + f);
+  el.value = state.info[f] || "";
+  el.addEventListener("input", () => { state.info[f] = el.value; save(); render(); });
+}
+for (const o of OPTS) {
+  const el = $("#o-" + o);
+  el.checked = !!state.opts[o];
+  el.addEventListener("change", () => { state.opts[o] = el.checked; save(); render(); });
+}
+$("#flt-open").addEventListener("change", renderList);
+$("#flt-must").addEventListener("change", renderList);
+$("#add-cat").innerHTML = CATS.map(c => `<option>${esc(c)}</option>`).join("");
+$("#add-btn").addEventListener("click", () => {
+  const title = $("#add-title").value.trim();
+  if (!title) return;
+  state.custom.push({ id: "c" + Date.now(), cat: $("#add-cat").value, title, desc: "", custom: true });
+  $("#add-title").value = ""; save(); render(); toast("항목을 추가했습니다");
+});
+$("#add-title").addEventListener("keydown", e => { if (e.key === "Enter") $("#add-btn").click(); });
+$("#reset").addEventListener("click", () => {
+  if (!confirm("입력한 정보와 체크 상태를 모두 지울까요?")) return;
+  localStorage.removeItem(KEY); state = load(); location.reload();
+});
+document.querySelectorAll(".tab").forEach(b => b.addEventListener("click", () => {
+  document.querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x === b));
+  for (const s of ["check", "time", "letter"]) $("#sec-" + s).classList.toggle("hidden", s !== b.dataset.tab);
+}));
+$("#letter-type").addEventListener("change", renderLetter);
+$("#letter-to").addEventListener("input", renderLetter);
+$("#copy").addEventListener("click", async () => {
+  const text = letterText();
+  try { await navigator.clipboard.writeText(text); toast("복사했습니다"); }
+  catch (e) {
+    const r = document.createRange(); r.selectNodeContents($("#letter"));
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    toast("선택된 글을 Ctrl+C로 복사하세요");
+  }
+});
+$("#mail").addEventListener("click", () => {
+  const subject = `[${state.info.name || "사무소"}] 사무실 이전 안내`;
+  location.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(letterText())}`;
+});
+render();
+</script>
+</body>
+</html>
