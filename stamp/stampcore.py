@@ -287,10 +287,15 @@ def _render_name(spec: StampSpec, ppm: float) -> Image.Image:
     rx, ry = W / 2 - bw - inner_gap, H / 2 - bw - inner_gap
     cx, cy = pad + W / 2, pad + H / 2
     if spec.fill_border and len(cols) == 1:
-        inner_gap = bw * 0.9 + ppm * 0.15
-        rx, ry = W / 2 - bw - inner_gap, H / 2 - bw - inner_gap
+        rx = W / 2 - bw - (bw * 0.9 + ppm * 0.15)
+        ry = H / 2 - bw * 1.6 - ppm * 0.1
         layer = _fill_layer(cols, spec, rx, ry)
-        im.paste(255, (int(cx - layer.width / 2), int(cy - layer.height / 2)), layer)
+        full = Image.new("L", im.size, 0)
+        full.paste(layer, (int(cx - layer.width / 2), int(cy - layer.height / 2)))
+        clip = Image.new("L", im.size, 0)  # 테두리 바깥으로는 나가지 않게
+        ImageDraw.Draw(clip).ellipse([pad + bw * 0.5, pad + bw * 0.5, pad + W - 1 - bw * 0.5, pad + H - 1 - bw * 0.5],
+                                     fill=255)
+        im.paste(255, (0, 0), ImageChops.multiply(full, clip))
         return im
     span = 0.92 if len(cols) > 1 else 0.90
     _place(im, spec, _fit_cells(cols, rx, ry, span), cx, cy, rx, ry)
@@ -298,42 +303,21 @@ def _render_name(spec: StampSpec, ppm: float) -> Image.Image:
 
 
 def _fill_layer(cols: list[list[str]], spec: StampSpec, rx: float, ry: float) -> Image.Image:
-    """한 줄로 세운 글자를 테두리(타원) 모양에 맞춰 꽉 채운다 (목도장처럼).
-    글자마다 그 높이의 타원 폭만큼 넓히고, 위아래 끝은 곡선을 따라 살짝 좁혀 빈틈을 줄인다."""
+    """한 줄로 세운 글자를 테두리 안 높이에 꽉 채운다 (목도장처럼).
+    모든 글자를 같은 크기의 네모 칸에 넣고 찌그러뜨리지 않는다.
+    맨 위·아래 글자의 모서리는 테두리에 닿거나 겹쳐도 된다."""
     Wd, Hd = max(4, int(2 * rx)), max(4, int(2 * ry))
-    layer = Image.new("L", (Wd, Hd), 0)
     col = cols[0]
     n = len(col)
-    gy = Hd * (0.03 if n > 1 else 0)
+    gy = Hd * (0.025 if n > 1 else 0)
     row_h = (Hd - gy * (n - 1)) / n
-
-    def half_w(y):  # y: 가운데 기준
-        t = min(1.0, abs(y) / ry)
-        return rx * math.sqrt(max(0.0, 1 - t * t))
-
-    # 모든 글자를 같은 폭으로: 바깥 글자(맨 위·아래)의 안쪽 끝에서 잰 타원 폭
-    if n == 1:
-        hw = half_w(Hd * 0.18) * 0.96
-    else:
-        hw = half_w(Hd / 2 - row_h) * 0.94
+    w = int(Wd * (0.80 if n > 1 else 0.78))
+    layer = Image.new("L", (Wd, Hd), 0)
     for ri, ch in enumerate(col):
         y0 = ri * (row_h + gy)
-        w, h = max(2, int(2 * hw)), max(2, int(row_h))
-        g = glyph_mask(ch, spec, w, h, stretch_limit=2.3)
-        # 맨 위·아래 글자만 타원 곡선을 따라 끝을 좁힌다 (넓히지는 않음)
-        warped = Image.new("L", (Wd, h), 0)
-        for yy in range(h):
-            row = g.crop((0, yy, w, yy + 1))
-            if not row.getbbox():
-                continue
-            ty = y0 + yy - Hd / 2
-            k = min(1.0, max(0.5, half_w(ty) * 0.98 / max(1.0, hw)))
-            nw = max(1, int(w * k))
-            warped.paste(row.resize((nw, 1), Image.BILINEAR), ((Wd - nw) // 2, yy))
-        layer.paste(255, (0, int(y0)), warped)
-    clip = Image.new("L", layer.size, 0)
-    ImageDraw.Draw(clip).ellipse([0, 0, Wd - 1, Hd - 1], fill=255)
-    return ImageChops.multiply(layer, clip)
+        g = glyph_mask(ch, spec, max(2, w), max(2, int(row_h)), stretch_limit=2.6)
+        layer.paste(255, ((Wd - w) // 2, int(y0)), g)
+    return layer
 
 
 def _place(im: Image.Image, spec: StampSpec, cells, cx: float, cy: float, rx: float, ry: float) -> None:
