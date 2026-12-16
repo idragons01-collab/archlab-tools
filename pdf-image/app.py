@@ -946,6 +946,23 @@ class App(_BaseTk):
 def _selftest(out_file: str, files: list[str]) -> None:
     """빌드 점검용: 창을 만들고 파일을 열어 미리보기·썸네일을 그리고, 기능을 한 번씩 실행한 뒤 닫는다."""
     import tempfile
+    log: list[str] = []
+
+    def fake(kind):
+        def f(*a, **k):
+            log.append(f"{kind}:{' | '.join(str(x) for x in a)[:300]}")
+            return None
+        return f
+    for name in ("showinfo", "showwarning", "showerror", "askyesno"):
+        setattr(messagebox, name, fake(name))
+    try:
+        _selftest_body(out_file, files, log)
+    except Exception:
+        Path(out_file).write_text("FAIL\n" + traceback.format_exc() + "\n" + "\n".join(log), encoding="utf-8")
+
+
+def _selftest_body(out_file, files, log):
+    import tempfile
     app = App()
     app.add_paths(files)
     app.update()
@@ -974,7 +991,8 @@ def _selftest(out_file: str, files: list[str]) -> None:
         made = sum(1 for _ in Path(tmp).rglob("*.*"))
     Path(out_file).write_text(
         f"ok dnd={HAS_DND} docs={len(app.docs)} thumbs={len(app.thumb_imgs)} "
-        f"preview={app.preview_img is not None} actions={','.join(results)} files={made}", encoding="utf-8")
+        f"preview={app.preview_img is not None} actions={','.join(results)} files={made}\n" + "\n".join(log),
+        encoding="utf-8")
     app.destroy()
 
 

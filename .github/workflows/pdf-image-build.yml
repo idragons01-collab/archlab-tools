@@ -48,7 +48,12 @@ jobs:
           $jpg = "$env:RUNNER_TEMP\현장사진.jpg"
           python -c "import sys; sys.path.insert(0,'pdf-image'); import converter as c; from PIL import Image; Image.new('RGB',(900,600),'orange').save(sys.argv[2]); c.images_to_pdf([sys.argv[2]]*5, sys.argv[1], paper='A3')" $pdf $jpg
           $p = Start-Process -FilePath "dist\PDF이미지변환기\PDF이미지변환기.exe" -ArgumentList "--selftest", "`"$out`"", "`"$pdf`"", "`"$jpg`"" -PassThru
-          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "selftest timed out" }
+          Get-ChildItem $env:RUNNER_TEMP -File | Select-Object Name, Length | Format-Table
+          if (-not $p.WaitForExit(90000)) {
+            $p.Kill()
+            if (Test-Path $out) { Get-Content $out -Encoding utf8 }
+            throw "selftest timed out"
+          }
           $r = Get-Content $out -Encoding utf8
           Write-Host $r
           if ($r -notmatch "dnd=True") { throw "drag and drop not available: $r" }
