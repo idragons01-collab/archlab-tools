@@ -27,7 +27,7 @@ import printing
 import updater
 
 APP_NAME = "PDF·이미지 변환기"
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.4.1"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -224,8 +224,6 @@ class App(_BaseTk):
         b = IconButton(f, self.icons, name, command, color=color, bg=bg)
         b.pack()
         tk.Label(f, text=label, bg=bg, fg="#333", font=("Malgun Gothic", 8, "bold")).pack()
-        if tip:
-            tk.Label(f, text=tip, bg=bg, fg="#777", font=("Malgun Gothic", 7), justify="center").pack()
         return f, b
 
     def _build_toolbar(self):
