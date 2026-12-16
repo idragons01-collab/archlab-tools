@@ -27,7 +27,7 @@ import printing
 import updater
 
 APP_NAME = "PDF·이미지 변환기"
-APP_VERSION = "1.4.2"
+APP_VERSION = "1.4.3"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -217,11 +217,11 @@ class App(_BaseTk):
         self.after(100, self._poll)
 
     # ================= 화면 만들기 =================
-    def _icon_cell(self, parent, name, label, command, color="gray", tip=None, small=False):
+    def _icon_cell(self, parent, name, label, command, color="gray", tip=None, kind="round"):
         """둥근 아이콘 단추 + 아래 이름 묶음."""
         bg = self._bg
         f = tk.Frame(parent, bg=bg)
-        b = IconButton(f, self.icons, name, command, color=color, bg=bg, small=small)
+        b = IconButton(f, self.icons, name, command, color=color, bg=bg, kind=kind)
         b.pack()
         tk.Label(f, text=label, bg=bg, fg="#333", font=("Malgun Gothic", 8, "bold")).pack()
         return f, b
@@ -231,7 +231,7 @@ class App(_BaseTk):
         bar.pack(fill="x")
 
         def put(name, label, cmd, color="gray", padx=(0, 0)):
-            f, b = self._icon_cell(bar, name, label, cmd, color)
+            f, b = self._icon_cell(bar, name, label, cmd, color, kind="square")
             f.pack(side="left", padx=padx)
             return b
         put("open_file", "파일 열기", self.open_files, "orange")
@@ -258,7 +258,8 @@ class App(_BaseTk):
         self.zoom_lbl.pack(side="left")
         put("zoom_in", "확대", lambda: self.set_zoom(self.zoom * 1.25))
         put("fit", "화면 맞춤", lambda: self.set_zoom(1.0))
-        f, self.upd_btn = self._icon_cell(bar, "update", "업데이트", lambda: self.check_update(manual=True))
+        f, self.upd_btn = self._icon_cell(bar, "update", "업데이트", lambda: self.check_update(manual=True),
+                                          kind="square")
         f.pack(side="right")
         ttk.Label(bar, text=f"v{APP_VERSION}", style="Sub.TLabel").pack(side="right", padx=6)
         hint = "파일을 창에 끌어다 놓아도 열립니다" if HAS_DND else ""
@@ -270,14 +271,15 @@ class App(_BaseTk):
 
         # ---- 왼쪽: 파일 목록 + 썸네일 ----
         # 위(열린 파일)와 아래(페이지) 사이 경계를 끌어 크기를 조절한다
-        left = ttk.PanedWindow(pw, orient="vertical")
+        left = tk.PanedWindow(pw, orient="vertical", sashwidth=9, sashrelief="raised", showhandle=False,
+                              sashcursor="sb_v_double_arrow", bd=0, bg="#c9ccd3", opaqueresize=True)
         pw.add(left, weight=0)
         top = ttk.Frame(left)
-        left.add(top, weight=0)
+        left.add(top, minsize=80, height=210, stretch="never")
         hdr = ttk.Frame(top)
         hdr.pack(fill="x")
         ttk.Label(hdr, text="열린 파일", style="Head.TLabel").pack(side="left")
-        ttk.Label(hdr, text="아래 경계선을 끌어 크기 조절", style="Sub.TLabel",
+        ttk.Label(hdr, text="↕ 아래 회색 줄을 끌어 크기 조절", style="Sub.TLabel",
                   font=("Malgun Gothic", 8)).pack(side="right")
         flf = ttk.Frame(top)
         flf.pack(fill="both", expand=True)
@@ -295,7 +297,7 @@ class App(_BaseTk):
             ttk.Button(fb, text=t, command=c, width=(3 if len(t) == 1 else 8)).pack(side="left", padx=(0, 2))
 
         bottom = ttk.Frame(left)
-        left.add(bottom, weight=1)
+        left.add(bottom, minsize=120, stretch="always")
         ttk.Label(bottom, text="페이지  (클릭 · Ctrl/Shift로 여러 쪽)", style="Head.TLabel").pack(anchor="w")
         tf = ttk.Frame(bottom)
         tf.pack(fill="both", expand=True)
@@ -835,7 +837,7 @@ class App(_BaseTk):
         bar.configure(style="TFrame")
 
         def cell(key, name, label, tip, cmd, gap=False, color="gray"):
-            f, b = self._icon_cell(bar, name, label, cmd, color, small=True)
+            f, b = self._icon_cell(bar, name, label, cmd, color, kind="small")
             if key:
                 self.tool_btns[key] = b
             cells.append((f, gap))

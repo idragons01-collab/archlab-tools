@@ -24,22 +24,24 @@ class IconSet:
         except Exception:
             want = 1.0
         self.scale = min(self.idx["scales"], key=lambda s: abs(s - want))
-        self.round = Image.open(os.path.join(d, f"round@{self.scale}.png")).convert("RGBA")
         self.flat = Image.open(os.path.join(d, f"flat@{self.scale}.png")).convert("RGBA")
-        self.small = Image.open(os.path.join(d, f"small@{self.scale}.png")).convert("RGBA")
-        self.scell = round(self.idx["small_cell"] * self.scale)
+        self.sheets = {k: Image.open(os.path.join(d, f"{k}@{self.scale}.png")).convert("RGBA")
+                       for k in ("round", "small", "square")}
+        self.cells = {"round": round(self.idx["cell"] * self.scale), "small": round(self.idx["small_cell"] * self.scale),
+                      "square": round(self.idx["square_cell"] * self.scale)}
         self.names = self.idx["names"]
         self._cache: dict[tuple, ImageTk.PhotoImage] = {}
         self.cell = round(self.idx["cell"] * self.scale)
         self.fcell = round(self.idx["flat_cell"] * self.scale)
 
-    def get(self, name: str, variant: str, small: bool = False) -> ImageTk.PhotoImage:
-        key = ("s" if small else "r", name, variant)
+    def get(self, name: str, variant: str, kind: str = "round") -> ImageTk.PhotoImage:
+        """kind: round(둥근), small(작은 둥근), square(모서리 둥근 사각)"""
+        key = (kind, name, variant)
         if key not in self._cache:
             r = self.names.index(name)
             c = self.idx["variants"].index(variant)
-            n = self.scell if small else self.cell
-            sheet = self.small if small else self.round
+            n = self.cells[kind]
+            sheet = self.sheets[kind]
             self._cache[key] = ImageTk.PhotoImage(sheet.crop((c * n, r * n, (c + 1) * n, (r + 1) * n)))
         return self._cache[key]
 
@@ -57,12 +59,12 @@ class IconButton(tk.Label):
     """둥근 입체 단추. color: 'gray'(보조) 또는 'orange'(주요). set_active(True)면 눌린 주황 모양."""
 
     def __init__(self, master, icons: IconSet, name: str, command=None, color: str = "gray",
-                 bg: str | None = None, tooltip: str | None = None, small: bool = False):
+                 bg: str | None = None, tooltip: str | None = None, kind: str = "round"):
         self._ib_icons, self._ib_name, self._ib_color = icons, name, color
-        self._ib_small = small
+        self._ib_kind = kind
         self._ib_command = command
         self._enabled, self._active, self._hover, self._down = True, False, False, False
-        super().__init__(master, image=icons.get(name, color, small), bd=0, highlightthickness=0,
+        super().__init__(master, image=icons.get(name, color, kind), bd=0, highlightthickness=0,
                          cursor="hand2", **({"bg": bg} if bg else {}))
         self.bind("<Enter>", lambda e: self._set(hover=True))
         self.bind("<Leave>", lambda e: self._set(hover=False, down=False))
@@ -84,7 +86,7 @@ class IconButton(tk.Label):
     def _set(self, **kw):
         for k, v in kw.items():
             setattr(self, f"_{k}", v)  # _hover, _down, _active
-        super().configure(image=self._ib_icons.get(self._ib_name, self._variant(), self._ib_small))
+        super().configure(image=self._ib_icons.get(self._ib_name, self._variant(), self._ib_kind))
 
     def _release(self, e):
         was_down = self._down

@@ -4,16 +4,16 @@ const fs = require('fs'); const path = require('path'); const { chromium } = req
 const I = require('./icons.js');
 const names = Object.keys(I);
 const VARIANTS = ['gray', 'gray_hover', 'orange', 'orange_hover', 'active', 'disabled'];
-const SIZES = { round: [60, 46, 24, 4], small: [46, 36, 19, 3] }; // 칸, 단추 지름, 아이콘, 테두리
+const SIZES = { round: [60, 46, 24, 4, '50%'], small: [46, 36, 19, 3, '50%'], square: [60, 46, 24, 4, '11px'] }; // 칸, 단추 크기, 아이콘, 테두리, 모서리
 const FCELL = 24, FS = 20;
 const OUT = path.join(__dirname, '..', 'assets', 'icons');
-const cssFor = (CELL, D, IC, RIM) => `
+const cssFor = (CELL, D, IC, RIM, RAD) => `
 body{margin:0;background:transparent}
 .grid{display:grid;grid-template-columns:repeat(${VARIANTS.length},${CELL}px);grid-auto-rows:${CELL}px}
 .c{display:flex;align-items:center;justify-content:center}
-.btn{position:relative;width:${D}px;height:${D}px;border-radius:50%;background:linear-gradient(160deg,#ffffff 0%,#eceef2 45%,#d3d5db 100%);
+.btn{position:relative;width:${D}px;height:${D}px;border-radius:${RAD};background:linear-gradient(160deg,#ffffff 0%,#eceef2 45%,#d3d5db 100%);
  box-shadow:0 4px 7px rgba(40,45,60,.22),0 1px 2px rgba(40,45,60,.16),inset 0 1px 1px #fff;display:flex;align-items:center;justify-content:center}
-.btn::before{content:'';position:absolute;inset:${RIM}px;border-radius:50%;background:linear-gradient(180deg,#f6f7f9,#e3e5ea);
+.btn::before{content:'';position:absolute;inset:${RIM}px;border-radius:${RAD === '50%' ? '50%' : `calc(${RAD} - ${RIM}px)`};background:linear-gradient(180deg,#f6f7f9,#e3e5ea);
  box-shadow:inset 0 1.5px 2px rgba(255,255,255,.9),inset 0 -1.5px 3px rgba(0,0,0,.06),0 1px 1px rgba(0,0,0,.08)}
 .hover::before{background:linear-gradient(180deg,#ffffff,#eef0f3)}
 .hover{box-shadow:0 5px 9px rgba(40,45,60,.26),0 1px 2px rgba(40,45,60,.16),inset 0 1px 1px #fff}
@@ -36,15 +36,15 @@ const flat = `<div class="fgrid" id="f">${names.map(n =>
   const b = await chromium.launch();
   for (const s of [1, 1.25, 1.5, 2]) {
     const p = await b.newPage({ viewport: { width: 800, height: 2400 }, deviceScaleFactor: s });
-    for (const [kind, [CELL, D, IC, RIM]] of Object.entries(SIZES)) {
-      await p.setContent(`<!DOCTYPE html><html><head><style>${cssFor(CELL, D, IC, RIM)}</style></head><body>${defs}${roundFor()}<div style="height:20px"></div>${flat}</body></html>`);
+    for (const [kind, [CELL, D, IC, RIM, RAD]] of Object.entries(SIZES)) {
+      await p.setContent(`<!DOCTYPE html><html><head><style>${cssFor(CELL, D, IC, RIM, RAD)}</style></head><body>${defs}${roundFor()}<div style="height:20px"></div>${flat}</body></html>`);
       await (await p.$('#g')).screenshot({ path: path.join(OUT, `${kind}@${s}.png`), omitBackground: true });
       if (kind === 'round') await (await p.$('#f')).screenshot({ path: path.join(OUT, `flat@${s}.png`), omitBackground: true });
     }
     await p.close();
   }
   await b.close();
-  fs.writeFileSync(path.join(OUT, 'index.json'), JSON.stringify({ names, variants: VARIANTS, cell: SIZES.round[0], small_cell: SIZES.small[0], flat_cell: FCELL,
+  fs.writeFileSync(path.join(OUT, 'index.json'), JSON.stringify({ names, variants: VARIANTS, cell: SIZES.round[0], small_cell: SIZES.small[0], square_cell: SIZES.square[0], flat_cell: FCELL,
     flat_variants: ['gray', 'orange'], scales: [1, 1.25, 1.5, 2] }, null, 1));
   console.log('done', names.length);
 })();
