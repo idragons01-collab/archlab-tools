@@ -235,7 +235,7 @@ class SignatureManager(_Modal):
         for text, cmd, tip in (
                 ("그림 불러오기", self.load_image, "스캔·촬영한 도장/서명\n(흰 배경은 투명하게)"),
                 ("손서명 그리기", self.draw_sig, "마우스로 직접 서명"),
-                ("글자 도장 만들기", self.text_stamp, "이름·상호로 도장 생성"),
+                ("글자 도장 만들기", self.text_stamp, "B급stamp 프로그램으로 만들기\n(다 만들면 여기에 바로 보입니다)"),
                 ("삭제", self.delete, "고른 서명을 보관함에서 삭제")):
             ttk.Button(side, text=text, command=cmd, width=16).pack(fill="x")
             ttk.Label(side, text=tip, foreground="#666", font=("Malgun Gothic", 8)).pack(anchor="w", pady=(0, 8))
@@ -251,6 +251,8 @@ class SignatureManager(_Modal):
         btns.pack(fill="x")
         ttk.Label(btns, text=f"보관 위치: {E.data_dir()}", foreground="#888",
                   font=("Malgun Gothic", 8)).pack(side="left")
+        self.status = ttk.Label(f, text="", foreground="#1f5aa6", font=("Malgun Gothic", 8))
+        self.status.pack(anchor="w", before=btns)
         ttk.Button(btns, text="닫기", command=self.cancel).pack(side="right")
         ttk.Button(btns, text="페이지에 넣기", command=self.ok).pack(side="right", padx=6)
         self.items: list[Path] = []
@@ -328,9 +330,92 @@ class SignatureManager(_Modal):
             self.refresh(p)
 
     def text_stamp(self):
-        p = TextStamp(self).show()
-        if p:
-            self.refresh(p)
+        """B급stamp를 켠다. 설치돼 있지 않으면 받아서 설치하거나, 간단한 글자 도장을 만든다."""
+        import stamplink
+        exe = stamplink.find_exe()
+        if exe:
+            try:
+                stamplink.launch(exe)
+            except Exception as e:  # noqa: BLE001
+                messagebox.showerror(APP_NAME, f"B급stamp를 켜지 못했습니다.\n{e}", parent=self)
+                return
+            self._watch_new()
+            self.status.configure(text="B급stamp가 켜졌습니다. 도장을 만들어 '보관함에 넣기'를 누르면 "
+                                       "여기에 바로 나타납니다.")
+            return
+        ans = messagebox.askyesnocancel(
+            APP_NAME, "B급stamp(도장 만들기 프로그램)가 설치되어 있지 않습니다.\n\n"
+                      "[예] 지금 받아서 설치하기 (무료, 인터넷 필요)\n"
+                      "[아니요] 이 창에서 간단한 글자 도장 만들기", parent=self)
+        if ans is None:
+            return
+        if ans is False:
+            p = TextStamp(self).show()
+            if p:
+                self.refresh(p)
+            return
+        self._download_stamp()
+
+    def _watch_new(self):
+        """보관함에 새 도장이 들어오면 목록을 새로 그린다 (창이 열려 있는 동안)."""
+        known = {p.name for p in E.list_signatures()}
+
+        def tick():
+            if not self.winfo_exists():
+                return
+            now = E.list_signatures()
+            new = [p for p in now if p.name not in known]
+            if new:
+                known.update(p.name for p in new)
+                self.refresh(new[0])
+                self.status.configure(text=f"B급stamp에서 '{new[0].stem}'을(를) 받았습니다.")
+            self.after(1500, tick)
+        self.after(1500, tick)
+
+    def _download_stamp(self):
+        import threading
+        import webbrowser
+        import stamplink
+        self.status.configure(text="B급stamp 최신 설치 파일을 찾는 중…")
+        box = {"msg": None}
+
+        def work():
+            try:
+                rel = stamplink.latest_release()
+                if not rel:
+                    box["msg"] = ("err", "받을 수 있는 B급stamp 설치 파일을 찾지 못했습니다.")
+                    return
+
+                def prog(done, total):
+                    if total:
+                        box["msg"] = ("prog", f"B급stamp {rel.version} 받는 중… {done * 100 // total}%")
+                path = stamplink.download(rel, prog)
+                box["msg"] = ("done", path)
+            except Exception as e:  # noqa: BLE001
+                box["msg"] = ("err", f"받지 못했습니다.\n{e}")
+        threading.Thread(target=work, daemon=True).start()
+
+        def poll():
+            if not self.winfo_exists():
+                return
+            m = box["msg"]
+            if m and m[0] == "prog":
+                self.status.configure(text=m[1])
+            elif m and m[0] == "done":
+                self.status.configure(text="설치 화면이 열립니다. 설치가 끝나면 [글자 도장 만들기]를 다시 누르세요.")
+                try:
+                    stamplink.run_setup(m[1])
+                except Exception as e:  # noqa: BLE001
+                    messagebox.showerror(APP_NAME, f"설치 프로그램을 열지 못했습니다.\n{e}", parent=self)
+                self._watch_new()
+                return
+            elif m and m[0] == "err":
+                self.status.configure(text="")
+                if messagebox.askyesno(APP_NAME, m[1] + "\n\n받는 곳(웹 페이지)을 열까요?", parent=self):
+                    webbrowser.open(stamplink.DOWNLOAD_PAGE)
+                return
+            self.after(200, poll)
+        self.after(200, poll)
 
     def delete(self):
         if self.sel and messagebox.askyesno(APP_NAME, f"'{self.sel.stem}'을(를) 보관함에서 지울까요?", parent=self):

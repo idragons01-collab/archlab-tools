@@ -27,7 +27,7 @@ import printing
 import updater
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.7.3"
+APP_VERSION = "1.7.4"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -2069,6 +2069,12 @@ def _selftest_body(out_file, files, log):
                 time.sleep(0.02)
             cap_ok.append(tgt.exists() and tgt.stat().st_size > 0)
         log.append(f"capture={all(cap_ok)}")
+        try:
+            import stamplink
+            rel = stamplink.latest_release()
+            log.append(f"stamprel={rel.version if rel else None} installed={bool(stamplink.find_exe())}")
+        except Exception as ex:  # noqa: BLE001
+            log.append(f"stamprel=error {ex}")
         made = sum(1 for _ in Path(tmp).rglob("*.*"))
         # 편집: 미리보기에서 마우스로 형광펜·지우기·밑줄을 긋고, 글자·도장을 넣어 저장
         app.show_doc(app.docs[0])

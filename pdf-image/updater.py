@@ -38,17 +38,17 @@ def parse_version(text: str) -> tuple[int, ...]:
     return tuple(int(n) for n in nums[:3]) or (0,)
 
 
-def pick_latest(releases: list[dict]) -> Release | None:
+def pick_latest(releases: list[dict], prefix: str = TAG_PREFIX) -> Release | None:
     best = None
     for r in releases:
         tag = r.get("tag_name", "")
-        if r.get("draft") or r.get("prerelease") or not tag.startswith(TAG_PREFIX):
+        if r.get("draft") or r.get("prerelease") or not tag.startswith(prefix):
             continue
         asset = next((a for a in r.get("assets", [])
                       if a.get("name", "").lower().endswith(".exe") and "setup" in a.get("name", "").lower()), None)
         if not asset:
             continue
-        ver = tag[len(TAG_PREFIX):]
+        ver = tag[len(prefix):]
         if best is None or parse_version(ver) > parse_version(best.version):
             best = Release(ver, asset["browser_download_url"], int(asset.get("size", 0)),
                            (r.get("body") or "").strip(), r.get("html_url") or PAGE_URL)
@@ -61,8 +61,7 @@ def _open(url: str, timeout: float):
     return urllib.request.urlopen(req, timeout=timeout, context=ssl.create_default_context())
 
 
-def check(current_version: str, timeout: float = 8) -> Release | None:
-    """더 새 버전이 있으면 Release, 없으면 None. 확인할 수 없으면 UpdateUnavailable."""
+def fetch_releases(timeout: float = 8) -> list[dict]:
     try:
         with _open(API_URL, timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
@@ -72,16 +71,22 @@ def check(current_version: str, timeout: float = 8) -> Release | None:
         raise UpdateUnavailable(f"업데이트 서버 오류 ({e.code})") from e
     except Exception as e:  # noqa: BLE001
         raise UpdateUnavailable(f"인터넷에 연결할 수 없습니다. ({e})") from e
-    latest = pick_latest(data if isinstance(data, list) else [])
+    return data if isinstance(data, list) else []
+
+
+def check(current_version: str, timeout: float = 8) -> Release | None:
+    """더 새 버전이 있으면 Release, 없으면 None. 확인할 수 없으면 UpdateUnavailable."""
+    latest = pick_latest(fetch_releases(timeout))
     if latest and parse_version(latest.version) > parse_version(current_version):
         return latest
     return None
 
 
-def download(rel: Release, progress: Callable[[int, int], None] | None = None) -> Path:
+def download(rel: Release, progress: Callable[[int, int], None] | None = None,
+             filename: str | None = None) -> Path:
     folder = Path(tempfile.gettempdir()) / "PDF이미지변환기_업데이트"
     folder.mkdir(parents=True, exist_ok=True)
-    target = folder / f"PDF-Image-Converter-Setup-{rel.version}.exe"
+    target = folder / (filename or f"PDF-Image-Converter-Setup-{rel.version}.exe")
     part = target.with_suffix(".part")
     req = urllib.request.Request(rel.url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=30, context=ssl.create_default_context()) as resp, \

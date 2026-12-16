@@ -110,3 +110,17 @@ with tempfile.TemporaryDirectory() as t:
     assert abs(ed.natural_stamp_mm(r)[0] - 20) < 1.0, ed.natural_stamp_mm(r)
     assert [x.name for x in ed.list_signatures()].count("서명크기.json") == 0
 print("도장 크기 테스트 통과")
+
+# B급stamp 연동: 릴리스 고르기
+import updater as up  # noqa: E402
+import stamplink  # noqa: E402
+rels = [{"tag_name": "pdf-image-v1.7.3", "assets": [{"name": "PDF-Image-Converter-Setup-1.7.3.exe", "browser_download_url": "u1", "size": 1}]},
+        {"tag_name": "stamp-v1.4.1", "assets": [{"name": "Bstamp-Portable.zip", "browser_download_url": "z", "size": 1},
+                                                {"name": "Bstamp-Setup-1.4.1.exe", "browser_download_url": "u2", "size": 1}]},
+        {"tag_name": "stamp-v1.3.0", "assets": [{"name": "Bstamp-Setup-1.3.0.exe", "browser_download_url": "u3", "size": 1}]}]
+r = up.pick_latest(rels, stamplink.TAG_PREFIX)
+assert r.version == "1.4.1" and r.url == "u2", r
+assert up.pick_latest(rels).version == "1.7.3"
+if sys.platform != "win32":
+    assert stamplink.find_exe() is None
+print("B급stamp 연동 테스트 통과")
