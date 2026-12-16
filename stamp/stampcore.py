@@ -1,0 +1,456 @@
+"""도장 그림 만들기 핵심 기능 (화면과 분리: BPDF 편집기에서도 그대로 쓸 수 있게).
+
+- 막도장(목도장): 원형·타원형 테두리 안에 이름
+- 사무소 원형 도장: 바깥 고리에 상호, 가운데에 '건축사인' 같은 글자
+- 글씨체: 전서체, 고인체, 해서체, 초서체
+  (PC에 깔린 해당 글꼴을 고를 수 있고, 없으면 내장 무료 글꼴로 비슷하게 만든다)
+- 결과: 투명 배경 PNG, 도장 크기 PDF
+"""
+from __future__ import annotations
+
+import math
+import os
+import random
+import sys
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
+
+JEONSEO = "전서체"
+GOIN = "고인체"
+HAESEO = "해서체"
+CHOSEO = "초서체"
+STYLES = (JEONSEO, GOIN, HAESEO, CHOSEO)
+# 내장 글꼴: (파일, 가변 굵기)  - 모두 SIL OFL 무료 글꼴
+BUILTIN_FONTS = {
+    JEONSEO: ("NotoSansKR.ttf", 420),
+    GOIN: ("NotoSansKR.ttf", 620),
+    HAESEO: ("SongMyung-Regular.ttf", None),
+    CHOSEO: ("NanumBrushScript-Regular.ttf", None),
+}
+# PC에 깔린 글꼴 이름에서 글씨체를 알아보는 낱말
+STYLE_KEYWORDS = {
+    JEONSEO: ("전서", "篆", "jeonseo", "jeon seo", "seal", "인장", "injang"),
+    GOIN: ("고인", "古印", "goin", "koin"),
+    HAESEO: ("해서", "楷", "haeseo", "궁서", "gungsuh", "kaishu"),
+    CHOSEO: ("초서", "草書", "choseo", "흘림", "붓글씨", "brush", "cursive"),
+}
+BUILTIN = "기본 내장 글꼴"
+
+KIND_NAME = "막도장"
+KIND_OFFICE = "사무소 원형 도장"
+
+LAYOUT_AUTO = "자동"
+LAYOUT_COL = "세로 한 줄"
+LAYOUT_TWO = "세로 두 줄 (오른쪽부터)"
+LAYOUT_ROW = "가로 한 줄"
+LAYOUTS = (LAYOUT_AUTO, LAYOUT_COL, LAYOUT_TWO, LAYOUT_ROW)
+
+COLORS = {"인주 빨강": "#c8161d", "주황 빨강": "#e0301e", "검정": "#111111", "파랑": "#1a3fa8"}
+
+
+def resource_dir() -> Path:
+    if getattr(sys, "frozen", False):
+        return Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
+    return Path(__file__).resolve().parent
+
+
+def builtin_font_path(style: str = JEONSEO) -> Path:
+    return resource_dir() / "fonts" / BUILTIN_FONTS.get(style, BUILTIN_FONTS[JEONSEO])[0]
+
+
+# ---------------------------------------------------------------- 설정 묶음
+@dataclass
+class StampSpec:
+    kind: str = KIND_NAME
+    name: str = "홍길동"                 # 막도장 글자
+    ring_text: str = "○○건축사사무소"     # 사무소 도장 바깥 글자
+    center_text: str = "건축사인"         # 사무소 도장 가운데 글자 (줄바꿈 가능)
+    style: str = JEONSEO
+    font_path: str = ""                  # 비우면 내장 글꼴
+    font_index: int = 0
+    size_mm: float = 12.0                # 지름(타원이면 가로)
+    oval: bool = False                   # 막도장 타원형
+    layout: str = LAYOUT_AUTO
+    border_mm: float = 0.0               # 0이면 크기에 맞춰 자동
+    double_ring: bool = True             # 사무소 도장 바깥 이중 테두리
+    color: str = "#c8161d"
+    worn: bool = False                   # 실제 찍은 듯한 인주 느낌
+    seed: int = 7
+    extra: dict = field(default_factory=dict)
+
+    def copy(self, **kw) -> "StampSpec":
+        return replace(self, **kw)
+
+
+# ---------------------------------------------------------------- 글꼴
+_font_cache: dict = {}
+
+
+def _load_font(path: str, index: int, px: int, weight: int | None) -> ImageFont.FreeTypeFont:
+    key = (path, index, px, weight)
+    f = _font_cache.get(key)
+    if f is None:
+        f = ImageFont.truetype(path, px, index=index)
+        if weight is not None:
+            try:
+                f.set_variation_by_axes([weight])
+            except Exception:  # 가변 글꼴이 아니면 무시
+                pass
+        if len(_font_cache) > 64:
+            _font_cache.clear()
+        _font_cache[key] = f
+    return f
+
+
+def _is_builtin(spec: StampSpec) -> bool:
+    return not spec.font_path or not Path(spec.font_path).exists()
+
+
+def glyph_mask(ch: str, spec: StampSpec, cell_w: int, cell_h: int, fill: bool = True) -> Image.Image:
+    """한 글자를 칸 크기(cell_w x cell_h)에 꽉 채운 흑백 마스크(L)."""
+    builtin = _is_builtin(spec)
+    path = str(builtin_font_path(spec.style)) if builtin else spec.font_path
+    index = 0 if builtin else spec.font_index
+    big = max(64, int(max(cell_w, cell_h) * 1.6))
+    weight = BUILTIN_FONTS.get(spec.style, (None, None))[1] if builtin else None
+    f = _load_font(path, index, big, weight)
+    canvas = Image.new("L", (big * 2, big * 2), 0)
+    d = ImageDraw.Draw(canvas)
+    d.text((big, big), ch, font=f, fill=255, anchor="mm")
+    bb = canvas.getbbox()
+    if not bb:
+        return Image.new("L", (cell_w, cell_h), 0)
+    g = canvas.crop(bb)
+    if builtin and spec.style == JEONSEO:
+        g = _jeonseo_effect(g)
+    elif builtin and spec.style == GOIN:
+        g = _goin_effect(g, ord(ch))
+    elif builtin and spec.style == CHOSEO:
+        g = _thicken(g, 0.045)
+    if fill:
+        # 도장 글씨처럼 칸을 꽉 채운다. 너무 좁은 글자(ㅣ 등)는 지나치게 늘이지 않는다.
+        gw, gh = g.size
+        sx, sy = cell_w / gw, cell_h / gh
+        lim = 2.6 if spec.style in (JEONSEO, GOIN) else 1.8
+        if sx > sy * lim:
+            sx = sy * lim
+        if sy > sx * lim:
+            sy = sx * lim
+        nw, nh = max(1, round(gw * sx)), max(1, round(gh * sy))
+        g = g.resize((nw, nh), Image.LANCZOS)
+    else:
+        g.thumbnail((cell_w, cell_h), Image.LANCZOS)
+    out = Image.new("L", (cell_w, cell_h), 0)
+    out.paste(g, ((cell_w - g.width) // 2, (cell_h - g.height) // 2))
+    return out
+
+
+def _odd(n: float) -> int:
+    n = max(3, int(n))
+    return n if n % 2 else n + 1
+
+
+def _jeonseo_effect(g: Image.Image) -> Image.Image:
+    """내장 글꼴로 전서 느낌: 획 굵기를 고르게, 끝과 꺾임을 둥글게."""
+    k = _odd(max(g.size) * 0.05)
+    g = g.filter(ImageFilter.GaussianBlur(k / 2.0))
+    g = g.point(lambda v: 255 if v > 118 else 0)
+    g = g.filter(ImageFilter.GaussianBlur(1.2))
+    return g
+
+
+def _thicken(g: Image.Image, ratio: float) -> Image.Image:
+    k = _odd(max(g.size) * ratio)
+    pad = k
+    big = Image.new("L", (g.width + 2 * pad, g.height + 2 * pad), 0)
+    big.paste(g, (pad, pad))
+    return big.filter(ImageFilter.MaxFilter(k))
+
+
+def _goin_effect(g: Image.Image, seed: int) -> Image.Image:
+    """내장 글꼴로 고인(古印) 느낌: 모서리가 닳아 둥글고 획 가장자리가 고르지 않게."""
+    w, h = g.size
+    rnd = random.Random(seed)
+    k = max(w, h) * 0.03
+    soft = g.filter(ImageFilter.GaussianBlur(k))
+    small = Image.new("L", (max(4, w // 14), max(4, h // 14)))
+    small.putdata([rnd.randint(0, 255) for _ in range(small.width * small.height)])
+    noise = small.resize((w, h), Image.BICUBIC)
+    mixed = Image.blend(soft, noise, 0.22)
+    out = mixed.point(lambda v: 255 if v > 112 else 0)
+    return out.filter(ImageFilter.GaussianBlur(1.0))
+
+
+# ---------------------------------------------------------------- 글자 배치
+def _grid(chars: list[str], layout: str) -> list[list[str]]:
+    """세로 줄(column) 목록, 오른쪽 줄부터. 각 줄은 위→아래 글자."""
+    n = len(chars)
+    if layout == LAYOUT_AUTO:
+        layout = LAYOUT_COL if n <= 3 else LAYOUT_TWO
+    if layout == LAYOUT_ROW:
+        return [[c] for c in reversed(chars)]  # 가로: 각 글자가 한 줄, 왼쪽부터 읽히게
+    if layout == LAYOUT_COL or n <= 1:
+        return [chars]
+    if n == 3:  # 성은 오른쪽 한 칸 크게, 이름 두 자는 왼쪽 위아래
+        return [chars[:1], chars[1:]]
+    half = (n + 1) // 2
+    return [chars[:half], chars[half:]]
+
+
+def _fit_cells(cols: list[list[str]], rx: float, ry: float, span: float = 0.84, slack: float = 1.12):
+    """타원(rx, ry) 안에 칸 위치를 정한다. 반환: [(글자, x0, y0, x1, y1)] (중심 0,0 기준)."""
+    ncol = len(cols)
+    W = 2 * rx * (span if ncol > 1 else 1)
+    # 줄 너비: 한 줄이면 타원 폭 대부분, 여러 줄이면 고르게
+    cells = []
+    gap = 0.05 * rx
+    col_w = (2 * rx * span) / ncol if ncol > 1 else 2 * rx
+    for ci, col in enumerate(cols):
+        # 오른쪽 줄부터
+        x1 = rx * span - ci * col_w if ncol > 1 else rx
+        x0 = x1 - col_w
+        if ncol == 1:
+            x0, x1 = -rx, rx
+        nrow = len(col)
+        H = 2 * ry * span
+        row_h = H / nrow
+        for ri, ch in enumerate(col):
+            y0 = -H / 2 + ri * row_h
+            y1 = y0 + row_h
+            cells.append([ch, x0 + gap / 2, y0 + gap / 2, x1 - gap / 2, y1 - gap / 2])
+    # 각 칸을 타원 안으로 줄인다: 먼저 가로, 그다음 세로
+    out = []
+    for ch, x0, y0, x1, y1 in cells:
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        hw, hh = (x1 - x0) / 2, (y1 - y0) / 2
+
+        def inside(hw_, hh_):
+            for sx in (-1, 1):
+                for sy in (-1, 1):
+                    px, py = cx + sx * hw_, cy + sy * hh_
+                    if (px / (rx * slack)) ** 2 + (py / (ry * slack)) ** 2 > 1:
+                        return False
+            return True
+
+        min_hw = hw * 0.45
+        while not inside(hw, hh) and hw > min_hw:
+            hw *= 0.97
+        while not inside(hw, hh) and hh > 4:
+            hh *= 0.97
+        out.append((ch, cx - hw, cy - hh, cx + hw, cy + hh))
+    _ = W
+    return out
+
+
+# ---------------------------------------------------------------- 그리기
+def mm_to_px(mm: float, ppm: float) -> int:
+    return max(1, round(mm * ppm))
+
+
+def _auto_border(size_mm: float) -> float:
+    return max(0.45, min(1.2, size_mm * 0.055))
+
+
+def render_mask(spec: StampSpec, ppm: float = 40.0) -> Image.Image:
+    """도장 모양 마스크(L, 255=잉크). ppm = 1mm 당 픽셀 수."""
+    if spec.kind == KIND_OFFICE:
+        return _render_office(spec, ppm)
+    return _render_name(spec, ppm)
+
+
+def _render_name(spec: StampSpec, ppm: float) -> Image.Image:
+    W = mm_to_px(spec.size_mm, ppm)
+    H = mm_to_px(spec.size_mm * (1.3 if spec.oval else 1.0), ppm)
+    pad = max(2, int(ppm * 0.3))
+    im = Image.new("L", (W + 2 * pad, H + 2 * pad), 0)
+    d = ImageDraw.Draw(im)
+    bw = max(1, round((spec.border_mm or _auto_border(spec.size_mm)) * ppm))
+    d.ellipse([pad, pad, pad + W - 1, pad + H - 1], outline=255, width=bw)
+    chars = [c for c in (spec.name or "").strip() if not c.isspace()] or ["인"]
+    cols = _grid(chars, spec.layout)
+    inner_gap = bw * 1.3 + ppm * 0.25
+    rx, ry = W / 2 - bw - inner_gap, H / 2 - bw - inner_gap
+    cx, cy = pad + W / 2, pad + H / 2
+    span = 0.92 if len(cols) > 1 else 0.90
+    _place(im, spec, _fit_cells(cols, rx, ry, span), cx, cy, rx, ry)
+    return im
+
+
+def _place(im: Image.Image, spec: StampSpec, cells, cx: float, cy: float, rx: float, ry: float) -> None:
+    """글자를 그리고 안쪽 타원 밖으로 나간 부분은 잘라 테두리에 닿지 않게 한다."""
+    layer = Image.new("L", im.size, 0)
+    for ch, x0, y0, x1, y1 in cells:
+        w, h = int(x1 - x0), int(y1 - y0)
+        if w < 2 or h < 2:
+            continue
+        g = glyph_mask(ch, spec, w, h)
+        layer.paste(255, (int(cx + x0), int(cy + y0)), g)
+    clip = Image.new("L", im.size, 0)
+    e = 1.04
+    ImageDraw.Draw(clip).ellipse([cx - rx * e, cy - ry * e, cx + rx * e, cy + ry * e], fill=255)
+    im.paste(255, (0, 0), ImageChops.multiply(layer, clip))
+
+
+def _render_office(spec: StampSpec, ppm: float) -> Image.Image:
+    D = mm_to_px(spec.size_mm, ppm)
+    pad = max(2, int(ppm * 0.3))
+    S = D + 2 * pad
+    im = Image.new("L", (S, S), 0)
+    d = ImageDraw.Draw(im)
+    c = S / 2
+    R = D / 2
+    bw = max(1, round((spec.border_mm or _auto_border(spec.size_mm) * 0.9) * ppm))
+    d.ellipse([c - R, c - R, c + R - 1, c + R - 1], outline=255, width=bw)
+    r_out = R - bw
+    if spec.double_ring:
+        thin = max(1, round(bw * 0.45))
+        g2 = bw * 0.9
+        r2 = R - bw - g2
+        d.ellipse([c - r2, c - r2, c + r2, c + r2], outline=255, width=thin)
+        r_out = r2 - thin
+    # 고리 글자 띠
+    band = R * 0.31
+    r_in = r_out - band
+    thin = max(1, round(bw * 0.6))
+    d.ellipse([c - r_in, c - r_in, c + r_in, c + r_in], outline=255, width=thin)
+    # 바깥 고리 글자
+    ring = [ch for ch in (spec.ring_text or "") if not ch.isspace()]
+    if ring:
+        n = len(ring)
+        gap_deg = 34 if n < 14 else 22 if n < 22 else 12  # 아래쪽 빈칸(별표 자리)
+        usable = 360 - gap_deg
+        step = usable / n
+        r_mid = (r_out + r_in + thin) / 2
+        ch_h = int((r_out - r_in - thin) * 0.90)
+        arc = 2 * math.pi * r_mid * step / 360
+        ch_w = int(min(ch_h * 1.05, arc * 0.92))
+        start = 180 + gap_deg / 2 + step / 2  # 아래쪽(180°) 왼편에서 시작, 시계 방향
+        for i, ch in enumerate(ring):
+            ang = (start + i * step) % 360  # 0=위, 시계 방향
+            g = glyph_mask(ch, spec, max(2, ch_w), max(2, ch_h))
+            big = Image.new("L", (int(ch_h * 2.2), int(ch_h * 2.2)), 0)
+            big.paste(g, ((big.width - g.width) // 2, (big.height - g.height) // 2))
+            rot = big.rotate(-ang, resample=Image.BICUBIC)
+            t = math.radians(ang)
+            px, py = c + r_mid * math.sin(t), c - r_mid * math.cos(t)
+            im.paste(255, (int(px - rot.width / 2), int(py - rot.height / 2)), rot)
+        # 아래쪽 빈칸에 작은 별
+        if gap_deg >= 20:
+            r_star = r_mid
+            sx, sy = c, c + r_star
+            _star(d, sx, sy, (r_out - r_in) * 0.28)
+    # 가운데 글자
+    center = (spec.center_text or "").strip()
+    if center:
+        lines = [ln.strip() for ln in center.splitlines() if ln.strip()]
+        if len(lines) == 1:
+            chars = [ch for ch in lines[0] if not ch.isspace()]
+            cols = _grid(chars, spec.layout if spec.layout != LAYOUT_AUTO else
+                         (LAYOUT_COL if len(chars) <= 2 else LAYOUT_TWO))
+        else:  # 줄마다 오른쪽부터 세로 한 줄
+            cols = [[ch for ch in ln if not ch.isspace()] for ln in lines]
+        rr = r_in - thin - ppm * 0.3
+        _place(im, spec, _fit_cells(cols, rr, rr, 0.92), c, c, rr, rr)
+    return im
+
+
+def _star(d: ImageDraw.ImageDraw, x: float, y: float, r: float) -> None:
+    pts = []
+    for k in range(10):
+        a = math.radians(-90 + k * 36)
+        rr = r if k % 2 == 0 else r * 0.42
+        pts.append((x + rr * math.cos(a), y + rr * math.sin(a)))
+    d.polygon(pts, fill=255)
+
+
+def _worn(mask: Image.Image, seed: int, ppm: float) -> Image.Image:
+    """인주가 고르지 않게 묻은 느낌."""
+    rnd = random.Random(seed)
+    w, h = mask.size
+    small = Image.new("L", (max(4, w // 6), max(4, h // 6)))
+    small.putdata([rnd.randint(0, 255) for _ in range(small.width * small.height)])
+    noise = small.resize((w, h), Image.BICUBIC).filter(ImageFilter.GaussianBlur(ppm * 0.08))
+    holes = noise.point(lambda v: 0 if v > 205 else 255)
+    fine = Image.effect_noise((w, h), 60).point(lambda v: 0 if v > 228 else 255)
+    m = ImageChops.multiply(mask, holes)
+    m = ImageChops.multiply(m, fine)
+    shade = noise.point(lambda v: 200 + v * 55 // 255)
+    return ImageChops.multiply(m, shade)
+
+
+def hex_rgb(h: str) -> tuple[int, int, int]:
+    h = h.lstrip("#")
+    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))  # type: ignore[return-value]
+
+
+def render(spec: StampSpec, ppm: float = 40.0) -> Image.Image:
+    """투명 배경 RGBA 도장 그림."""
+    m = render_mask(spec, ppm)
+    if spec.worn:
+        m = _worn(m, spec.seed, ppm)
+    rgba = Image.new("RGBA", m.size, hex_rgb(spec.color) + (0,))
+    rgba.putalpha(m)
+    return rgba
+
+
+def size_mm_of(img: Image.Image, ppm: float) -> tuple[float, float]:
+    return img.width / ppm, img.height / ppm
+
+
+# ---------------------------------------------------------------- 저장
+def save_png(spec: StampSpec, path, dpi: int = 600) -> Path:
+    ppm = dpi / 25.4
+    im = render(spec, ppm)
+    path = Path(path)
+    im.save(path, dpi=(dpi, dpi))
+    return path
+
+
+def save_pdf(spec: StampSpec, path, dpi: int = 1200, a4: bool = False) -> Path:
+    """도장 크기 그대로의 PDF. a4=True면 A4 한가운데에 실제 크기로."""
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfgen import canvas as rl_canvas
+
+    ppm = dpi / 25.4
+    im = render(spec, ppm)
+    wmm, hmm = size_mm_of(im, ppm)
+    pt = 72 / 25.4
+    path = Path(path)
+    if a4:
+        pw, ph = 210 * pt, 297 * pt
+    else:
+        pw, ph = wmm * pt, hmm * pt
+    c = rl_canvas.Canvas(str(path), pagesize=(pw, ph))
+    c.setTitle("도장")
+    c.drawImage(ImageReader(im), (pw - wmm * pt) / 2, (ph - hmm * pt) / 2, wmm * pt, hmm * pt, mask="auto")
+    if a4:
+        c.setFont("Helvetica", 8)
+        c.setFillGray(0.5)
+        c.drawCentredString(pw / 2, 20 * pt, f"{spec.size_mm:g} mm")
+    c.showPage()
+    c.save()
+    return path
+
+
+# ---------------------------------------------------------------- BPDF 편집기 서명 보관함
+def bpdf_signature_dir() -> Path:
+    base = os.environ.get("APPDATA") or os.path.join(Path.home(), ".config")
+    return Path(base) / "PDF이미지변환기" / "서명"
+
+
+def save_to_bpdf(spec: StampSpec, label: str = "") -> Path:
+    d = bpdf_signature_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    base = "".join(ch for ch in (label or "도장") if ch not in '\\/:*?"<>|').strip() or "도장"
+    n = 1
+    while (d / f"{base}_{n}.png").exists():
+        n += 1
+    out = d / f"{base}_{n}.png"
+    im = render(spec, 600 / 25.4)
+    bb = im.getchannel("A").getbbox()
+    if bb:
+        im = im.crop(bb)
+    im.save(out, dpi=(600, 600))
+    return out

@@ -1,0 +1,600 @@
+"""도장 만들기 - 막도장·사무소 원형 도장을 PNG/PDF로 만드는 윈도우 프로그램."""
+from __future__ import annotations
+
+import json
+import os
+import queue
+import sys
+import threading
+import traceback
+from pathlib import Path
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+
+from PIL import Image, ImageTk
+
+import fontscan
+import stampcore as S
+import updater
+
+APP_NAME = "도장 만들기"
+APP_VERSION = "1.0.0"
+FONT_UI = ("Malgun Gothic", 10)
+PREVIEW = 380
+
+NAME_SIZES = (10.5, 12.0, 13.5, 15.0, 18.0)
+OFFICE_SIZES = (18.0, 21.0, 24.0, 27.0)
+
+
+def settings_path() -> Path:
+    return fontscan.app_data_dir() / "설정.json"
+
+
+def load_settings() -> dict:
+    try:
+        return json.loads(settings_path().read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def save_settings(d: dict) -> None:
+    try:
+        settings_path().write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+    except Exception:
+        pass
+
+
+class App(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title(f"{APP_NAME}  v{APP_VERSION}")
+        try:
+            self.iconbitmap(str(S.resource_dir() / "app.ico"))
+        except Exception:
+            pass
+        k = max(1.0, self.winfo_fpixels("1i") / 96)
+        self.geometry(f"{int(1000 * k)}x{int(700 * k)}")
+        self.minsize(int(920 * k), int(650 * k))
+        self.configure(bg="#f4f5f7")
+        self.q: queue.Queue = queue.Queue()
+        self.fonts: list[fontscan.FontInfo] = []
+        self.cfg = load_settings()
+        self._ph = None
+        self._after = None
+        self._style()
+        self._build()
+        self._load_cfg()
+        self.after(60, self._poll)
+        self.after(100, self.refresh_preview)
+        threading.Thread(target=self._scan_fonts, daemon=True).start()
+        self.after(2500, lambda: self.check_update(manual=False))
+        self.protocol("WM_DELETE_WINDOW", self._close)
+
+    # ------------------------------------------------------------ 화면
+    def _style(self):
+        st = ttk.Style(self)
+        try:
+            st.theme_use("vista" if os.name == "nt" else "clam")
+        except Exception:
+            pass
+        for el in ("TLabel", "TRadiobutton", "TCheckbutton", "TButton", "TLabelframe.Label", "TCombobox"):
+            st.configure(el, font=FONT_UI)
+        st.configure("Head.TLabel", font=("Malgun Gothic", 15, "bold"), background="#f4f5f7")
+        st.configure("Sub.TLabel", font=("Malgun Gothic", 9), foreground="#666", background="#f4f5f7")
+        st.configure("Big.TButton", font=("Malgun Gothic", 11, "bold"), padding=(10, 8))
+        st.configure("TFrame", background="#f4f5f7")
+        st.configure("Card.TFrame", background="white")
+        st.configure("TLabelframe", background="#f4f5f7")
+        st.configure("TLabelframe.Label", background="#f4f5f7", foreground="#333")
+        st.configure("TRadiobutton", background="#f4f5f7")
+        st.configure("TCheckbutton", background="#f4f5f7")
+        st.configure("TLabel", background="#f4f5f7")
+
+    def _build(self):
+        top = ttk.Frame(self, padding=(14, 10, 14, 4))
+        top.pack(fill="x")
+        ttk.Label(top, text="도장 만들기", style="Head.TLabel").pack(side="left")
+        ttk.Label(top, text="막도장·사무소 원형 도장을 PNG·PDF 파일로 만듭니다", style="Sub.TLabel").pack(
+            side="left", padx=12, pady=(6, 0))
+        self.upd_btn = ttk.Button(top, text="업데이트 확인", command=lambda: self.check_update(True))
+        self.upd_btn.pack(side="right")
+        ttk.Label(top, text=f"v{APP_VERSION}", style="Sub.TLabel").pack(side="right", padx=8)
+
+        body = ttk.Frame(self, padding=(14, 4, 14, 10))
+        body.pack(fill="both", expand=True)
+        left = ttk.Frame(body)
+        left.pack(side="left", fill="y")
+        right = ttk.Frame(body)
+        right.pack(side="left", fill="both", expand=True, padx=(14, 0))
+
+        # 종류
+        self.kind = tk.StringVar(value=S.KIND_NAME)
+        lf = ttk.LabelFrame(left, text=" 1. 도장 종류 ", padding=8)
+        lf.pack(fill="x")
+        for k, tip in ((S.KIND_NAME, "목도장, 이름만"), (S.KIND_OFFICE, "상호 + 가운데 글자")):
+            r = ttk.Frame(lf)
+            r.pack(side="left", padx=(0, 14))
+            ttk.Radiobutton(r, text=k, value=k, variable=self.kind, command=self._kind_changed).pack(anchor="w")
+            ttk.Label(r, text=tip, style="Sub.TLabel").pack(anchor="w", padx=(20, 0))
+
+        # 글자
+        self.txt_frame = ttk.LabelFrame(left, text=" 2. 도장 글자 ", padding=8)
+        self.txt_frame.pack(fill="x", pady=(8, 0))
+        self.name = tk.StringVar(value="홍길동")
+        self.ring = tk.StringVar(value="○○건축사사무소")
+        self.center = tk.StringVar(value="건축사인")
+        self.name_row = ttk.Frame(self.txt_frame)
+        ttk.Label(self.name_row, text="이름", width=9).pack(side="left")
+        ttk.Entry(self.name_row, textvariable=self.name, width=22, font=("Malgun Gothic", 12)).pack(side="left")
+        self.ring_row = ttk.Frame(self.txt_frame)
+        ttk.Label(self.ring_row, text="바깥 글자", width=9).pack(side="left")
+        ttk.Entry(self.ring_row, textvariable=self.ring, width=22, font=("Malgun Gothic", 12)).pack(side="left")
+        self.center_row = ttk.Frame(self.txt_frame)
+        ttk.Label(self.center_row, text="가운데 글자", width=9).pack(side="left")
+        ttk.Entry(self.center_row, textvariable=self.center, width=22, font=("Malgun Gothic", 12)).pack(side="left")
+        self.center_tip = ttk.Label(self.txt_frame, style="Sub.TLabel",
+                                    text="가운데 글자에 / 를 넣으면 줄을 나눕니다 (예: 대표/이사인)")
+        self.layout = tk.StringVar(value=S.LAYOUT_AUTO)
+        self.layout_row = ttk.Frame(self.txt_frame)
+        ttk.Label(self.layout_row, text="글자 배치", width=9).pack(side="left")
+        ttk.Combobox(self.layout_row, textvariable=self.layout, values=S.LAYOUTS, state="readonly",
+                     width=22).pack(side="left")
+
+        # 글씨체
+        lf = ttk.LabelFrame(left, text=" 3. 글씨체 ", padding=8)
+        lf.pack(fill="x", pady=(8, 0))
+        self.style_var = tk.StringVar(value=S.JEONSEO)
+        r = ttk.Frame(lf)
+        r.pack(fill="x")
+        for s_ in S.STYLES:
+            ttk.Radiobutton(r, text=s_, value=s_, variable=self.style_var,
+                            command=self._style_changed).pack(side="left", padx=(0, 10))
+        r = ttk.Frame(lf)
+        r.pack(fill="x", pady=(6, 0))
+        ttk.Label(r, text="쓸 글꼴").pack(side="left")
+        self.font_var = tk.StringVar(value=S.BUILTIN)
+        self.font_box = ttk.Combobox(r, textvariable=self.font_var, state="readonly", width=26)
+        self.font_box.pack(side="left", padx=6)
+        self.font_box.bind("<<ComboboxSelected>>", lambda e: self._font_changed())
+        ttk.Button(r, text="글꼴 파일 추가", command=self.add_font).pack(side="left")
+        self.font_tip = ttk.Label(lf, style="Sub.TLabel", text="PC 글꼴을 찾는 중…", wraplength=420,
+                                  justify="left")
+        self.font_tip.pack(anchor="w", pady=(4, 0))
+
+        # 크기·모양
+        lf = ttk.LabelFrame(left, text=" 4. 크기·모양·색 ", padding=8)
+        lf.pack(fill="x", pady=(8, 0))
+        r = ttk.Frame(lf)
+        r.pack(fill="x")
+        ttk.Label(r, text="지름(mm)").pack(side="left")
+        self.size = tk.DoubleVar(value=12.0)
+        ttk.Spinbox(r, from_=6, to=60, increment=0.5, textvariable=self.size, width=6,
+                    command=self.refresh_preview).pack(side="left", padx=6)
+        self.size_btns = ttk.Frame(r)
+        self.size_btns.pack(side="left")
+        r = ttk.Frame(lf)
+        r.pack(fill="x", pady=(6, 0))
+        self.oval = tk.BooleanVar(value=False)
+        self.oval_chk = ttk.Checkbutton(r, text="타원형 (세로로 길게)", variable=self.oval, command=self.refresh_preview)
+        self.oval_chk.pack(side="left")
+        self.double = tk.BooleanVar(value=True)
+        self.double_chk = ttk.Checkbutton(r, text="바깥 테두리 두 줄", variable=self.double,
+                                          command=self.refresh_preview)
+        self.double_chk.pack(side="left")
+        r = ttk.Frame(lf)
+        r.pack(fill="x", pady=(6, 0))
+        ttk.Label(r, text="테두리 굵기").pack(side="left")
+        self.border = tk.DoubleVar(value=0.0)
+        ttk.Scale(r, from_=0.0, to=2.0, variable=self.border, length=150,
+                  command=lambda v: self.refresh_preview()).pack(side="left", padx=6)
+        self.border_lbl = ttk.Label(r, text="자동", style="Sub.TLabel", width=8)
+        self.border_lbl.pack(side="left")
+        ttk.Button(r, text="자동", width=5, command=lambda: (self.border.set(0), self.refresh_preview())).pack(
+            side="left")
+        r = ttk.Frame(lf)
+        r.pack(fill="x", pady=(6, 0))
+        ttk.Label(r, text="색").pack(side="left")
+        self.color = tk.StringVar(value=S.COLORS["인주 빨강"])
+        for nm, c in S.COLORS.items():
+            ttk.Radiobutton(r, text=nm, value=c, variable=self.color, command=self.refresh_preview).pack(
+                side="left", padx=(6, 0))
+        r = ttk.Frame(lf)
+        r.pack(fill="x", pady=(6, 0))
+        self.worn = tk.BooleanVar(value=False)
+        ttk.Checkbutton(r, text="실제로 찍은 느낌 (인주 번짐)", variable=self.worn,
+                        command=self.refresh_preview).pack(side="left")
+        self.seed = 7
+        ttk.Button(r, text="다시 찍기", command=self._reseed).pack(side="left", padx=8)
+
+        # 미리보기
+        card = tk.Frame(right, bg="white", highlightthickness=1, highlightbackground="#d5d8de")
+        card.pack(fill="both", expand=True)
+        self.prev = tk.Label(card, bg="white")
+        self.prev.pack(expand=True)
+        self.real_lbl = ttk.Label(right, style="Sub.TLabel", text="")
+        self.real_lbl.pack(anchor="w", pady=(4, 0))
+        real = tk.Frame(right, bg="#f4f5f7")
+        real.pack(fill="x")
+        ttk.Label(real, text="실제 크기 느낌:", style="Sub.TLabel").pack(side="left")
+        self.small = tk.Label(real, bg="#f4f5f7")
+        self.small.pack(side="left", padx=6)
+        self._small_ph = None
+
+        # 저장 단추
+        bar = ttk.Frame(right)
+        bar.pack(fill="x", pady=(10, 0))
+        ttk.Button(bar, text="PNG 그림 저장", style="Big.TButton", command=self.save_png).pack(
+            side="left", fill="x", expand=True)
+        ttk.Button(bar, text="PDF 저장", style="Big.TButton", command=self.save_pdf).pack(
+            side="left", fill="x", expand=True, padx=6)
+        ttk.Button(bar, text="BPDF 보관함에 넣기", style="Big.TButton", command=self.to_bpdf).pack(
+            side="left", fill="x", expand=True)
+        bar2 = ttk.Frame(right)
+        bar2.pack(fill="x", pady=(6, 0))
+        self.a4 = tk.BooleanVar(value=False)
+        ttk.Checkbutton(bar2, text="PDF를 A4 한 장 가운데에 실제 크기로 (인쇄해서 크기 확인용)",
+                        variable=self.a4).pack(side="left")
+        self.status = ttk.Label(self, style="Sub.TLabel", text="", padding=(14, 0, 14, 8))
+        self.status.pack(fill="x")
+
+        for v in (self.name, self.ring, self.center, self.layout, self.size):
+            v.trace_add("write", lambda *a: self.refresh_preview())
+        self._kind_changed(first=True)
+
+    # ------------------------------------------------------------ 상태
+    def _kind_changed(self, first=False):
+        office = self.kind.get() == S.KIND_OFFICE
+        for w in (self.name_row, self.ring_row, self.center_row, self.center_tip, self.layout_row):
+            w.pack_forget()
+        if office:
+            self.ring_row.pack(fill="x", pady=2)
+            self.center_row.pack(fill="x", pady=2)
+            self.center_tip.pack(anchor="w")
+            self.layout_row.pack(fill="x", pady=(4, 0))
+            self.oval_chk.state(["disabled"])
+            self.double_chk.state(["!disabled"])
+        else:
+            self.name_row.pack(fill="x", pady=2)
+            self.layout_row.pack(fill="x", pady=(4, 0))
+            self.oval_chk.state(["!disabled"])
+            self.double_chk.state(["disabled"])
+        for w in self.size_btns.winfo_children():
+            w.destroy()
+        sizes = OFFICE_SIZES if office else NAME_SIZES
+        for s_ in sizes:
+            ttk.Button(self.size_btns, text=f"{s_:g}", width=4,
+                       command=lambda v=s_: self.size.set(v)).pack(side="left", padx=1)
+        if not first:
+            cur = self._size()
+            if office and cur < 16:
+                self.size.set(21.0)
+            elif not office and cur > 20:
+                self.size.set(12.0)
+        self.refresh_preview()
+
+    def _style_changed(self):
+        self._fill_font_box()
+        self.refresh_preview()
+
+    def _font_changed(self):
+        self.cfg.setdefault("font_by_style", {})[self.style_var.get()] = self.font_var.get()
+        self.refresh_preview()
+
+    def _reseed(self):
+        self.seed += 1
+        self.worn.set(True)
+        self.refresh_preview()
+
+    def _size(self) -> float:
+        try:
+            v = float(self.size.get())
+        except Exception:
+            v = 12.0
+        return min(60.0, max(6.0, v))
+
+    def spec(self) -> S.StampSpec:
+        f = self._font_info()
+        center = self.center.get().replace("/", "\n")
+        b = float(self.border.get() or 0)
+        return S.StampSpec(
+            kind=self.kind.get(), name=self.name.get(), ring_text=self.ring.get(), center_text=center,
+            style=self.style_var.get(), font_path=f.path if f else "", font_index=f.index if f else 0,
+            size_mm=self._size(), oval=self.oval.get(), layout=self.layout.get(),
+            border_mm=round(b, 2) if b >= 0.2 else 0.0, double_ring=self.double.get(), color=self.color.get(),
+            worn=self.worn.get(), seed=self.seed)
+
+    def _font_info(self) -> fontscan.FontInfo | None:
+        name = self.font_var.get()
+        if not name or name.startswith(S.BUILTIN):
+            return None
+        for f in self.fonts:
+            if f.name == name.lstrip("★ ").strip():
+                return f
+        return None
+
+    # ------------------------------------------------------------ 글꼴
+    def _scan_fonts(self):
+        try:
+            fonts = fontscan.scan()
+        except Exception:
+            fonts = []
+        self.q.put(("fonts", fonts))
+
+    def _fill_font_box(self):
+        style = self.style_var.get()
+        match = [f for f in self.fonts if f.style_hint == style]
+        others = [f for f in self.fonts if f.style_hint != style]
+        values = [f"{S.BUILTIN} ({style} 느낌)"] + [f"★ {f.name}" for f in match] + [f.name for f in others]
+        self.font_box.configure(values=values, height=20)
+        want = self.cfg.get("font_by_style", {}).get(style)
+        if want and want in values:
+            self.font_var.set(want)
+        elif match:
+            self.font_var.set(f"★ {match[0].name}")
+        else:
+            self.font_var.set(values[0])
+        if match:
+            self.font_tip.configure(text=f"PC에서 {style} 글꼴 {len(match)}개를 찾았습니다 (★ 표시). "
+                                         f"다른 글꼴도 목록에서 고를 수 있습니다.")
+        elif self.fonts:
+            self.font_tip.configure(text=f"PC에 {style} 글꼴이 없어 내장 무료 글꼴로 {style} 느낌을 냅니다. "
+                                         f"{style} 글꼴 파일(ttf·otf)이 있으면 [글꼴 파일 추가]로 넣으세요.")
+
+    def add_font(self):
+        p = filedialog.askopenfilename(title="글꼴 파일 고르기",
+                                       filetypes=[("글꼴 파일", "*.ttf *.otf *.ttc"), ("모든 파일", "*.*")])
+        if not p:
+            return
+        try:
+            infos = fontscan.add_font_file(p)
+        except Exception as e:  # noqa: BLE001
+            messagebox.showerror(APP_NAME, f"글꼴을 추가하지 못했습니다.\n{e}")
+            return
+        names = {f.name for f in self.fonts}
+        for f in infos:
+            if f.name not in names:
+                self.fonts.append(f)
+        self.fonts.sort(key=lambda x: x.name)
+        style = infos[0].style_hint or self.style_var.get()
+        self.style_var.set(style)
+        self._fill_font_box()
+        label = f"★ {infos[0].name}" if infos[0].style_hint == style else infos[0].name
+        self.font_var.set(label)
+        self._font_changed()
+        self.status.configure(text=f"글꼴을 추가했습니다: {infos[0].name}")
+
+    # ------------------------------------------------------------ 미리보기
+    def refresh_preview(self):
+        if self._after:
+            self.after_cancel(self._after)
+        self._after = self.after(120, self._draw_preview)
+
+    def _draw_preview(self):
+        self._after = None
+        b = float(self.border.get() or 0)
+        self.border_lbl.configure(text="자동" if b < 0.2 else f"{b:.1f} mm")
+        sp = self.spec()
+        try:
+            h_mm = sp.size_mm * (1.3 if sp.oval and sp.kind == S.KIND_NAME else 1)
+            ppm = (PREVIEW - 20) / max(sp.size_mm, h_mm)
+            im = S.render(sp, ppm)
+        except Exception as e:  # noqa: BLE001
+            self.status.configure(text=f"미리보기 오류: {e}")
+            return
+        bg = Image.new("RGB", (PREVIEW + 20, PREVIEW + 20), "white")
+        bg.paste(im, ((bg.width - im.width) // 2, (bg.height - im.height) // 2), im)
+        self._ph = ImageTk.PhotoImage(bg)
+        self.prev.configure(image=self._ph)
+        # 화면에서 대략 실제 크기 (96dpi 기준)
+        sm = S.render(sp, 96 / 25.4 * 1.0)
+        sbg = Image.new("RGB", (sm.width + 6, sm.height + 6), "#f4f5f7")
+        sbg.paste(sm, (3, 3), sm)
+        self._small_ph = ImageTk.PhotoImage(sbg)
+        self.small.configure(image=self._small_ph)
+        f = self._font_info()
+        fname = f.name if f else f"내장 글꼴({sp.style} 느낌)"
+        shape = "타원" if sp.oval and sp.kind == S.KIND_NAME else "원형"
+        dim = f"{sp.size_mm:g} × {sp.size_mm * 1.3:g} mm" if shape == "타원" else f"지름 {sp.size_mm:g} mm"
+        self.real_lbl.configure(text=f"{sp.kind} · {shape} {dim} · {sp.style} · {fname}")
+
+    # ------------------------------------------------------------ 저장
+    def _label(self) -> str:
+        sp = self.spec()
+        t = sp.name if sp.kind == S.KIND_NAME else (sp.ring_text or sp.center_text)
+        t = "".join(ch for ch in t if ch not in '\\/:*?"<>|\n').strip() or "도장"
+        return f"{t}_{sp.style}"
+
+    def _ask_path(self, ext: str, kind: str):
+        init = self.cfg.get("last_dir") or str(Path.home() / "Desktop")
+        p = filedialog.asksaveasfilename(title=f"{kind} 저장", defaultextension=ext, initialdir=init,
+                                         initialfile=f"{self._label()}{ext}",
+                                         filetypes=[(kind, f"*{ext}")])
+        if p:
+            self.cfg["last_dir"] = str(Path(p).parent)
+        return p
+
+    def save_png(self):
+        p = self._ask_path(".png", "PNG 그림")
+        if not p:
+            return
+        try:
+            S.save_png(self.spec(), p, dpi=600)
+        except Exception as e:  # noqa: BLE001
+            messagebox.showerror(APP_NAME, f"저장하지 못했습니다.\n{e}")
+            return
+        self._saved(p, "투명 배경 PNG (600dpi, 실제 크기)")
+
+    def save_pdf(self):
+        p = self._ask_path(".pdf", "PDF 파일")
+        if not p:
+            return
+        try:
+            S.save_pdf(self.spec(), p, dpi=1200, a4=self.a4.get())
+        except Exception as e:  # noqa: BLE001
+            messagebox.showerror(APP_NAME, f"저장하지 못했습니다.\n{e}")
+            return
+        self._saved(p, "A4 PDF (실제 크기)" if self.a4.get() else "도장 크기 PDF")
+
+    def _saved(self, p, what):
+        self.status.configure(text=f"저장했습니다: {p}")
+        if messagebox.askyesno(APP_NAME, f"{what}로 저장했습니다.\n{p}\n\n저장한 폴더를 열까요?"):
+            self._open_folder(Path(p).parent)
+
+    def to_bpdf(self):
+        try:
+            out = S.save_to_bpdf(self.spec(), self._label())
+        except Exception as e:  # noqa: BLE001
+            messagebox.showerror(APP_NAME, f"보관함에 넣지 못했습니다.\n{e}")
+            return
+        self.status.configure(text=f"BPDF 편집기 보관함에 넣었습니다: {out.name}")
+        messagebox.showinfo(APP_NAME, "BPDF 편집기의 서명·도장 보관함에 넣었습니다.\n\n"
+                                      "BPDF 편집기에서 [서명·도장] 단추를 누르면 바로 고를 수 있습니다.\n"
+                                      f"({out})")
+
+    @staticmethod
+    def _open_folder(path: Path):
+        try:
+            if os.name == "nt":
+                os.startfile(str(path))  # type: ignore[attr-defined]
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------ 설정
+    def _load_cfg(self):
+        c = self.cfg
+        for key, var in (("kind", self.kind), ("style", self.style_var), ("name", self.name),
+                         ("ring", self.ring), ("center", self.center), ("color", self.color),
+                         ("layout", self.layout)):
+            if c.get(key):
+                var.set(c[key])
+        for key, var in (("oval", self.oval), ("double", self.double)):
+            if key in c:
+                var.set(bool(c[key]))
+        if c.get("size"):
+            try:
+                self.size.set(float(c["size"]))
+            except Exception:
+                pass
+        self._kind_changed(first=True)
+        self._fill_font_box()
+
+    def _close(self):
+        sp = self.spec()
+        self.cfg.update(kind=sp.kind, style=sp.style, name=self.name.get(), ring=self.ring.get(),
+                        center=self.center.get(), color=sp.color, layout=sp.layout, oval=sp.oval,
+                        double=sp.double_ring, size=sp.size_mm)
+        save_settings(self.cfg)
+        self.destroy()
+
+    # ------------------------------------------------------------ 업데이트
+    def check_update(self, manual=False):
+        self.upd_btn.configure(state="disabled")
+
+        def run():
+            try:
+                self.q.put(("upd_found", updater.check(APP_VERSION), manual))
+            except updater.UpdateUnavailable as e:
+                self.q.put(("upd_err", str(e), manual))
+        threading.Thread(target=run, daemon=True).start()
+
+    def _on_update_found(self, rel, manual):
+        self.upd_btn.configure(state="normal")
+        if rel is None:
+            if manual:
+                messagebox.showinfo(APP_NAME, f"지금 최신 버전(v{APP_VERSION})을 쓰고 있습니다.")
+            return
+        notes = f"\n\n바뀐 점:\n{rel.notes[:600]}" if rel.notes else ""
+        if not messagebox.askyesno(APP_NAME, f"새 버전 v{rel.version}이 나왔습니다. (지금 v{APP_VERSION}){notes}\n\n"
+                                             "지금 업데이트할까요? 받은 뒤 프로그램이 잠시 닫혔다가 다시 열립니다."):
+            return
+        self.upd_btn.configure(state="disabled")
+
+        def run():
+            try:
+                path = updater.download(rel, lambda d, t: self.q.put(
+                    ("status", f"새 버전 받는 중… {d / 1048576:.1f}MB")))
+                self.q.put(("upd_ready", path))
+            except Exception as e:  # noqa: BLE001
+                self.q.put(("error", f"업데이트를 받지 못했습니다.\n\n{e}"))
+        threading.Thread(target=run, daemon=True).start()
+
+    def _poll(self):
+        try:
+            while True:
+                msg = self.q.get_nowait()
+                kind = msg[0]
+                if kind == "fonts":
+                    self.fonts = msg[1]
+                    self._fill_font_box()
+                    self.refresh_preview()
+                elif kind == "upd_found":
+                    self._on_update_found(msg[1], msg[2])
+                elif kind == "upd_err":
+                    self.upd_btn.configure(state="normal")
+                    if msg[2] and messagebox.askyesno(APP_NAME, f"{msg[1]}\n\n다운로드 페이지를 열까요?"):
+                        import webbrowser
+                        webbrowser.open(updater.PAGE_URL)
+                elif kind == "upd_ready":
+                    try:
+                        updater.run_installer(msg[1])
+                        self.after(300, self._close)
+                    except Exception as e:  # noqa: BLE001
+                        messagebox.showerror(APP_NAME, f"설치 프로그램을 실행하지 못했습니다.\n{e}")
+                elif kind == "status":
+                    self.status.configure(text=msg[1])
+                elif kind == "error":
+                    self.upd_btn.configure(state="normal")
+                    messagebox.showerror(APP_NAME, msg[1])
+        except queue.Empty:
+            pass
+        self.after(80, self._poll)
+
+
+# ---------------------------------------------------------------- 자체 점검 (빌드 확인용)
+def _selftest(out_file: str) -> None:
+    lines = []
+    try:
+        import tempfile
+        tmp = Path(tempfile.mkdtemp(prefix="stamp_"))
+        png = pdf = 0
+        for st in S.STYLES:
+            for sp in (S.StampSpec(kind=S.KIND_NAME, name="홍길동", style=st),
+                       S.StampSpec(kind=S.KIND_OFFICE, ring_text="아크랩건축사사무소", center_text="건축사인",
+                                   style=st, size_mm=21, worn=True)):
+                p = S.save_png(sp, tmp / f"{st}_{sp.kind}.png")
+                im = Image.open(p)
+                if im.getchannel("A").getbbox():
+                    png += 1
+                q = S.save_pdf(sp, tmp / f"{st}_{sp.kind}.pdf")
+                if q.stat().st_size > 1000 and q.read_bytes()[:5] == b"%PDF-":
+                    pdf += 1
+        fonts = fontscan.scan(use_cache=False)
+        lines.append(f"styles={len(S.STYLES)} png={png} pdf={pdf} fonts={len(fonts)}")
+        app = App()
+        app.update()
+        app._draw_preview()
+        app.kind.set(S.KIND_OFFICE)
+        app._kind_changed()
+        app._draw_preview()
+        lines.append(f"ui=ok preview={app._ph is not None}")
+        app.destroy()
+    except Exception:
+        lines.append("error\n" + traceback.format_exc())
+    Path(out_file).write_text("\n".join(lines), encoding="utf-8")
+
+
+def main():
+    if len(sys.argv) >= 3 and sys.argv[1] == "--selftest":
+        _selftest(sys.argv[2])
+        return
+    if os.name == "nt":
+        try:
+            import ctypes
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:
+            pass
+    App().mainloop()
+
+
+if __name__ == "__main__":
+    main()

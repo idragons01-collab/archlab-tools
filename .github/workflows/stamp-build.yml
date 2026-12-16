@@ -1,0 +1,82 @@
+name: 도장 만들기 윈도우 빌드
+
+on:
+  push:
+    paths:
+      - "stamp/**"
+      - ".github/workflows/stamp-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: utf-8
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 패키지 설치
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r stamp/requirements.txt pyinstaller
+
+      - name: 도장 그리기 테스트
+        run: python stamp/tests/test_stampcore.py
+
+      - name: 실행 파일 만들기 (PyInstaller)
+        run: |
+          pyinstaller --noconfirm --windowed --name "도장만들기" `
+            --icon stamp/app.ico --add-data "stamp/app.ico;." --add-data "stamp/fonts;fonts" `
+            --collect-submodules reportlab --paths stamp stamp/app.py
+
+      - name: 실행 파일 자체 점검
+        run: |
+          $out = "$env:RUNNER_TEMP\selftest.txt"
+          $p = Start-Process -FilePath "dist\도장만들기\도장만들기.exe" -ArgumentList "--selftest", "`"$out`"" -PassThru
+          if (-not $p.WaitForExit(120000)) {
+            $p.Kill()
+            if (Test-Path $out) { Get-Content $out -Encoding utf8 }
+            throw "selftest timed out"
+          }
+          $r = Get-Content $out -Encoding utf8 -Raw
+          Write-Host $r
+          if ($r -notmatch "styles=4 png=8 pdf=8 fonts=\d+") { throw "selftest failed: $r" }
+          if ($r -notmatch "ui=ok preview=True") { throw "ui selftest failed: $r" }
+
+      - name: 설치 프로그램 만들기 (Inno Setup)
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          $ver = (Select-String -Path stamp/app.py -Pattern 'APP_VERSION = "(.+)"').Matches[0].Groups[1].Value
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" stamp\installer\setup.iss
+          Compress-Archive -Path "dist\도장만들기\*" -DestinationPath "dist-installer\Stamp-Maker-Portable.zip"
+          Get-ChildItem dist-installer
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stamp-maker-windows
+          path: dist-installer/*
+
+      - name: 릴리스에 설치 파일 올리기
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ver = (Select-String -Path stamp/app.py -Pattern 'APP_VERSION = "(.+)"').Matches[0].Groups[1].Value
+          $tag = "stamp-v$ver"
+          $files = Get-ChildItem dist-installer | ForEach-Object { $_.FullName }
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @files --clobber
+          } else {
+            gh release create $tag @files --target $env:GITHUB_SHA --title "도장 만들기 $ver" --notes-file stamp/RELEASE_NOTES.md
+          }
