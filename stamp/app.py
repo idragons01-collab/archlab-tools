@@ -18,7 +18,7 @@ import stampcore as S
 import updater
 
 APP_NAME = "B급stamp"
-APP_VERSION = "1.4.1"
+APP_VERSION = "1.4.2"
 FONT_UI = ("Malgun Gothic", 10)
 PREVIEW = 380
 
@@ -290,7 +290,7 @@ class App(tk.Tk):
             side="left", fill="x", expand=True)
         ttk.Button(bar, text="PDF 저장", style="Big.TButton", command=self.save_pdf).pack(
             side="left", fill="x", expand=True, padx=6)
-        ttk.Button(bar, text="BPDF 보관함에 넣기", style="Big.TButton", command=self.to_bpdf).pack(
+        ttk.Button(bar, text="B급PDF 보관함에 넣기", style="Big.TButton", command=self.to_bpdf).pack(
             side="left", fill="x", expand=True)
         bar2 = ttk.Frame(right)
         bar2.pack(fill="x", pady=(6, 0))
@@ -649,9 +649,9 @@ class App(tk.Tk):
         except Exception as e:  # noqa: BLE001
             messagebox.showerror(APP_NAME, f"보관함에 넣지 못했습니다.\n{e}")
             return
-        self.status.configure(text=f"BPDF 편집기 보관함에 넣었습니다: {out.name}")
-        messagebox.showinfo(APP_NAME, "BPDF 편집기의 서명·도장 보관함에 넣었습니다.\n\n"
-                                      "BPDF 편집기에서 [서명·도장] 단추를 누르면 바로 고를 수 있습니다.\n"
+        self.status.configure(text=f"B급PDF 보관함에 넣었습니다: {out.name}")
+        messagebox.showinfo(APP_NAME, "B급PDF의 서명·도장 보관함에 넣었습니다.\n\n"
+                                      "B급PDF에서 [서명·도장] 단추를 누르면 바로 고를 수 있습니다.\n"
                                       f"({out})")
 
     @staticmethod

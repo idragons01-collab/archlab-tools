@@ -1,4 +1,4 @@
-"""도장 그림 만들기 핵심 기능 (화면과 분리: BPDF 편집기에서도 그대로 쓸 수 있게).
+"""도장 그림 만들기 핵심 기능 (화면과 분리: B급PDF에서도 그대로 쓸 수 있게).
 
 - 막도장(목도장): 원형·타원형 테두리 안에 이름
 - 사무소 원형 도장: 바깥 고리에 상호, 가운데에 '건축사인' 같은 글자
@@ -809,7 +809,7 @@ def save_pdf(spec: StampSpec, path, dpi: int = 1200, a4: bool = False) -> Path:
     return path
 
 
-# ---------------------------------------------------------------- BPDF 편집기 서명 보관함
+# ---------------------------------------------------------------- B급PDF 서명 보관함
 def bpdf_signature_dir() -> Path:
     base = os.environ.get("APPDATA") or os.path.join(Path.home(), ".config")
     return Path(base) / "PDF이미지변환기" / "서명"
