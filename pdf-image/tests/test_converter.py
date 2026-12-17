@@ -133,3 +133,22 @@ a2 = ed.make("retext", rect=(0, 0, 400, 30), text="mid", color="#000000", align=
 _, xs2, *_ = ed.text_layout(a2)
 assert 150 < xs2[0] < 200, xs2
 print("글꼴·정렬 테스트 통과")
+
+# PDF 글자·그림 알아보기
+with tempfile.TemporaryDirectory() as t:
+    from reportlab.pdfgen import canvas as rc
+    pth = os.path.join(t, "t.pdf")
+    cc = rc.Canvas(pth, pagesize=(600, 800))
+    cc.setFont("Helvetica", 20)
+    cc.drawString(100, 700, "Hello World")
+    cc.drawString(100, 670, "Second line")
+    Image.new("RGB", (20, 20), "red").save(os.path.join(t, "r.png"))
+    cc.drawImage(os.path.join(t, "r.png"), 300, 400, 100, 80)
+    cc.showPage(); cc.save()
+    pd = c.pdfium.PdfDocument(pth)
+    lines = c.chars_in_rect(c.page_chars(pd, 0), (90, 80, 400, 140))
+    assert [l[0] for l in lines] == ["Hello World", "Second line"], lines
+    ims = c.page_images(pd, 0)
+    assert len(ims) == 1 and abs(ims[0][0] - 300) < 1 and abs(ims[0][1] - 320) < 1, ims
+    pd.close()
+print("글자 인식 테스트 통과")

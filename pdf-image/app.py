@@ -27,7 +27,7 @@ import printing
 import updater
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.7.7"
+APP_VERSION = "1.8.0"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -96,6 +96,34 @@ class Doc:
         with cv.PDFIUM_LOCK:
             self.count = len(self.pdf)
         self._sizes: dict[int, tuple[float, float]] = {}
+        self._chars: dict[int, list] = {}
+        self._images: dict[int, list] = {}
+
+    def chars(self, idx: int) -> list:
+        """이 쪽의 PDF 글자 (글자 맞춤용, 한 번 읽으면 기억)."""
+        if idx not in self._chars:
+            try:
+                self._chars[idx] = cv.page_chars(self.pdf, idx) if self.is_pdf else []
+            except Exception:  # noqa: BLE001
+                self._chars[idx] = []
+        return self._chars[idx]
+
+    def images(self, idx: int) -> list:
+        """이 쪽의 그림 자리 (쪽 전체를 덮는 스캔 그림은 뺀다)."""
+        if idx not in self._images:
+            try:
+                W, H = self.page_size(idx)
+                boxes = cv.page_images(self.pdf, idx) if self.is_pdf else []
+                self._images[idx] = [b for b in boxes if (b[2] - b[0]) * (b[3] - b[1]) < 0.6 * W * H]
+            except Exception:  # noqa: BLE001
+                self._images[idx] = []
+        return self._images[idx]
+
+    def vertical(self, idx: int) -> bool:
+        try:
+            return cv.page_rotation(self.pdf, idx) in (90, 270)
+        except Exception:  # noqa: BLE001
+            return False
 
     def page_size(self, idx: int) -> tuple[float, float]:
         if idx not in self._sizes:
@@ -1283,11 +1311,11 @@ class App(_BaseTk):
     HINTS = {
         "select": "편집한 것을 클릭해 옮기거나, 파란 네모(오른쪽 아래)를 끌어 크기 조절. 두 번 클릭하면 글자 고치기.",
         "text": "글자를 넣을 곳을 클릭하세요.  (단추를 길게 누르면 색·굵기 설정)",
-        "retext": "고칠 글씨 위를 끌어서 덮으면, 새 글씨를 입력합니다.  (단추를 길게 누르면 색·굵기 설정)",
-        "whiteout": "지울 부분을 끌어서 흰색으로 가립니다.",
-        "highlight": "칠할 글씨 위를 끌어 주세요.  (단추를 길게 누르면 색·굵기 설정)",
-        "underline": "밑줄 그을 글씨 위를 왼쪽에서 오른쪽으로 끌어 주세요.  (단추를 길게 누르면 색·굵기 설정)",
-        "strike": "가운데 줄을 그을 글씨 위를 끌어 주세요.  (단추를 길게 누르면 색·굵기 설정)",
+        "retext": "고칠 글씨 위를 끌면 PDF 글자를 읽어 와 입력 칸에 넣습니다. 고쳐 쓰고 확인.  (길게 누르면 색·글꼴·정렬)",
+        "whiteout": "지울 글자나 그림 위를 끌면 그 크기에 맞춰 흰색으로 가립니다. (Shift+끌기: 끈 상자 그대로)",
+        "highlight": "칠할 글씨 위를 끌면 PDF 글자 줄에 딱 맞춰 칠합니다. (Shift+끌기: 끈 상자 그대로)",
+        "underline": "밑줄 그을 글씨 위를 끌면 글자 줄마다 맞춰 긋습니다. (Shift+끌기: 끈 상자 그대로)",
+        "strike": "가운데 줄을 그을 글씨 위를 끌면 글자 줄마다 맞춰 긋습니다. (Shift+끌기: 끈 상자 그대로)",
         "pen": "마우스를 누른 채로 그립니다.  (단추를 길게 누르면 색·굵기 설정)",
         "capture": "캡처할 부분을 미리보기에서 끌어 주세요. 다 하면 [선택] 또는 Esc.",
         "stamp": "넣을 곳을 클릭하세요. 페이지마다 클릭하면 같은 크기로 계속 들어갑니다. 두 번 클릭하면 크기를 숫자로 고칩니다.",
@@ -1441,7 +1469,16 @@ class App(_BaseTk):
             X0, Y0 = self._to_cv(d[1], d[2])
             X1, Y1 = self._to_cv(x, y)
             col = "#ff6a1f" if self.tool == "capture" else self.tool_colors.get(self.tool, "#333")
-            c.create_rectangle(X0, Y0, X1, Y1, outline=col, dash=(4, 2), width=2, tags="tmp")
+            snaps = self._snap(self.tool, E.norm_rect((d[1], d[2], x, y)), bool(e.state & 0x0001))
+            if snaps:  # 알아본 글자 줄·그림을 미리 보여 준다
+                c.create_rectangle(X0, Y0, X1, Y1, outline="#9aa3b2", dash=(2, 3), width=1, tags="tmp")
+                for _t, a0, b0, a1, b1 in snaps:
+                    P0, Q0 = self._to_cv(a0, b0)
+                    P1, Q1 = self._to_cv(a1, b1)
+                    c.create_rectangle(P0 - 1, Q0 - 1, P1 + 1, Q1 + 1, outline=col if col != "#ffffff" else "#1f5aa6",
+                                       width=2, tags="tmp")
+            else:
+                c.create_rectangle(X0, Y0, X1, Y1, outline=col, dash=(4, 2), width=2, tags="tmp")
         elif d[0] == "pen":
             pts = d[1]
             lx, ly = self._to_cv(*pts[-1])
@@ -1455,6 +1492,26 @@ class App(_BaseTk):
         if self._preview_job:
             return
         self._preview_job = self.after(30, self._render_preview)
+
+    SNAP_TOOLS = ("highlight", "underline", "strike", "retext", "whiteout")
+
+    def _snap(self, t, rect, shift=False):
+        """PDF 글자·그림을 알아봐 맞춘 상자들. 맞출 것이 없으면 빈 목록 (그냥 끈 상자 사용).
+        돌려주는 값: [(글자, x0, y0, x1, y1)] (그림이면 글자는 '')"""
+        doc = self.cur
+        if shift or t not in self.SNAP_TOOLS or not doc or not doc.is_pdf:
+            return []
+        vertical = doc.vertical(self.cur_page)
+        if vertical and t in ("underline", "strike"):
+            return []
+        lines = cv.chars_in_rect(doc.chars(self.cur_page), rect, vertical)
+        if lines:
+            return lines
+        if t == "whiteout":
+            x0, y0, x1, y1 = rect
+            return [("", *b) for b in doc.images(self.cur_page)
+                    if x0 <= (b[0] + b[2]) / 2 <= x1 and y0 <= (b[1] + b[3]) / 2 <= y1]
+        return []
 
     def _p_up(self, e):
         d, self._drag = self._drag, None
@@ -1481,21 +1538,41 @@ class App(_BaseTk):
                 self._finish_capture((x0, y0, x1, y1))
                 return
             lw = self._width(t)
+            snaps = self._snap(t, (x0, y0, x1, y1), bool(e.state & 0x0001))
+            P = 1.0  # 알아본 글자 둘레 여유 (pt)
+            rects = [(a0 - P, b0 - P, a1 + P, b1 + P) for _t, a0, b0, a1, b1 in snaps]
+            union = (min(r[0] for r in rects), min(r[1] for r in rects),
+                     max(r[2] for r in rects), max(r[3] for r in rects)) if rects else (x0, y0, x1, y1)
+            new = []
             if t == "retext":
-                res = dialogs.TextDialog(self, "글씨 수정 (덮어쓰기)", color=self._col("retext"), show_size=False,
-                                         font=self.tool_fonts["retext"], align=self.tool_aligns["retext"]).show()
+                found = "\n".join(tx for tx, *_ in snaps if tx)
+                res = dialogs.TextDialog(self, "글씨 수정 (덮어쓰기)", text=found, color=self._col("retext"),
+                                         show_size=False, font=self.tool_fonts["retext"],
+                                         align=self.tool_aligns["retext"]).show()
                 if not res:
                     return
                 self.tool_fonts["retext"], self.tool_aligns["retext"] = res[3], res[4]
-                a = E.make("retext", rect=(x0, y0, x1, y1), text=res[0], color=res[2], font=res[3], align=res[4])
+                rr = union
+                if snaps and any(tx for tx, *_ in snaps):  # 원래 글자 크기에 맞춘 상자
+                    hs = sorted(b1 - b0 for _t, a0, b0, a1, b1 in snaps)
+                    size = hs[len(hs) // 2] * 1.3  # 글자 상자 높이 ≈ 글자 크기의 0.75
+                    top = snaps[0][4] - 0.05 * size - E.BASE * size
+                    n = max(len(snaps), len(res[0].split("\n")))
+                    rr = (union[0], min(union[1], top), union[2], max(union[3], top + n * size * E.LINE_H))
+                new.append(E.make("retext", rect=rr, text=res[0], color=res[2], font=res[3], align=res[4]))
             elif t == "whiteout":
-                a = E.make("whiteout", rect=(x0, y0, x1, y1))
+                new.append(E.make("whiteout", rect=union))
             elif t == "highlight":
-                a = E.make("highlight", rect=(x0, y0, x1, y1), color=self._col("highlight"), alpha=0.35)
-            else:
-                a = E.make(t, rect=(x0, y0, x1, y1), color=self._col(t), width=lw)
+                for r in rects or [(x0, y0, x1, y1)]:
+                    new.append(E.make("highlight", rect=r, color=self._col("highlight"), alpha=0.35))
+            else:  # 밑줄·중간선: 줄마다
+                for r in ([(a0, b0, a1, b1 + 0.8) for _t, a0, b0, a1, b1 in snaps] or [(x0, y0, x1, y1)]):
+                    new.append(E.make(t, rect=r, color=self._col(t), width=lw))
             self.cur.push_undo()
-            self._page_annots().append(a)
+            self._page_annots().extend(new)
+            if snaps:
+                kind = "그림" if not any(tx for tx, *_ in snaps) else f"글자 {len(snaps)}줄"
+                self.tool_hint.configure(text=f"PDF의 {kind}을(를) 알아봐 맞췄습니다. (Shift를 누른 채 끌면 맞추지 않고 그대로)")
             self._after_edit()
         elif d[0] == "pen":
             pts = d[1]
@@ -2203,6 +2280,23 @@ def _selftest_body(out_file, files, log):
         dialogs.TextDialog.show = real_show
         app.set_tool("select")
         added = [a["kind"] for a in app.cur.annots.get(0, [])[n0:]]
+        # PDF 글자 알아보기
+        try:
+            from reportlab.pdfgen import canvas as _rc
+            tp = Path(tmp) / "글자인식.pdf"
+            cc = _rc.Canvas(str(tp), pagesize=(600, 800))
+            cc.setFont("Helvetica", 20)
+            cc.drawString(100, 700, "Recognize me")
+            cc.showPage()
+            cc.save()
+            with cv.PDFIUM_LOCK:
+                _pd = cv.pdfium.PdfDocument(str(tp))
+            got = cv.chars_in_rect(cv.page_chars(_pd, 0), (90, 80, 400, 120))
+            with cv.PDFIUM_LOCK:
+                _pd.close()
+            log.append(f"recognize={got[0][0] if got else 'none'}")
+        except Exception as ex:  # noqa: BLE001
+            log.append(f"recognize=error {ex}")
         log.append(f"typing={','.join(added) or 'none'} errors={len(errs)} {' | '.join(errs)[:300]}")
         try:
             import stamplink

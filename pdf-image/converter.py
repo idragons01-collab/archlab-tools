@@ -511,3 +511,112 @@ def capture_region(src_pdf, page_index: int, rect, out_path, password=None, as_p
     else:
         img.save(out_path, {"PNG": "PNG", "BMP": "BMP"}.get(fmt, "PNG"), **kw)
     return out_path
+
+
+# ---------------- PDF 글자·그림 알아보기 ----------------
+def _disp_mapper(page):
+    """PDF 좌표 → 화면 좌표(pt, 왼쪽 위 원점, 회전 반영) 변환 함수."""
+    cl, cb, cr, ct = page.get_cropbox()
+    W, H = cr - cl, ct - cb
+    rot = page.get_rotation() % 360
+
+    def m(px, py):
+        u, v = px - cl, ct - py
+        if rot == 90:
+            return H - v, u
+        if rot == 180:
+            return W - u, H - v
+        if rot == 270:
+            return v, W - u
+        return u, v
+
+    def box(l, b, r, t):
+        xs, ys = zip(m(l, b), m(r, t))
+        return min(xs), min(ys), max(xs), max(ys)
+    return box
+
+
+def page_rotation(pdf, index: int) -> int:
+    with PDFIUM_LOCK:
+        page = pdf[index]
+        try:
+            return page.get_rotation() % 360
+        finally:
+            page.close()
+
+
+def page_chars(pdf, index: int) -> list[tuple[str, float, float, float, float]]:
+    """페이지의 글자 [(글자, x0, y0, x1, y1)] 화면 좌표. 글자가 없는(스캔) 페이지는 빈 목록."""
+    out = []
+    with PDFIUM_LOCK:
+        page = pdf[index]
+        try:
+            box = _disp_mapper(page)
+            tp = page.get_textpage()
+            try:
+                n = tp.count_chars()
+                for i in range(n):
+                    code = pdfium.raw.FPDFText_GetUnicode(tp.raw, i)
+                    if not code:
+                        continue
+                    ch = chr(code)
+                    l, b, r, t = tp.get_charbox(i)
+                    if r <= l or t <= b:
+                        if ch == " " and out:  # 띄어쓰기는 위치가 없어도 글자 사이에 남긴다
+                            out.append((" ",) + out[-1][1:])
+                        continue
+                    out.append((ch,) + box(l, b, r, t))
+            finally:
+                tp.close()
+        finally:
+            page.close()
+    return out
+
+
+def page_images(pdf, index: int) -> list[tuple[float, float, float, float]]:
+    """페이지 안 그림(이미지)의 자리 [(x0, y0, x1, y1)] 화면 좌표."""
+    out = []
+    with PDFIUM_LOCK:
+        page = pdf[index]
+        try:
+            box = _disp_mapper(page)
+            for obj in page.get_objects(filter=[pdfium.raw.FPDF_PAGEOBJ_IMAGE], max_depth=3):
+                try:
+                    pos = obj.get_bounds() if hasattr(obj, "get_bounds") else obj.get_pos()
+                    out.append(box(*pos))
+                except Exception:  # noqa: BLE001
+                    continue
+        finally:
+            page.close()
+    return out
+
+
+def chars_in_rect(chars, rect, vertical=False):
+    """끌어 고른 상자 안(글자 가운데 기준)의 글자를 줄별로 [(줄 글자, x0, y0, x1, y1)].
+    vertical: 페이지가 90·270도 돌아가 글줄이 세로인 경우."""
+    if vertical:  # x·y를 바꿔 같은 방식으로 묶은 뒤 되돌린다
+        sw = [(ch, b, a, d, c) for ch, a, b, c, d in chars]
+        x0, y0, x1, y1 = rect
+        res = chars_in_rect(sw, (y0, x0, y1, x1))
+        return [(t, b, a, d, c) for t, a, b, c, d in res]
+    x0, y0, x1, y1 = rect
+    lines: list[list] = []
+    for ch, a, b, c, d in chars:
+        cx, cy = (a + c) / 2, (b + d) / 2
+        if not (x0 <= cx <= x1 and y0 <= cy <= y1):
+            continue
+        h = d - b
+        cur = lines[-1] if lines else None
+        if cur and abs(cy - cur[5]) <= max(h, cur[4] - cur[2]) * 0.5 and a >= cur[1] - h:
+            cur[0] += ch
+            cur[1], cur[2] = min(cur[1], a), min(cur[2], b)
+            cur[3], cur[4] = max(cur[3], c), max(cur[4], d)
+            cur[5] = (cur[2] + cur[4]) / 2
+        else:
+            lines.append([ch, a, b, c, d, cy])
+    res = []
+    for t, a, b, c, d, _cy in lines:
+        t = t.strip()
+        if t:
+            res.append((t, a, b, c, d))
+    return res
