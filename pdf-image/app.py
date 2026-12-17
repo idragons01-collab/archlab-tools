@@ -2083,7 +2083,8 @@ def _selftest_body(out_file, files, log):
         if ko:  # 고른 글꼴·가운데 정렬로 저장되는지
             t = [E.make("text", x=60, y=60, text="가운데\n정렬 시험", size=14, color="#000000",
                         font=fl.get("바탕", fl["맑은 고딕"]), align="center")]
-            E.save_with_annotations(doc.src_pdf, {0: t}, Path(tmp) / "글꼴.pdf", doc.src_pwd)
+            d0 = app.docs[0]
+            E.save_with_annotations(d0.src_pdf, {0: t}, Path(tmp) / "글꼴.pdf", d0.src_pwd)
         log.append(f"fonts={len(fonts)} ko={ko}")
         try:
             import stamplink
