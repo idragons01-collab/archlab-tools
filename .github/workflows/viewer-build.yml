@@ -73,7 +73,7 @@ jobs:
         run: |
           $ver = (Select-String -Path viewer/app.py -Pattern 'APP_VERSION = "(.+)"').Matches[0].Groups[1].Value
           $tag = "view-v$ver"
-          $files = Get-ChildItem dist-installer | ForEach-Object { $_.FullName }
+          $files = @(Get-ChildItem dist-installer | ForEach-Object { $_.FullName })
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag @files --clobber
