@@ -20,7 +20,7 @@ import updater
 from iconbutton import IconButton, IconSet
 
 APP_NAME = "B급뷰"
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.0.2"
 FONT_UI = ("Malgun Gothic", 10)
 BG = "#f4f5f7"
 VIEW_BG = "#e4e6ea"
@@ -249,9 +249,17 @@ class App(tk.Tk):
         tf.pack(fill="both", expand=True)
         self.tree = ttk.Treeview(tf, show="tree", selectmode="browse")
         sb = ttk.Scrollbar(tf, orient="vertical", command=self.tree.yview)
-        self.tree.configure(yscrollcommand=sb.set)
-        sb.pack(side="right", fill="y")
-        self.tree.pack(side="left", fill="both", expand=True)
+        hsb = ttk.Scrollbar(tf, orient="horizontal", command=self.tree.xview)  # 긴 폴더 이름·깊은 폴더용
+        self.tree.configure(yscrollcommand=sb.set, xscrollcommand=hsb.set)
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        sb.grid(row=0, column=1, sticky="ns")
+        hsb.grid(row=1, column=0, sticky="ew")
+        tf.rowconfigure(0, weight=1)
+        tf.columnconfigure(0, weight=1)
+        self.tree.column("#0", stretch=False, width=220, minwidth=220)
+        self.tree.bind("<Configure>", lambda e: self._tree_width())
+        self.tree.bind("<<TreeviewClose>>", lambda e: self.after(10, self._tree_width))
+        self.tree.bind("<Shift-MouseWheel>", lambda e: self.tree.xview_scroll(int(-e.delta / 40), "units"))
         self.tree.bind("<<TreeviewOpen>>", self._tree_open)
         self.tree.bind("<<TreeviewSelect>>", self._tree_select)
         self._tree_roots()
@@ -289,6 +297,26 @@ class App(tk.Tk):
                 n = self.tree.insert(node, "end", text=f"  {d.name}", values=[str(d)])
                 self.tree.insert(n, "end", text="…")
 
+    def _tree_width(self):
+        """펼쳐진 폴더 중 가장 긴 줄에 맞춰 칸 폭을 늘린다 (좌우 이동 바가 생김)."""
+        import tkinter.font as tkfont
+        try:
+            fnt = tkfont.Font(font=ttk.Style(self).lookup("Treeview", "font") or ("Malgun Gothic", 9))
+        except tk.TclError:
+            fnt = tkfont.nametofont("TkDefaultFont")
+        indent = int(20 * max(1.0, self.winfo_fpixels("1i") / 96))
+        need = 0
+
+        def walk(node, depth):
+            nonlocal need
+            for c in self.tree.get_children(node):
+                need = max(need, (depth + 1) * indent + fnt.measure(self.tree.item(c, "text")) + 16)
+                if self.tree.item(c, "open"):
+                    walk(c, depth + 1)
+        walk("", 0)
+        w = max(need, self.tree.winfo_width() - 2, 100)
+        self.tree.column("#0", width=w, minwidth=w)
+
     def _tree_reveal(self, folder: Path):
         """폴더 나무에서 지금 폴더를 펼쳐 보여 준다."""
         try:
@@ -321,6 +349,7 @@ class App(tk.Tk):
             self.tree.selection_set(node)
             self.tree.focus(node)
             self.tree.see(node)
+            self._tree_width()
             self.update_idletasks()
         finally:
             self.after(50, lambda: setattr(self, "_tree_lock", False))
@@ -329,6 +358,7 @@ class App(tk.Tk):
         node = self.tree.focus()
         if node:
             self._tree_fill(node)
+        self.after(10, self._tree_width)
 
     def _tree_select(self, _e=None):
         if getattr(self, "_tree_lock", False):
