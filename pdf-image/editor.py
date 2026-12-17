@@ -373,7 +373,9 @@ def text_layout(a: dict):
             if align == "left":
                 xs = [tx] * len(a["text"].split("\n"))
             else:
-                xs = _line_xs(a["text"], size, spec, x0, x1 - x0, align)
+                k = {"center": 0.5, "right": 1.0}.get(align, 0.0)
+                hs = a.get("hs", 1.0)
+                xs = [x0 + (x1 - x0 - w * hs) * k for w in _line_widths(a["text"], size, spec)]
             return a["text"].split("\n"), xs, y0 + a.get("oy", 0.0), size, spec
         size = fit_text_size(a["text"], a["rect"], spec)
         pad = size * 0.1
@@ -439,9 +441,19 @@ def _draw_text(d, a, col, scale):
     lines, xs, y, size, spec = text_layout(a)
     f = pil_font(size * scale, spec)
     lh = a.get("lh", LINE_H)
+    hs = a.get("hs", 1.0)
     for i, (line, x) in enumerate(zip(lines, xs)):
         by = (y + i * size * lh + size * BASE) * scale
-        d.text((x * scale, by), line, font=f, fill=col + (255,), anchor="ls")
+        if abs(hs - 1) < 1e-3 or not line.strip():
+            d.text((x * scale, by), line, font=f, fill=col + (255,), anchor="ls")
+            continue
+        # 장평(가로 배율): 줄을 따로 그려 가로로 늘이거나 줄여 붙인다
+        l, t, r, b = f.getbbox(line, anchor="ls")
+        w, h = max(1, int(r - min(0, l)) + 2), max(1, int(b - t) + 2)
+        tmp = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        ImageDraw.Draw(tmp).text((-min(0, l), -t), line, font=f, fill=col + (255,), anchor="ls")
+        tmp = tmp.resize((max(1, round(w * hs)), h), Image.LANCZOS)
+        d._image.alpha_composite(tmp, (int(round(x * scale + min(0, l) * hs)), int(round(by + t))))
 
 
 _stamp_cache: dict[str, Image.Image] = {}
@@ -550,8 +562,16 @@ def _rl_text(c, a, rgb, fy):
     c.setFillColorRGB(*rgb)
     c.setFont(_rl_font_for(spec), size)
     lh = a.get("lh", LINE_H)
+    hs = a.get("hs", 1.0)
     for i, (line, x) in enumerate(zip(lines, xs)):
-        c.drawString(x, fy(y + i * size * lh + size * BASE), line)
+        if abs(hs - 1) < 1e-3:
+            c.drawString(x, fy(y + i * size * lh + size * BASE), line)
+        else:
+            t = c.beginText(x, fy(y + i * size * lh + size * BASE))
+            t.setFont(_rl_font_for(spec), size)
+            t.setHorizScale(hs * 100)
+            t.textOut(line)
+            c.drawText(t)
 
 
 def save_with_annotations(src_pdf, annots_by_page: dict[int, list[dict]], out_pdf,

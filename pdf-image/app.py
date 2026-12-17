@@ -27,7 +27,7 @@ import printing
 import updater
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.8.4"
+APP_VERSION = "1.8.5"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -1633,23 +1633,45 @@ class App(_BaseTk):
         return []
 
     def _retext_info(self, snaps):
-        """알아본 글자 줄들의 (크기, 맞는 PC 글꼴, PDF 글꼴 이름). 알 수 없으면 None."""
+        """알아본 글자 줄들의 (크기, 맞는 PC 글꼴, PDF 글꼴 이름, 장평). 알 수 없으면 None.
+        크기·장평은 PDF 글자 모양(높이·폭)과 PC 글꼴로 쓴 모양을 견줘 눈에 같게 맞춘다."""
         doc = self.cur
-        lines = [t for t, *_ in snaps if t and getattr(t, "size", 0) > 0]
-        if not lines or doc.turns(self.cur_page) or doc.vertical(self.cur_page):
+        rows = [r for r in snaps if r[0] and getattr(r[0], "size", 0) > 0]
+        if not rows or doc.turns(self.cur_page) or doc.vertical(self.cur_page):
             return None
         from collections import Counter
-        size = Counter(round(t.size * 2) / 2 for t in lines).most_common(1)[0][0]
-        fname = Counter(t.font for t in lines if t.font).most_common(1)
+        size = Counter(round(r[0].size * 2) / 2 for r in rows).most_common(1)[0][0]
+        fname = Counter(r[0].font for r in rows if r[0].font).most_common(1)
         fname = fname[0][0] if fname else ""
         try:
             spec = E.match_font(fname)
         except Exception:  # noqa: BLE001
             spec = None
-        return size, spec, fname
+        spec = spec or self.tool_fonts.get("retext")  # 맞는 글꼴이 없으면 쓰던 글꼴로 견준다
+        hs = 1.0
+        try:
+            lt, x0, y0, x1, y1 = max(rows, key=lambda r: len(r[0].strip()))
+            txt = str(lt).strip()
+            f = E.pil_font(size * 8, spec)
+            _l, t, _r, b = f.getbbox(txt, anchor="ls")
+            ours_h = (b - t) / 8
+            orig_h = y1 - y0
+            if ours_h > 0 and orig_h > 0 and len(txt) >= 2:
+                k = orig_h / ours_h
+                if abs(k - 1) > 0.06:  # 글꼴이 달라 키가 다르면 크기를 맞춘다
+                    size = round(size * max(0.6, min(1.6, k)) * 2) / 2
+            ours_w = E.pil_font(size * 8, spec).getlength(txt) / 8
+            orig_w = x1 - lt.left
+            if ours_w > 0 and orig_w > 0 and len(txt) >= 2:
+                k = orig_w / ours_w
+                if abs(k - 1) > 0.03:  # 장평(가로 배율)이 다르면
+                    hs = round(max(0.4, min(2.0, k)), 3)
+        except Exception:  # noqa: BLE001
+            pass
+        return size, spec, fname, hs
 
-    def _retext_annot(self, snaps, union, res):
-        """원래 글자의 첫 줄 기준선·왼쪽에 맞춰 같은 크기로 다시 쓰는 글씨 수정 주석."""
+    def _retext_annot(self, snaps, union, res, hs=1.0):
+        """원래 글자의 첫 줄 기준선·왼쪽에 맞춰 같은 크기·장평으로 다시 쓰는 글씨 수정 주석."""
         text, size, color, spec, align = res
         lines = [t for t, *_ in snaps if t and getattr(t, "size", 0) > 0]
         first = lines[0]
@@ -1660,7 +1682,7 @@ class App(_BaseTk):
                 lh = gap / size
         tx, ty = first.left, first.base - E.BASE * size
         rows = text.split("\n")
-        w = max(E.text_size_pt(r, size, spec)[0] for r in rows) if rows else 0
+        w = max(E.text_size_pt(r, size, spec)[0] for r in rows) * hs if rows else 0
         x0 = min(union[0], tx - 0.5)
         y0 = min(union[1], ty)
         x1 = max(union[2], tx + w + 1)
@@ -1669,6 +1691,8 @@ class App(_BaseTk):
         a["ox"], a["oy"] = tx - x0, ty - y0
         if abs(lh - E.LINE_H) > 1e-3:
             a["lh"] = lh
+        if abs(hs - 1) > 1e-3:
+            a["hs"] = hs
         return a
 
     def _p_up(self, e):
@@ -1706,7 +1730,7 @@ class App(_BaseTk):
                 found = "\n".join(tx for tx, *_ in snaps if tx)
                 info = self._retext_info(snaps)
                 if info:  # PDF 글자의 글꼴·크기를 알아봐 그대로 쓴다
-                    size0, spec0, fname = info
+                    size0, spec0, fname, hs0 = info
                     res = dialogs.TextDialog(self, "글씨 수정 (같은 글꼴·크기)", text=found, size=size0,
                                              color=self._col("retext"), show_size=True,
                                              font=spec0 or self.tool_fonts["retext"],
@@ -1721,13 +1745,14 @@ class App(_BaseTk):
                 if not info:
                     self.tool_fonts["retext"] = res[3]
                 if info:
-                    a = self._retext_annot(snaps, union, res)
+                    a = self._retext_annot(snaps, union, res, hs0 if res[3] == spec0 else 1.0)
                     new.append(a)
                     self.cur.push_undo()
                     self._page_annots().extend(new)
                     self.tool_hint.configure(
-                        text=f"원래 글자: {fname or '글꼴 이름 없음'} {size0:g}pt → "
-                             f"{E.font_name(res[3])} {res[1]:g}pt 로 고쳤습니다.")
+                        text=f"원래 글자: {fname or '글꼴 이름 없음'} {size0:g}pt"
+                             + (f" (장평 {hs0 * 100:.0f}%)" if abs(hs0 - 1) > 1e-3 else "")
+                             + f" → {E.font_name(res[3])} {res[1]:g}pt 로 고쳤습니다.")
                     self._after_edit()
                     return
                 rr = union
@@ -2500,7 +2525,7 @@ def _selftest_body(out_file, files, log):
             app.show_doc(app.docs[0])
             sn = [(t, *b) for t, *b in got]
             info = app._retext_info(sn)
-            ra = app._retext_annot(sn, sn[0][1:], ("Fixed", info[0], "#000000", info[1], "left")) if info else None
+            ra = app._retext_annot(sn, sn[0][1:], ("Fixed", info[0], "#000000", info[1], "left"), info[3]) if info else None
             ok_rf = bool(info) and abs(info[0] - 20) < 0.6 and ra is not None and abs(
                 E.norm_rect(ra["rect"])[0] + ra["ox"] - 100) < 1.5 and abs(
                 E.norm_rect(ra["rect"])[1] + ra["oy"] + E.BASE * 20 - 100) < 1.5

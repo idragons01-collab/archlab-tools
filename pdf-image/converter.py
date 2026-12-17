@@ -573,6 +573,14 @@ def _font_info(tp, i):
                 name = raw.decode("cp949", "replace")  # 한글 글꼴 이름
     except Exception:  # noqa: BLE001
         pass
+    try:  # 글자 크기는 글꼴 크기(Tf) × 글자 행렬 세로 배율 (CAD 도면 PDF는 Tf 1 + 행렬로 크기를 주는 일이 많음)
+        m = r.FS_MATRIX()
+        if r.FPDFText_GetMatrix(tp.raw, i, ctypes.byref(m)):
+            vs = (m.c * m.c + m.d * m.d) ** 0.5
+            if vs > 1e-6:
+                size *= vs
+    except Exception:  # noqa: BLE001
+        pass
     ox = oy = None
     try:
         x, y = ctypes.c_double(), ctypes.c_double()

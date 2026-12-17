@@ -184,6 +184,19 @@ with tempfile.TemporaryDirectory() as t:
     pd.close()
     assert len(ls) == 2 and abs(ls[0][0].size - 14) < 0.5 and "Helvetica" in ls[0][0].font, ls
     assert abs(ls[0][0].base - 100) < 0.5 and abs(ls[1][0].base - 120) < 0.5 and abs(ls[0][0].left - 100) < 0.5
+# 행렬로 크기를 준 글자 (CAD PDF: Tf 1 + 행렬 14배), 장평 70%
+with tempfile.TemporaryDirectory() as t:
+    pth = os.path.join(t, "m.pdf")
+    cc = rc.Canvas(pth, pagesize=(600, 800))
+    tx = cc.beginText(); tx.setTextTransform(14, 0, 0, 14, 100, 700); tx.setFont("Helvetica", 1); tx.textOut("Matrix"); cc.drawText(tx)
+    cc.saveState(); cc.transform(2, 0, 0, 2, 0, 0); cc.setFont("Helvetica", 7); cc.drawString(50, 300, "CTM"); cc.restoreState()
+    cc.showPage(); cc.save()
+    pd = c.pdfium.PdfDocument(pth)
+    ch = c.page_chars(pd, 0)
+    pd.close()
+    for r in ((90, 85, 300, 105), (90, 185, 300, 205)):
+        ls = c.chars_in_rect(ch, r)
+        assert abs(ls[0][0].size - 14) < 0.2, (r, ls[0][0].size)
 import editor as E  # noqa: E402
 E._font_list = [("Arial", "/f/arial.ttf|0"), ("맑은 고딕", "/f/malgun.ttf|0"), ("Times New Roman", "/f/times.ttf|0")]
 assert E.match_font("ABCDEF+MalgunGothic") == "/f/malgun.ttf|0"
