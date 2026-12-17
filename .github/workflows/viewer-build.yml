@@ -41,7 +41,8 @@ jobs:
           New-Item -ItemType Directory -Force ffw | Out-Null
           pip download imageio-ffmpeg --platform win_amd64 --only-binary=:all: --no-deps -d ffw
           $whl = Get-ChildItem ffw\*.whl | Select-Object -First 1
-          Expand-Archive -Path $whl.FullName -DestinationPath ffw\x -Force
+          Copy-Item $whl.FullName ffw\wheel.zip
+          Expand-Archive -Path ffw\wheel.zip -DestinationPath ffw\x -Force
           $exe = Get-ChildItem ffw\x\imageio_ffmpeg\binaries\*.exe | Select-Object -First 1
           Copy-Item $exe.FullName ffw\ffmpeg.exe
           "BVIEW_FFMPEG=$((Resolve-Path ffw\ffmpeg.exe).Path)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
