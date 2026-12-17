@@ -35,5 +35,6 @@ module.exports = {
  save_to: '<path d="M3 18.5V6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v10a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/><path d="M12 10.5v6"/><path d="M9.5 14l2.5 2.5 2.5-2.5"/>',
  img_to_pdf: '<rect x="2.5" y="6" width="9" height="9" rx="1.2"/><path d="M2.5 13l2.8-2.8 2.2 2.2 1.3-1.3 2.7 2.7"/><path d="M14 4h4.5L21.5 7v13H14z"/><path d="M18.5 4v3h3"/><path d="M15.8 12.5h3.8M15.8 15.5h3.8"/><path d="M11.5 18.5h1.3"/>',
  capture: '<path d="M7 3v14h14"/><path d="M3 7h14v14"/><path d="M10.5 10.5h3v3"/>',
+ rotate: '<rect x="8" y="9" width="8" height="10.5" rx="1"/><path d="M5 9.5A8 8 0 0 1 18.2 5.8"/><path d="M18.6 2.6v3.6H15"/>',
  blank: '',
 };

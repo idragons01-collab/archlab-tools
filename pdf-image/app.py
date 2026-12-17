@@ -27,7 +27,7 @@ import printing
 import updater
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.8.2"
+APP_VERSION = "1.8.3"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -99,44 +99,79 @@ class Doc:
         self._chars: dict[int, list] = {}
         self._images: dict[int, list] = {}
 
+    def turns(self, idx: int) -> int:
+        """편집으로 더 돌린 횟수 (시계 방향 90도 단위)."""
+        return E.page_turns(self.annots.get(idx))
+
+    def _turn_boxes(self, idx, boxes, keep_first=False):
+        """돌리기 전 화면 좌표의 상자들을 돌린 뒤 화면 좌표로."""
+        W, H = self.base_size(idx)
+        out = []
+        for item in boxes:
+            head, b = (item[:1], item[1:]) if keep_first else ((), item)
+            x0, y0, x1, y1 = b
+            w, h = W, H
+            for _ in range(self.turns(idx)):
+                (x0, y0), (x1, y1) = E._rot_pt(x0, y0, w, h), E._rot_pt(x1, y1, w, h)
+                x0, y0, x1, y1 = E.norm_rect((x0, y0, x1, y1))
+                w, h = h, w
+            out.append(head + (x0, y0, x1, y1))
+        return out
+
     def chars(self, idx: int) -> list:
         """이 쪽의 PDF 글자 (글자 맞춤용, 한 번 읽으면 기억)."""
-        if idx not in self._chars:
+        key = (idx, self.turns(idx))
+        if key not in self._chars:
             try:
-                self._chars[idx] = cv.page_chars(self.pdf, idx) if self.is_pdf else []
+                base = cv.page_chars(self.pdf, idx) if self.is_pdf else []
+                self._chars[key] = self._turn_boxes(idx, base, keep_first=True) if key[1] else base
             except Exception:  # noqa: BLE001
-                self._chars[idx] = []
-        return self._chars[idx]
+                self._chars[key] = []
+        return self._chars[key]
 
     def images(self, idx: int) -> list:
         """이 쪽의 그림 자리 (쪽 전체를 덮는 스캔 그림은 뺀다)."""
-        if idx not in self._images:
+        key = (idx, self.turns(idx))
+        if key not in self._images:
             try:
-                W, H = self.page_size(idx)
+                W, H = self.base_size(idx)
                 boxes = cv.page_images(self.pdf, idx) if self.is_pdf else []
-                self._images[idx] = [b for b in boxes if (b[2] - b[0]) * (b[3] - b[1]) < 0.6 * W * H]
+                boxes = [b for b in boxes if (b[2] - b[0]) * (b[3] - b[1]) < 0.6 * W * H]
+                self._images[key] = self._turn_boxes(idx, boxes) if key[1] else boxes
             except Exception:  # noqa: BLE001
-                self._images[idx] = []
-        return self._images[idx]
+                self._images[key] = []
+        return self._images[key]
 
     def vertical(self, idx: int) -> bool:
         try:
-            return cv.page_rotation(self.pdf, idx) in (90, 270)
+            return (cv.page_rotation(self.pdf, idx) + 90 * self.turns(idx)) % 180 == 90
         except Exception:  # noqa: BLE001
             return False
 
-    def page_size(self, idx: int) -> tuple[float, float]:
+    def base_size(self, idx: int) -> tuple[float, float]:
         if idx not in self._sizes:
             with cv.PDFIUM_LOCK:
                 self._sizes[idx] = tuple(self.pdf[idx].get_size())  # pt
         return self._sizes[idx]
 
+    def page_size(self, idx: int) -> tuple[float, float]:
+        w, h = self.base_size(idx)
+        return (h, w) if self.turns(idx) % 2 else (w, h)
+
     def render_base(self, idx: int, scale: float) -> Image.Image:
         with cv.PDFIUM_LOCK:
             page = self.pdf[idx]
-            img = page.render(scale=scale, fill_color=(255, 255, 255, 255)).to_pil()
+            img = page.render(scale=scale, rotation=90 * self.turns(idx),
+                              fill_color=(255, 255, 255, 255)).to_pil()
             page.close()
         return img.convert("RGB")
+
+    def rotate_cw(self, idx: int) -> None:
+        """이 쪽을 시계 방향으로 90도 (편집 내용도 함께). 되돌리기 가능."""
+        W, H = self.page_size(idx)
+        lst = self.annots.setdefault(idx, [])
+        E.rotate_annots_cw(lst, W, H)
+        lst.insert(0, {"kind": "rotate"})
 
     def render(self, idx: int, max_w: int, max_h: int, with_annots=True) -> Image.Image:
         w, h = self.page_size(idx)
@@ -263,6 +298,7 @@ class App(_BaseTk):
         # 글자 넣기·글씨 수정의 마지막 글꼴·정렬 (다음에도 그대로)
         self.tool_fonts: dict[str, str | None] = {"text": None, "retext": None}
         self.tool_aligns = {"text": "left", "retext": "left"}
+        self.rot_turns, self.rot_scope = 1, "cur"  # 회전 단추: 오른쪽 90°, 지금 쪽
         self.protocol("WM_DELETE_WINDOW", self.on_close)
 
         self.icons = IconSet(self)
@@ -1087,6 +1123,11 @@ class App(_BaseTk):
             return b
 
         for key, icon, label, tip in EDIT_TOOLS:
+            if key == "stamp":  # 펜과 서명·도장 사이: 쪽 돌리기 (도구가 아니라 바로 실행)
+                f, rb = self._icon_cell(bar, "rotate", "회전", self.rotate_click, "gray", kind="small",
+                                        long_press=lambda btn: self.pop_rotate(btn))
+                cells.append((f, False))
+                self.rotate_btn = rb
             cell(key, key, label, tip, lambda k=key: self.set_tool(k))
         b = cell(None, "print", "인쇄", "", self.print_doc, gap=True, color="orange")
         self.action_buttons.append(b)
@@ -1112,6 +1153,67 @@ class App(_BaseTk):
         self.font_size = tk.StringVar(value="12")
         self.tool_hint = ttk.Label(parent, text="", style="Cap.TLabel", foreground=ACCENT)
         self.tool_hint.pack(fill="x", pady=(0, 3))
+
+    # ---------- 쪽 돌리기 ----------
+    def rotate_click(self):
+        self.rotate_pages(self.rot_turns, self.rot_scope)
+
+    def _rot_targets(self, scope):
+        doc = self.cur
+        if scope == "all":
+            return list(range(doc.count))
+        if scope == "sel" and self.selected:
+            return sorted(self.selected)
+        return [self.cur_page]
+
+    def rotate_pages(self, turns, scope="cur"):
+        """turns: 1=오른쪽 90°, 2=180°, 3=왼쪽 90°."""
+        doc = self.cur
+        if not doc:
+            messagebox.showinfo(APP_NAME, "먼저 파일을 열어 주세요.")
+            return
+        pages = self._rot_targets(scope)
+        doc.push_undo()
+        for i in pages:
+            for _ in range(turns % 4):
+                doc.rotate_cw(i)
+        self.sel_annot = None
+        self._after_edit(all_thumbs=len(pages) > 1)
+        self._schedule_preview()
+        what = {1: "오른쪽으로 90°", 2: "180°", 3: "왼쪽으로 90°"}[turns % 4]
+        self.tool_hint.configure(text=f"{len(pages)}쪽을 {what} 돌렸습니다. (되돌리기 Ctrl+Z, 저장하면 PDF에 반영)")
+
+    def pop_rotate(self, btn):
+        pop, body, close, place = self._popup(btn, "쪽 돌리기")
+        self._sub(body, "방향 (단추를 짧게 누르면 이 방향으로 돌립니다)")
+        tv = tk.StringVar(value=str(self.rot_turns))
+        sv = tk.StringVar(value=self.rot_scope)
+        f = tk.Frame(body, bg="white")
+        f.pack(anchor="w")
+        for val, lab in (("3", "↺ 왼쪽 90°"), ("1", "↻ 오른쪽 90°"), ("2", "180°")):
+            tk.Radiobutton(f, text=lab, value=val, variable=tv, indicatoron=False, width=10,
+                           font=("Malgun Gothic", 8), bg="#f0f1f4", selectcolor="#ffd9bf", relief="flat",
+                           offrelief="flat", bd=1, cursor="hand2").pack(side="left", padx=1)
+        self._sub(body, "돌릴 쪽")
+        f2 = tk.Frame(body, bg="white")
+        f2.pack(anchor="w")
+        for val, lab in (("cur", "지금 쪽"), ("sel", "고른 쪽"), ("all", "모든 쪽")):
+            tk.Radiobutton(f2, text=lab, value=val, variable=sv, indicatoron=False, width=10,
+                           font=("Malgun Gothic", 8), bg="#f0f1f4", selectcolor="#ffd9bf", relief="flat",
+                           offrelief="flat", bd=1, cursor="hand2").pack(side="left", padx=1)
+
+        def save(*_):
+            self.rot_turns, self.rot_scope = int(tv.get()), sv.get()
+        tv.trace_add("write", save)
+        sv.trace_add("write", save)
+
+        def go():
+            save()
+            close()
+            self.rotate_pages(self.rot_turns, self.rot_scope)
+        tk.Button(body, text="지금 돌리기", command=go, relief="flat", bg="#ff8a3d", fg="white",
+                  activebackground="#ff6a1f", font=("Malgun Gothic", 9, "bold"), padx=10).pack(anchor="e", pady=(10, 0))
+        place()
 
     def set_color(self, key, c):
         """key 도구 하나의 색만 바꾼다."""
@@ -1356,6 +1458,8 @@ class App(_BaseTk):
     def _hit(self, x, y):
         tol = 4 / self._scale
         for a in reversed(self._page_annots()):
+            if a["kind"] == "rotate":
+                continue
             x0, y0, x1, y1 = E.bbox(a)
             if x0 - tol <= x <= x1 + tol and y0 - tol <= y <= y1 + tol:
                 return a
@@ -2297,6 +2401,23 @@ def _selftest_body(out_file, files, log):
             log.append(f"recognize={got[0][0] if got else 'none'}")
         except Exception as ex:  # noqa: BLE001
             log.append(f"recognize=error {ex}")
+        # 쪽 돌리기 → 저장하면 가로·세로가 바뀌는지, 되돌리기
+        try:
+            d0 = app.docs[0]
+            w0, h0 = d0.page_size(0)
+            app.show_doc(d0)
+            app.rotate_pages(1, "cur")
+            rp = Path(tmp) / "회전.pdf"
+            E.save_with_annotations(d0.src_pdf, d0.annots, rp, d0.src_pwd)
+            with cv.PDFIUM_LOCK:
+                _pd = cv.pdfium.PdfDocument(str(rp))
+                rw, rh = _pd[0].get_size()
+                _pd.close()
+            app.undo()
+            ok_rot = abs(rw - h0) < 1 and abs(rh - w0) < 1 and d0.page_size(0) == (w0, h0)
+            log.append(f"rotate={ok_rot}")
+        except Exception as ex:  # noqa: BLE001
+            log.append(f"rotate=error {ex}")
         log.append(f"typing={','.join(added) or 'none'} errors={len(errs)} {' | '.join(errs)[:300]}")
         try:
             import stamplink

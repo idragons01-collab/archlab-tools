@@ -217,8 +217,52 @@ def norm_rect(r):
     return min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)
 
 
+def page_turns(annots) -> int:
+    """이 쪽에 쌓인 회전 (90도 단위 시계 방향 횟수, 0~3)."""
+    return sum(1 for a in annots or [] if a.get("kind") == "rotate") % 4
+
+
+def _rot_pt(x, y, W, H):  # 시계 방향 90도: W×H 쪽 → H×W 쪽
+    return H - y, x
+
+
+def rotate_annots_cw(annots: list[dict], W: float, H: float) -> None:
+    """쪽을 시계 방향으로 90도 돌릴 때 편집 내용도 같이 옮긴다 (W, H: 돌리기 전 화면 크기)."""
+    out = []
+    for a in annots:
+        k = a["kind"]
+        if k == "rotate":
+            out.append(a)
+            continue
+        if k in ("underline", "strike"):  # 돌리면 세로선이 되므로 펜 선으로 바꿔 그대로 보이게
+            x0, y0, x1, y1 = norm_rect(a["rect"])
+            y = y1 if k == "underline" else (y0 + y1) / 2
+            a = make("pen", points=[(x0, y), (x1, y)], color=a.get("color", "#000000"), width=a.get("width", 1.2))
+            k = "pen"
+        if k == "pen":
+            a["points"] = [_rot_pt(x, y, W, H) for x, y in a["points"]]
+        elif k == "text":
+            bx0, by0, bx1, by1 = bbox(a)
+            cx, cy = _rot_pt((bx0 + bx1) / 2, (by0 + by1) / 2, W, H)
+            a["x"] += cx - (bx0 + bx1) / 2
+            a["y"] = cy - (by1 - by0) / 2
+        elif k == "stamp":  # 그림은 돌리지 않고 가운데만 옮긴다
+            x0, y0, x1, y1 = norm_rect(a["rect"])
+            cx, cy = _rot_pt((x0 + x1) / 2, (y0 + y1) / 2, W, H)
+            w, h = x1 - x0, y1 - y0
+            a["rect"] = (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
+        else:
+            x0, y0, x1, y1 = norm_rect(a["rect"])
+            p0, p1 = _rot_pt(x0, y0, W, H), _rot_pt(x1, y1, W, H)
+            a["rect"] = norm_rect((p0[0], p0[1], p1[0], p1[1]))
+        out.append(a)
+    annots[:] = out
+
+
 def bbox(a: dict) -> tuple[float, float, float, float]:
     k = a["kind"]
+    if k == "rotate":
+        return (-1e9, -1e9, -1e9, -1e9)
     if k == "pen":
         xs = [p[0] for p in a["points"]]
         ys = [p[1] for p in a["points"]]
@@ -471,6 +515,10 @@ def save_with_annotations(src_pdf, annots_by_page: dict[int, list[dict]], out_pd
         annots = annots_by_page.get(idx) or []
         if not annots:
             continue
+        turns = page_turns(annots)
+        if turns:
+            page.rotate(90 * turns)
+        annots = [a for a in annots if a.get("kind") != "rotate"]
         if page.get("/Rotate", 0) % 360:
             page.transfer_rotation_to_content()
         box = page.cropbox

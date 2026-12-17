@@ -35,6 +35,7 @@
   "save_to",
   "img_to_pdf",
   "capture",
+  "rotate",
   "blank"
  ],
  "variants": [
