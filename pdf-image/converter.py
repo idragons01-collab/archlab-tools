@@ -600,23 +600,36 @@ def chars_in_rect(chars, rect, vertical=False):
         res = chars_in_rect(sw, (y0, x0, y1, x1))
         return [(t, b, a, d, c) for t, a, b, c, d in res]
     x0, y0, x1, y1 = rect
+    # 가로는 글자 가운데가 범위 안, 세로는 글자 상자가 범위에 조금이라도 걸치면 고른 것으로
     sel = [(ch, a, b, c, d) for ch, a, b, c, d in chars
-           if x0 <= (a + c) / 2 <= x1 and y0 <= (b + d) / 2 <= y1]
+           if x0 <= (a + c) / 2 <= x1 and b <= y1 and d >= y0]
     if not sel:
         return []
-    # 내용 순서와 상관없이 높이(가운데 y)가 같은 글자끼리 한 줄로 묶는다.
-    # 줄 안에서는 맨 왼쪽 글자부터 맨 오른쪽 글자까지 띄어쓰기 칸도 이어서 하나의 상자.
-    hs = sorted(d - b for _ch, a, b, c, d in sel if d > b)
+    # 1) 보통 크기 글자로 줄을 만든다 (세로로 겹치면 같은 줄, 내용 순서와 상관없이)
+    # 2) 쉼표·소수점·㎡ 같은 작은 글자는 세로로 가장 많이 겹치는 줄에 넣는다
+    hs = sorted(d - b for _ch, a, b, c, d in sel if d > b and _ch.strip())
     mh = hs[len(hs) // 2] if hs else 10.0
-    groups: list[list] = []
-    for item in sorted(sel, key=lambda t: (t[2] + t[4]) / 2):
-        cy = (item[2] + item[4]) / 2
+    big = [t for t in sel if (t[4] - t[2]) >= 0.6 * mh and t[0].strip()]
+    small = [t for t in sel if t not in big]
+    groups: list[list] = []  # [윗변, 아랫변, 글자들]
+
+    def overlap(g, t):
+        return min(g[1], t[4]) - max(g[0], t[2])
+    for t in sorted(big, key=lambda t: t[2]):
         g = groups[-1] if groups else None
-        if g and abs(cy - g[0]) <= mh * 0.5:
-            g[1].append(item)
-            g[0] = sum((t[2] + t[4]) / 2 for t in g[1]) / len(g[1])
+        if g and overlap(g, t) > 0.4 * min(t[4] - t[2], g[1] - g[0]):
+            g[2].append(t)
+            g[0], g[1] = min(g[0], t[2]), max(g[1], t[4])
         else:
-            groups.append([cy, [item]])
+            groups.append([t[2], t[4], [t]])
+    for t in small:
+        best = max(groups, key=lambda g: overlap(g, t) - abs((g[0] + g[1]) / 2 - (t[2] + t[4]) / 2) * 0.01,
+                   default=None)
+        if best is not None and overlap(best, t) > -0.5 * mh:
+            best[2].append(t)
+        elif t[0].strip():
+            groups.append([t[2], t[4], [t]])
+    groups = [(g[0], g[2]) for g in groups]
     res = []
     for _cy, items in groups:
         items.sort(key=lambda t: t[1])
@@ -631,6 +644,7 @@ def chars_in_rect(chars, rect, vertical=False):
         if not text:
             continue
         real = [t for t in items if t[0].strip()]
-        res.append((text, min(t[1] for t in real), min(t[2] for t in real),
-                    max(t[3] for t in real), max(t[4] for t in real)))
+        core = [t for t in real if (t[4] - t[2]) >= 0.6 * mh] or real  # 줄 높이는 보통 글자로
+        res.append((text, min(t[1] for t in real), min(t[2] for t in core),
+                    max(t[3] for t in real), max(t[4] for t in core)))
     return res

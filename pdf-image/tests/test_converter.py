@@ -152,3 +152,21 @@ with tempfile.TemporaryDirectory() as t:
     assert len(ims) == 1 and abs(ims[0][0] - 300) < 1 and abs(ims[0][1] - 320) < 1, ims
     pd.close()
 print("글자 인식 테스트 통과")
+
+# 쉼표·소수점·위첨자(㎡)까지 한 줄로
+with tempfile.TemporaryDirectory() as t:
+    from reportlab.pdfgen import canvas as rc
+    pth = os.path.join(t, "n.pdf")
+    cc = rc.Canvas(pth, pagesize=(600, 800))
+    cc.setFont("Helvetica", 14); cc.drawString(100, 700, "1,427.82 m")
+    cc.setFont("Helvetica", 9); cc.drawString(172, 706, "2")
+    cc.setFont("Helvetica", 14); cc.drawString(100, 682, "second 3,000.5")
+    cc.showPage(); cc.save()
+    pd = c.pdfium.PdfDocument(pth)
+    ch = c.page_chars(pd, 0)
+    for r in ((95, 90, 200, 105), (95, 96, 200, 100), (95, 80, 200, 130)):
+        ls = c.chars_in_rect(ch, r)
+        assert ls[0][0].startswith("1,427.82 m") and ls[0][1] < 102, (r, ls)
+        assert all("," not in l[0] or "427" in l[0] or "3,000" in l[0] for l in ls), ls
+    pd.close()
+print("쉼표·단위 테스트 통과")
