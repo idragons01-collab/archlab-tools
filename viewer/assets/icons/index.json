@@ -24,6 +24,10 @@
   "select_none",
   "sort",
   "calendar",
+  "video",
+  "music",
+  "play",
+  "stop",
   "update",
   "blank"
  ],

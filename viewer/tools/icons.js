@@ -24,6 +24,10 @@ module.exports = {
  select_none: '<rect x="3.5" y="3.5" width="17" height="17" rx="2"/>',
  sort: '<path d="M8 4v16"/><path d="M4.5 16.5 8 20l3.5-3.5"/><path d="M13 6h7M13 10.5h5M13 15h3"/>',
  calendar: '<rect x="3.5" y="5" width="17" height="15" rx="1.5"/><path d="M3.5 10h17"/><path d="M8 3v4M16 3v4"/>',
+ video: '<rect x="3" y="6" width="13" height="12" rx="1.8"/><path d="M16 10.5l5-3v9l-5-3"/><path d="M7.5 9.8v4.4l3.6-2.2z"/>',
+ music: '<path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>',
+ play: '<path d="M8 5.5v13l10.5-6.5z"/>',
+ stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="1.2"/>',
  update: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4h-4"/><path d="M12 8.5v4l2.5 1.5"/>',
  blank: '',
 };

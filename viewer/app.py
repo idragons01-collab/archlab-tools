@@ -16,11 +16,12 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageTk
 
 import photocore as P
+import videocore as V
 import updater
 from iconbutton import IconButton, IconSet
 
 APP_NAME = "B급뷰"
-APP_VERSION = "1.0.3"
+APP_VERSION = "1.1.0"
 FONT_UI = ("Malgun Gothic", 10)
 BG = "#f4f5f7"
 VIEW_BG = "#e4e6ea"
@@ -210,6 +211,7 @@ class App(tk.Tk):
         self._vsep(bar)
         self._icon_cell(bar, "fullscreen", "전체 화면", self.toggle_full)
         self._icon_cell(bar, "slideshow", "슬라이드쇼", self.slideshow, long_press=self.pop_slide)
+        self._icon_cell(bar, "video", "동영상", self.dlg_video, color="orange")
         self._vsep(bar)
         self._icon_cell(bar, "trash", "휴지통", self.delete_current)
         f = tk.Frame(bar, bg=BG)
@@ -431,6 +433,8 @@ class App(tk.Tk):
         tk.Frame(f, bg=LINE, height=1).pack(fill="x", pady=6)
         ttk.Label(f, text="일반 기능", style="Head.TLabel").pack(anchor="w", pady=(0, 4))
         self._row(f, "resize", "resize", "크기·형식 바꾸기", "", self.dlg_resize, long=self.pop_resize)
+        self._row(f, "video", "video", "동영상 만들기", "고른 사진으로 짧은 영상 (MP4·AVI·GIF)",
+                  self.dlg_video, "orange")
         self._row(f, "map", "map", "찍은 위치 지도 보기", "사진의 GPS 위치를 카카오맵에서", self.open_map)
         tk.Frame(f, bg=LINE, height=1).pack(fill="x", pady=6)
         ttk.Label(f, text="사진 정보", style="Head.TLabel").pack(anchor="w", pady=(0, 2))
@@ -463,6 +467,8 @@ class App(tk.Tk):
         ls = self.v_long.get()
         d["resize"].set(f"긴 변 {ls}px" if ls else "크기 그대로")
         d["resize"].set(d["resize"].get() + f" · {self.v_fmt.get()} · 대상: {who}")
+        vc = self.cfg.get("video", {})
+        d["video"].set(f"{vc.get('fmt', 'MP4')} · {vc.get('size', '가로 1080p')} · {vc.get('transition', '서서히 바뀜')}\n대상: {who}")
 
     # ------------------------------------------------------------ 키보드
     def _keys(self):
@@ -1321,6 +1327,345 @@ class App(tk.Tk):
         self._btn(foot, "바꾸기", go, primary=True)
         self._btn(foot, "닫기", d.destroy)
 
+    # ------------------------------------------------------------ 동영상 만들기
+    def dlg_video(self):
+        files = self._need_files()
+        if not files:
+            return
+        vc = self.cfg.setdefault("video", {})
+        d, body, foot = self._dialog("동영상 만들기 - 사진으로 짧은 영상", 1120, 740)
+        d._alive = True
+        sp_vars = {
+            "size": tk.StringVar(value=vc.get("size", "가로 1080p")),
+            "fmt": tk.StringVar(value=vc.get("fmt", "MP4")),
+            "transition": tk.StringVar(value=vc.get("transition", "서서히 바뀜")),
+            "trans_sec": tk.DoubleVar(value=vc.get("trans_sec", 0.8)),
+            "motion": tk.StringVar(value=vc.get("motion", "천천히 확대")),
+            "fit": tk.StringVar(value=vc.get("fit", "꽉 채우기")),
+            "fade": tk.BooleanVar(value=vc.get("fade", True)),
+            "title": tk.StringVar(value=vc.get("title", self.v_project.get())),
+            "subtitle": tk.StringVar(value=vc.get("subtitle", "")),
+            "title_sec": tk.DoubleVar(value=vc.get("title_sec", 3.0)),
+            "end_text": tk.StringVar(value=vc.get("end_text", "")),
+            "show_caption": tk.BooleanVar(value=vc.get("show_caption", True)),
+            "show_date": tk.BooleanVar(value=vc.get("show_date", False)),
+            "office": tk.StringVar(value=vc.get("office", "")),
+            "music": tk.StringVar(value=""),
+        }
+        v_each = tk.DoubleVar(value=vc.get("each", 3.0))
+        v_total = tk.DoubleVar(value=30.0)
+        clips: list[V.Clip] = [V.Clip(f, "", float(v_each.get()), self._info(f).when.strftime("%Y.%m.%d")) for f in files]
+
+        # ---- 왼쪽: 사진 순서·시간·설명 ----
+        left = tk.Frame(body, bg=BG)
+        left.pack(side="left", fill="both", expand=True)
+        r = tk.Frame(left, bg=BG)
+        r.pack(fill="x")
+        tk.Label(r, text="사진마다", bg=BG, font=("Malgun Gothic", 9, "bold")).pack(side="left")
+        ttk.Spinbox(r, from_=0.5, to=30, increment=0.5, textvariable=v_each, width=5).pack(side="left", padx=2)
+        tk.Label(r, text="초", bg=BG, font=("Malgun Gothic", 9)).pack(side="left")
+        ttk.Button(r, text="모두 적용", command=lambda: set_all(float(v_each.get()))).pack(side="left", padx=(4, 14))
+        tk.Label(r, text="전체 길이", bg=BG, font=("Malgun Gothic", 9, "bold")).pack(side="left")
+        ttk.Spinbox(r, from_=3, to=600, increment=5, textvariable=v_total, width=5).pack(side="left", padx=2)
+        tk.Label(r, text="초에", bg=BG, font=("Malgun Gothic", 9)).pack(side="left")
+        ttk.Button(r, text="맞추기", command=lambda: fit_total()).pack(side="left", padx=4)
+        tk.Label(left, text="설명은 사진 아래에 글씨로 나옵니다. ▲▼로 순서를 바꾸고 ✕로 뺍니다.", bg=BG, fg="#888",
+                 font=("Malgun Gothic", 8)).pack(anchor="w", pady=(4, 2))
+        holder = tk.Frame(left, bg="white", highlightthickness=1, highlightbackground="#d5d8de")
+        holder.pack(fill="both", expand=True)
+        cv = tk.Canvas(holder, bg="white", highlightthickness=0)
+        sb = ttk.Scrollbar(holder, orient="vertical", command=cv.yview)
+        cv.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        cv.pack(side="left", fill="both", expand=True)
+        inner = tk.Frame(cv, bg="white")
+        win = cv.create_window(0, 0, window=inner, anchor="nw")
+        inner.bind("<Configure>", lambda e: cv.configure(scrollregion=cv.bbox("all")))
+        cv.bind("<Configure>", lambda e: cv.itemconfigure(win, width=e.width))
+        thumbs: dict[Path, ImageTk.PhotoImage] = {}
+        row_vars: list[tuple[tk.StringVar, tk.DoubleVar]] = []
+
+        def thumb(f):
+            if f not in thumbs:
+                try:
+                    thumbs[f] = ImageTk.PhotoImage(P.thumbnail(f, 44))
+                except Exception:  # noqa: BLE001
+                    thumbs[f] = None
+            return thumbs[f]
+
+        def pull():  # 칸에 쓴 값을 clips 로
+            for c, (vcap, vsec) in zip(clips, row_vars):
+                c.caption = vcap.get()
+                try:
+                    c.seconds = max(0.5, float(vsec.get()))
+                except (tk.TclError, ValueError):
+                    pass
+
+        def draw_rows():
+            for w in inner.winfo_children():
+                w.destroy()
+            row_vars.clear()
+            for k, c in enumerate(clips):
+                row = tk.Frame(inner, bg="white")
+                row.pack(fill="x", pady=1, padx=4)
+                tk.Label(row, text=str(k + 1), bg="white", fg="#555", width=3, font=("Malgun Gothic", 9)).pack(side="left")
+                ph = thumb(c.path)
+                if ph:
+                    tk.Label(row, image=ph, bg="white", width=48).pack(side="left")
+                vcap = tk.StringVar(value=c.caption)
+                ttk.Entry(row, textvariable=vcap, font=("Malgun Gothic", 9)).pack(side="left", fill="x", expand=True, padx=4)
+                vsec = tk.DoubleVar(value=c.seconds)
+                ttk.Spinbox(row, from_=0.5, to=30, increment=0.5, textvariable=vsec, width=4).pack(side="left")
+                tk.Label(row, text="초", bg="white", font=("Malgun Gothic", 8)).pack(side="left", padx=(1, 4))
+                for t, fn in (("▲", lambda k=k: move(k, -1)), ("▼", lambda k=k: move(k, 1)), ("✕", lambda k=k: drop(k))):
+                    tk.Button(row, text=t, command=fn, relief="flat", bg="#eef0f3", bd=0, width=2,
+                              font=("Malgun Gothic", 8), cursor="hand2").pack(side="left", padx=1)
+                row_vars.append((vcap, vsec))
+                vcap.trace_add("write", lambda *a: changed())
+                vsec.trace_add("write", lambda *a: changed())
+
+        def move(k, step):
+            pull()
+            j = k + step
+            if 0 <= j < len(clips):
+                clips[k], clips[j] = clips[j], clips[k]
+                draw_rows()
+                changed()
+
+        def drop(k):
+            pull()
+            if len(clips) > 1:
+                clips.pop(k)
+                draw_rows()
+                changed()
+
+        def set_all(sec):
+            pull()
+            for c in clips:
+                c.seconds = max(0.5, sec)
+            draw_rows()
+            changed()
+
+        def fit_total():
+            pull()
+            extra = (float(sp_vars["title_sec"].get()) if sp_vars["title"].get().strip() else 0) + \
+                    (2.5 if sp_vars["end_text"].get().strip() else 0)
+            each = max(0.5, (float(v_total.get()) - extra) / max(1, len(clips)))
+            v_each.set(round(each, 2))
+            set_all(each)
+
+        # ---- 오른쪽: 미리보기 + 설정 ----
+        tk.Frame(body, bg=LINE, width=1).pack(side="left", fill="y", padx=10)
+        right = tk.Frame(body, bg=BG, width=470)
+        right.pack(side="left", fill="y")
+        PW, PH = 448, 252
+        pv = tk.Canvas(right, width=PW, height=PH, bg="black", highlightthickness=0)
+        pv.pack()
+        ctl = tk.Frame(right, bg=BG)
+        ctl.pack(fill="x", pady=(4, 2))
+        play_btn = IconButton(ctl, self.icons, "play", lambda: toggle_play(), color="orange", bg=BG, kind="small")
+        play_btn.pack(side="left")
+        v_t = tk.DoubleVar(value=0.0)
+        scale = ttk.Scale(ctl, from_=0, to=10, variable=v_t, orient="horizontal", command=lambda e: show_t())
+        scale.pack(side="left", fill="x", expand=True, padx=6)
+        lbl_t = tk.Label(ctl, bg=BG, fg="#444", font=("Malgun Gothic", 9), width=13)
+        lbl_t.pack(side="left")
+
+        opts = tk.Frame(right, bg=BG)
+        opts.pack(fill="x", pady=(4, 0))
+
+        def orow(label):
+            rr = tk.Frame(opts, bg=BG)
+            rr.pack(fill="x", pady=2)
+            tk.Label(rr, text=label, bg=BG, fg="#333", font=("Malgun Gothic", 9, "bold"), width=9, anchor="w").pack(side="left")
+            return rr
+
+        def entry(rr, var, w=None):
+            e = ttk.Entry(rr, textvariable=var, font=("Malgun Gothic", 9), **({"width": w} if w else {}))
+            e.pack(side="left", fill="x", expand=w is None)
+            return e
+        self._choices(orow("화면 크기"), sp_vars["size"], list(V.SIZES), width=10, cols=4, bg=BG).pack(side="left")
+        self._choices(orow("저장 형식"), sp_vars["fmt"], V.FORMATS, width=6, cols=3, bg=BG).pack(side="left")
+        rr = orow("전환 효과")
+        self._choices(rr, sp_vars["transition"], V.TRANSITIONS, width=11, cols=2, bg=BG).pack(side="left")
+        ttk.Spinbox(rr, from_=0.2, to=2.0, increment=0.1, textvariable=sp_vars["trans_sec"], width=4).pack(side="left", padx=(6, 1))
+        tk.Label(rr, text="초", bg=BG, font=("Malgun Gothic", 8)).pack(side="left")
+        self._choices(orow("움직임"), sp_vars["motion"], V.MOTIONS, width=8, cols=4, bg=BG).pack(side="left")
+        rr = orow("사진 맞춤")
+        self._choices(rr, sp_vars["fit"], V.FITS, width=9, cols=2, bg=BG).pack(side="left")
+        tk.Checkbutton(rr, text="시작·끝 서서히", variable=sp_vars["fade"], bg=BG, activebackground=BG,
+                       font=("Malgun Gothic", 8)).pack(side="left", padx=6)
+        rr = orow("제목 화면")
+        entry(rr, sp_vars["title"])
+        ttk.Spinbox(rr, from_=0, to=10, increment=0.5, textvariable=sp_vars["title_sec"], width=4).pack(side="left", padx=(4, 1))
+        tk.Label(rr, text="초", bg=BG, font=("Malgun Gothic", 8)).pack(side="left")
+        entry(orow("작은 제목"), sp_vars["subtitle"])
+        entry(orow("끝 화면"), sp_vars["end_text"])
+        entry(orow("사무소 이름"), sp_vars["office"])
+        rr = orow("글씨 넣기")
+        for t, k in (("사진 설명", "show_caption"), ("촬영일", "show_date")):
+            tk.Checkbutton(rr, text=t, variable=sp_vars[k], bg=BG, activebackground=BG,
+                           font=("Malgun Gothic", 8)).pack(side="left")
+        rr = orow("배경음악")
+        tk.Label(rr, textvariable=sp_vars["music"], bg=BG, fg="#555", font=("Malgun Gothic", 8), anchor="w",
+                 width=26).pack(side="left")
+
+        def pick_music():
+            f = filedialog.askopenfilename(parent=d, title="배경음악 고르기",
+                                           filetypes=[("소리 파일", "*.mp3 *.m4a *.wav *.aac *.ogg"), ("모든 파일", "*.*")])
+            if f:
+                sp_vars["music"].set(f)
+        ttk.Button(rr, text="고르기", command=pick_music, width=6).pack(side="left", padx=2)
+        ttk.Button(rr, text="빼기", command=lambda: sp_vars["music"].set(""), width=5).pack(side="left")
+        tk.Label(right, text="배경음악은 MP4·AVI에만 들어가고, 영상 끝에서 소리가 서서히 줄어듭니다.", bg=BG, fg="#999",
+                 font=("Malgun Gothic", 8)).pack(anchor="w")
+
+        def spec() -> V.VideoSpec:
+            kw = {}
+            for k, v in sp_vars.items():
+                try:
+                    kw[k] = v.get()
+                except tk.TclError:
+                    pass
+            kw["title"] = kw.get("title", "").replace("\\n", "\n")
+            return V.VideoSpec(**kw)
+
+        state = {"r": None, "play": False, "t0": 0.0, "job": None, "ph": None}
+
+        def rebuild():
+            state["job"] = None
+            if not d.winfo_exists():
+                return
+            pull()
+            sp = spec()
+            fw, fh = V.SIZES.get(sp.size, (1920, 1080))
+            sc = min(PW / fw, PH / fh)
+            r_ = V.Renderer(list(clips), sp, scale=sc if sp.fmt != "GIF" else sc * fw / min(fw, V.GIF_MAX_W))
+            state["r"] = r_
+            scale.configure(to=max(0.1, r_.total))
+            if v_t.get() > r_.total:
+                v_t.set(0)
+            if not state.get("shown"):  # 처음엔 검은 화면(서서히 밝아지기) 말고 첫 장면을
+                state["shown"] = True
+                v_t.set(min(1.5, r_.total * 0.2))
+            show_t()
+
+        def changed(*_a):
+            if state["job"]:
+                d.after_cancel(state["job"])
+            state["job"] = d.after(250, rebuild)
+
+        def show_t():
+            r_ = state["r"]
+            if r_ is None or not d.winfo_exists():
+                return
+            t = float(v_t.get())
+            im = r_.frame_at(min(t, r_.total - 1e-3))
+            state["ph"] = ImageTk.PhotoImage(im)
+            pv.delete("all")
+            pv.create_image(PW / 2, PH / 2, image=state["ph"])
+            lbl_t.configure(text=f"{int(t // 60)}:{t % 60:04.1f} / {int(r_.total // 60)}:{r_.total % 60:04.1f}")
+
+        def tick():
+            if not state["play"] or not d.winfo_exists():
+                return
+            import time
+            t = time.monotonic() - state["t0"]
+            if state["r"] is None or t >= state["r"].total:
+                stop()
+                return
+            v_t.set(t)
+            show_t()
+            d.after(60, tick)
+
+        def toggle_play():
+            import time
+            if state["play"]:
+                stop()
+                return
+            if state["r"] is None:
+                rebuild()
+            if float(v_t.get()) >= state["r"].total - 0.05:
+                v_t.set(0)
+            state["play"] = True
+            state["t0"] = time.monotonic() - float(v_t.get())
+            play_btn._ib_name = "stop"
+            play_btn._set()
+            tick()
+
+        def stop():
+            state["play"] = False
+            play_btn._ib_name = "play"
+            play_btn._set()
+
+        for k, v in sp_vars.items():
+            v.trace_add("write", changed)
+        draw_rows()
+        d.after(100, rebuild)
+        d.protocol("WM_DELETE_WINDOW", lambda: (stop(), d.destroy()))
+
+        def save_cfg(sp: V.VideoSpec):
+            vc.update(size=sp.size, fmt=sp.fmt, transition=sp.transition, trans_sec=sp.trans_sec, motion=sp.motion,
+                      fit=sp.fit, fade=sp.fade, title=sp.title, subtitle=sp.subtitle, title_sec=sp.title_sec,
+                      end_text=sp.end_text, show_caption=sp.show_caption, show_date=sp.show_date, office=sp.office,
+                      each=float(v_each.get()))
+            self._refresh_descs()
+
+        def go():
+            stop()
+            pull()
+            sp = spec()
+            save_cfg(sp)
+            ext = {"MP4": ".mp4", "AVI": ".avi", "GIF": ".gif"}[sp.fmt]
+            base = P.safe_name(sp.title.split("\n")[0].strip() or (self.folder.name if self.folder else "영상"))
+            out = filedialog.asksaveasfilename(parent=d, title="동영상 저장", defaultextension=ext,
+                                               initialdir=str(self.folder or Path.home()), initialfile=base + ext,
+                                               filetypes=[(sp.fmt, "*" + ext)])
+            if not out:
+                return
+            cl = list(clips)
+
+            def start(ff):
+                d.destroy()
+
+                def done(sec):
+                    self.configure(cursor="")
+                    self._msg(f"{int(sec)}초 영상을 만들었습니다: {out}")
+                    if messagebox.askyesno(APP_NAME, f"{int(sec)}초 영상을 만들었습니다.\n\n{out}\n\n지금 볼까요?", parent=self):
+                        try:
+                            if os.name == "nt":
+                                os.startfile(out)  # noqa: S606
+                            else:
+                                webbrowser.open(Path(out).as_uri())
+                        except Exception:  # noqa: BLE001
+                            pass
+                self._run_bg(lambda prog: V.make_video(cl, sp, Path(out), prog, ffmpeg=ff), done,
+                             "영상 만드는 중… (장면)")
+
+            if sp.fmt == "GIF":
+                start(None)
+                return
+            ff = V.find_ffmpeg()
+            if ff:
+                start(ff)
+                return
+            if not messagebox.askyesno(APP_NAME, "MP4·AVI로 저장하려면 영상 도구(ffmpeg, 약 39MB)를 한 번 받아야 합니다.\n"
+                                                 "받은 뒤에는 다시 받지 않습니다. 지금 받을까요?\n\n"
+                                                 "(GIF는 영상 도구 없이 바로 만들 수 있습니다)", parent=d):
+                return
+
+            def got(path):
+                self.configure(cursor="")
+                if d.winfo_exists():
+                    start(path)
+            self._run_bg(lambda prog: V.download_ffmpeg(lambda a, b: prog(f"{a / 1048576:.0f}MB", f"{b / 1048576:.0f}MB")),
+                         got, "영상 도구 받는 중…")
+        self._btn(foot, "영상 만들기", go, primary=True)
+        self._btn(foot, "닫기", lambda: (stop(), d.destroy()))
+        tk.Label(foot, text="왼쪽 칸을 고치면 미리보기가 바로 바뀝니다. 제목에 \\n 을 쓰면 줄이 바뀝니다.", bg=BG, fg="#999",
+                 font=("Malgun Gothic", 8)).pack(side="left")
+        return d
+
     # ------------------------------------------------------------ B급PDF로 보내기
     def to_pdf(self):
         files = self._need_files()
@@ -1507,6 +1852,15 @@ def _selftest(out_file: str) -> None:
                                    project="점검", per_page=4)
         res = P.resize_batch([i.path for i in infos], tmp / "작게", 640)
         lines.append(f"core=ok sites={len(sites)} organized={n} pages={pages} resized={len(res)} heic={P.HEIC}")
+        clips = [V.Clip(i.path, "설명", 1.0, "2026.12.01") for i in infos]
+        vs = V.VideoSpec(size="가로 720p", title="점검", end_text="끝", fmt="GIF")
+        V.make_video(clips, vs, tmp / "a.gif")
+        vid = f"gif={(tmp / 'a.gif').stat().st_size > 10000}"
+        if V.find_ffmpeg():
+            vs.fmt = "MP4"
+            V.make_video(clips, vs, tmp / "a.mp4")
+            vid += f" mp4={(tmp / 'a.mp4').stat().st_size > 10000}"
+        lines.append("video=ok " + vid)
         app = App(str(src))
         app.update()
         app.after(100, app.update)
@@ -1519,7 +1873,7 @@ def _selftest(out_file: str) -> None:
         app.zoom_by(2)
         app.render()
         app.select_all()
-        for fn in (app.dlg_sheet, app.dlg_rename, app.dlg_organize, app.dlg_resize):
+        for fn in (app.dlg_sheet, app.dlg_rename, app.dlg_organize, app.dlg_resize, app.dlg_video):
             fn()
             app.update()
             for w in app.winfo_children():

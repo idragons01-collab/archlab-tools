@@ -34,12 +34,30 @@ jobs:
       - name: 핵심 기능 테스트
         run: python viewer/tests/test_photocore.py
 
+      - name: 영상 도구(ffmpeg) 준비 - 설치 파일에는 넣지 않고 처음 쓸 때 받게 함
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force ffw | Out-Null
+          pip download imageio-ffmpeg --platform win_amd64 --only-binary=:all: --no-deps -d ffw
+          $whl = Get-ChildItem ffw\*.whl | Select-Object -First 1
+          Expand-Archive -Path $whl.FullName -DestinationPath ffw\x -Force
+          $exe = Get-ChildItem ffw\x\imageio_ffmpeg\binaries\*.exe | Select-Object -First 1
+          Copy-Item $exe.FullName ffw\ffmpeg.exe
+          "BVIEW_FFMPEG=$((Resolve-Path ffw\ffmpeg.exe).Path)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          gh release view view-ffmpeg 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            Compress-Archive -Path ffw\ffmpeg.exe -DestinationPath ffw\ffmpeg-win64.zip
+            gh release create view-ffmpeg ffw\ffmpeg-win64.zip --target $env:GITHUB_SHA --title "B급뷰 영상 도구 (ffmpeg)" --notes "B급뷰에서 MP4·AVI로 저장할 때 처음 한 번 자동으로 받는 영상 도구입니다. (imageio-ffmpeg 윈도우용 ffmpeg)"
+          }
+          $global:LASTEXITCODE = 0
+
       - name: 실행 파일 만들기 (PyInstaller)
         run: |
           pyinstaller --noconfirm --windowed --name "B급뷰" `
             --icon viewer/app.ico --add-data "viewer/app.ico;." --add-data "viewer/assets;assets" `
             --collect-submodules reportlab --collect-all pillow_heif `
-            --exclude-module numpy --paths viewer viewer/app.py
+            --exclude-module numpy --exclude-module imageio_ffmpeg --paths viewer viewer/app.py
 
       - name: 실행 파일 자체 점검
         run: |
@@ -53,6 +71,7 @@ jobs:
           $r = Get-Content $out -Encoding utf8 -Raw
           Write-Host $r
           if ($r -notmatch "core=ok sites=3 organized=5 pages=2 resized=5 heic=True") { throw "selftest failed: $r" }
+          if ($r -notmatch "video=ok gif=True mp4=True") { throw "video selftest failed: $r" }
           if ($r -notmatch "ui=ok files=5 thumbs=5 shown=True") { throw "ui selftest failed: $r" }
 
       - name: 설치 프로그램 만들기 (Inno Setup)
