@@ -20,7 +20,7 @@ import updater
 from iconbutton import IconButton, IconSet
 
 APP_NAME = "B급뷰"
-APP_VERSION = "1.0.2"
+APP_VERSION = "1.0.3"
 FONT_UI = ("Malgun Gothic", 10)
 BG = "#f4f5f7"
 VIEW_BG = "#e4e6ea"
@@ -432,8 +432,6 @@ class App(tk.Tk):
         ttk.Label(f, text="일반 기능", style="Head.TLabel").pack(anchor="w", pady=(0, 4))
         self._row(f, "resize", "resize", "크기·형식 바꾸기", "", self.dlg_resize, long=self.pop_resize)
         self._row(f, "map", "map", "찍은 위치 지도 보기", "사진의 GPS 위치를 카카오맵에서", self.open_map)
-        self._row(f, "pdfopen", "to_bpdf", "B급PDF로 보내기", "고른 사진을 PDF 한 묶음으로 만들어 열기",
-                  self.to_pdf)
         tk.Frame(f, bg=LINE, height=1).pack(fill="x", pady=6)
         ttk.Label(f, text="사진 정보", style="Head.TLabel").pack(anchor="w", pady=(0, 2))
         self.info_box = tk.Frame(f, bg=BG)
