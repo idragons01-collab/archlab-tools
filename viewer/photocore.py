@@ -1,0 +1,499 @@
+"""B급뷰 핵심 기능 (화면과 분리): 사진 목록, 촬영 정보, 현장별 정리, 이름 일괄 변경, 크기 변경, 사진대지 PDF."""
+from __future__ import annotations
+
+import math
+import os
+import shutil
+import sys
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Callable, Iterable
+
+from PIL import Image, ImageOps
+
+try:  # 아이폰 HEIC 사진
+    import pillow_heif
+    pillow_heif.register_heif_opener()
+    HEIC = True
+except Exception:  # noqa: BLE001
+    HEIC = False
+
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff", ".webp"}
+if HEIC:
+    IMAGE_EXTS |= {".heic", ".heif"}
+
+Progress = Callable[[int, int], None] | None
+
+
+def resource_dir() -> Path:
+    return Path(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))))
+
+
+def app_data_dir() -> Path:
+    base = os.environ.get("APPDATA") or str(Path.home() / ".config")
+    d = Path(base) / "B급뷰"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def is_image(p: Path) -> bool:
+    return p.suffix.lower() in IMAGE_EXTS
+
+
+def list_images(folder: Path) -> list[Path]:
+    try:
+        items = [p for p in Path(folder).iterdir() if p.is_file() and is_image(p)]
+    except OSError:
+        return []
+    return sorted(items, key=lambda p: _natural(p.name))
+
+
+def _natural(s: str):
+    import re
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s)]
+
+
+# ------------------------------------------------------------------ 촬영 정보
+@dataclass
+class PhotoInfo:
+    path: Path
+    width: int = 0
+    height: int = 0
+    taken: datetime | None = None
+    lat: float | None = None
+    lon: float | None = None
+    camera: str = ""
+    size: int = 0
+
+    @property
+    def when(self) -> datetime:
+        """촬영 시각이 없으면 파일 수정 시각."""
+        if self.taken:
+            return self.taken
+        try:
+            return datetime.fromtimestamp(self.path.stat().st_mtime)
+        except OSError:
+            return datetime(1970, 1, 1)
+
+    @property
+    def has_gps(self) -> bool:
+        return self.lat is not None and self.lon is not None
+
+
+def _ratio(v) -> float:
+    try:
+        return float(v)
+    except Exception:  # noqa: BLE001
+        try:
+            return v[0] / v[1]
+        except Exception:  # noqa: BLE001
+            return 0.0
+
+
+def _dms(vals, ref) -> float | None:
+    try:
+        d, m, s = (_ratio(x) for x in vals)
+        v = d + m / 60 + s / 3600
+        if str(ref).upper().startswith(("S", "W")):
+            v = -v
+        return v if v else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def read_info(path: Path) -> PhotoInfo:
+    info = PhotoInfo(Path(path))
+    try:
+        info.size = info.path.stat().st_size
+    except OSError:
+        pass
+    try:
+        with Image.open(path) as im:
+            info.width, info.height = im.size
+            ex = im.getexif()
+            if ex:
+                if ex.get(0x0112) in (5, 6, 7, 8):
+                    info.width, info.height = info.height, info.width
+                sub = ex.get_ifd(0x8769)
+                ts = sub.get(0x9003) or sub.get(0x9004) or ex.get(0x0132)
+                if ts:
+                    try:
+                        info.taken = datetime.strptime(str(ts).strip()[:19], "%Y:%m:%d %H:%M:%S")
+                    except ValueError:
+                        pass
+                make, model = str(ex.get(0x010F) or "").strip(), str(ex.get(0x0110) or "").strip()
+                info.camera = model if make and model.startswith(make.split()[0]) else f"{make} {model}".strip()
+                g = ex.get_ifd(0x8825)
+                if g and 2 in g and 4 in g:
+                    info.lat = _dms(g[2], g.get(1, "N"))
+                    info.lon = _dms(g[4], g.get(3, "E"))
+                    if info.lat is None or info.lon is None:
+                        info.lat = info.lon = None
+    except Exception:  # noqa: BLE001
+        pass
+    return info
+
+
+def open_image(path: Path) -> Image.Image:
+    """회전 정보(EXIF)를 반영해 연다."""
+    im = Image.open(path)
+    try:
+        im = ImageOps.exif_transpose(im)
+    except Exception:  # noqa: BLE001
+        pass
+    if im.mode not in ("RGB", "RGBA", "L"):
+        im = im.convert("RGBA" if "A" in im.getbands() else "RGB")
+    return im
+
+
+def thumbnail(path: Path, size: int) -> Image.Image:
+    im = Image.open(path)
+    try:
+        im.draft("RGB", (size * 2, size * 2))  # JPEG는 줄여서 읽어 빠름
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        im = ImageOps.exif_transpose(im)
+    except Exception:  # noqa: BLE001
+        pass
+    im = im.convert("RGB")
+    im.thumbnail((size, size), Image.Resampling.LANCZOS)
+    return im
+
+
+def rotate_file(path: Path, clockwise: bool) -> None:
+    """사진 파일 자체를 90° 돌려 저장 (촬영 정보 유지)."""
+    path = Path(path)
+    src = Image.open(path)
+    exif = src.getexif()
+    fmt = src.format
+    im = ImageOps.exif_transpose(src)
+    im = im.transpose(Image.Transpose.ROTATE_270 if clockwise else Image.Transpose.ROTATE_90)
+    if 0x0112 in exif:
+        exif[0x0112] = 1
+    kw = {}
+    if fmt == "JPEG":
+        kw = dict(quality=95, subsampling=0, exif=exif.tobytes())
+        if im.mode not in ("RGB", "L"):
+            im = im.convert("RGB")
+    elif fmt in ("PNG", "WEBP", "TIFF"):
+        kw = {"exif": exif.tobytes()} if len(exif) else {}
+    tmp = path.with_name(path.stem + ".~rot" + path.suffix)
+    im.save(tmp, format=fmt, **kw)
+    src.close()
+    os.replace(tmp, path)
+
+
+def recycle(paths: Iterable[Path]) -> None:
+    """휴지통으로 보내기 (윈도우). 다른 OS에서는 지운다."""
+    paths = [str(Path(p).resolve()) for p in paths]
+    if not paths:
+        return
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        class SHFILEOPSTRUCTW(ctypes.Structure):
+            _fields_ = [("hwnd", wintypes.HWND), ("wFunc", ctypes.c_uint), ("pFrom", wintypes.LPCWSTR),
+                        ("pTo", wintypes.LPCWSTR), ("fFlags", ctypes.c_ushort), ("fAnyOperationsAborted", wintypes.BOOL),
+                        ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", wintypes.LPCWSTR)]
+        op = SHFILEOPSTRUCTW()
+        op.wFunc = 3  # FO_DELETE
+        op.pFrom = "\0".join(paths) + "\0\0"
+        op.fFlags = 0x0040 | 0x0010 | 0x0004 | 0x0400  # ALLOWUNDO | NOCONFIRMATION | SILENT | NOERRORUI
+        r = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+        if r:
+            raise OSError(f"휴지통으로 보내지 못했습니다 (코드 {r})")
+    else:
+        for p in paths:
+            os.remove(p)
+
+
+# ------------------------------------------------------------------ 현장별·날짜별 정리
+def distance_m(a: tuple[float, float], b: tuple[float, float]) -> float:
+    r = 6371000.0
+    la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
+    h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
+    return 2 * r * math.asin(math.sqrt(h))
+
+
+@dataclass
+class Site:
+    name: str
+    photos: list[PhotoInfo] = field(default_factory=list)
+    lat: float | None = None
+    lon: float | None = None
+
+    def add(self, p: PhotoInfo):
+        self.photos.append(p)
+        if p.has_gps:
+            pts = [(q.lat, q.lon) for q in self.photos if q.has_gps]
+            self.lat = sum(x for x, _ in pts) / len(pts)
+            self.lon = sum(y for _, y in pts) / len(pts)
+
+    @property
+    def dates(self) -> str:
+        ds = sorted(p.when.date() for p in self.photos)
+        if not ds:
+            return ""
+        a, b = ds[0].strftime("%Y.%m.%d"), ds[-1].strftime("%Y.%m.%d")
+        return a if a == b else f"{a} ~ {b}"
+
+
+NO_GPS = "위치 없음"
+
+
+def group_sites(infos: list[PhotoInfo], radius_m: float = 300) -> list[Site]:
+    """GPS 위치가 radius_m 안에 있는 사진끼리 한 현장으로 묶는다. 위치 없는 사진은 '위치 없음'."""
+    sites: list[Site] = []
+    nogps = Site(NO_GPS)
+    for p in sorted(infos, key=lambda x: x.when):
+        if not p.has_gps:
+            nogps.add(p)
+            continue
+        best, bd = None, radius_m
+        for s in sites:
+            d = distance_m((p.lat, p.lon), (s.lat, s.lon))
+            if d <= bd:
+                best, bd = s, d
+        if best is None:
+            best = Site(f"현장{len(sites) + 1}")
+            sites.append(best)
+        best.add(p)
+    if nogps.photos:
+        sites.append(nogps)
+    return sites
+
+
+def _unique(target: Path) -> Path:
+    if not target.exists():
+        return target
+    i = 2
+    while True:
+        t = target.with_name(f"{target.stem} ({i}){target.suffix}")
+        if not t.exists():
+            return t
+        i += 1
+
+
+def safe_name(s: str) -> str:
+    bad = '<>:"/\\|?*'
+    s = "".join("_" if c in bad or ord(c) < 32 else c for c in s).strip(" .")
+    return s or "이름없음"
+
+
+def organize(sites: list[Site], dest: Path, by_site: bool = True, by_date: bool = True,
+             move: bool = False, progress: Progress = None) -> int:
+    """현장/날짜 폴더로 복사(또는 이동). 옮긴 사진 수를 돌려준다."""
+    dest = Path(dest)
+    todo = [(s, p) for s in sites for p in s.photos]
+    n = 0
+    for i, (s, p) in enumerate(todo):
+        folder = dest
+        if by_site:
+            folder = folder / safe_name(s.name)
+        if by_date:
+            folder = folder / p.when.strftime("%Y-%m-%d")
+        folder.mkdir(parents=True, exist_ok=True)
+        target = _unique(folder / p.path.name)
+        if move:
+            shutil.move(str(p.path), str(target))
+        else:
+            shutil.copy2(str(p.path), str(target))
+        n += 1
+        if progress:
+            progress(i + 1, len(todo))
+    return n
+
+
+# ------------------------------------------------------------------ 이름 일괄 바꾸기
+RENAME_TOKENS = "{현장} {날짜} {시각} {번호} {원래이름}"
+
+
+def plan_rename(infos: list[PhotoInfo], pattern: str, site: str = "", start: int = 1,
+                digits: int = 3, sort_by_time: bool = True) -> list[tuple[Path, Path]]:
+    items = sorted(infos, key=lambda x: x.when) if sort_by_time else list(infos)
+    out: list[tuple[Path, Path]] = []
+    used: set[str] = set()
+    for i, p in enumerate(items):
+        w = p.when
+        name = (pattern.replace("{현장}", site).replace("{날짜}", w.strftime("%Y%m%d"))
+                .replace("{시각}", w.strftime("%H%M%S")).replace("{번호}", str(start + i).zfill(digits))
+                .replace("{원래이름}", p.path.stem))
+        name = safe_name(name)
+        cand, k = name, 2
+        while (cand + p.path.suffix.lower()).lower() in used:
+            cand = f"{name}_{k}"
+            k += 1
+        used.add((cand + p.path.suffix.lower()).lower())
+        out.append((p.path, p.path.with_name(cand + p.path.suffix.lower())))
+    return out
+
+
+def apply_rename(plan: list[tuple[Path, Path]]) -> int:
+    """두 단계(임시 이름 → 새 이름)로 바꿔 이름이 겹쳐도 안전하게."""
+    plan = [(a, b) for a, b in plan if a != b]
+    temps = []
+    for i, (a, b) in enumerate(plan):
+        t = a.with_name(f".~bview{i}{a.suffix}")
+        os.replace(a, t)
+        temps.append((t, b, a))
+    done = 0
+    for t, b, a in temps:
+        target = b if not b.exists() else _unique(b)
+        os.replace(t, target)
+        done += 1
+    return done
+
+
+# ------------------------------------------------------------------ 크기·형식 바꾸기
+def resize_batch(paths: list[Path], out_dir: Path, long_side: int = 1920, fmt: str = "원래대로",
+                 quality: int = 90, progress: Progress = None) -> list[Path]:
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    res = []
+    for i, p in enumerate(paths):
+        src = Image.open(p)
+        exif = src.getexif()
+        im = open_image(p)
+        if long_side and max(im.size) > long_side:
+            im.thumbnail((long_side, long_side), Image.Resampling.LANCZOS)
+        ext = {"JPG": ".jpg", "PNG": ".png"}.get(fmt, Path(p).suffix.lower())
+        if ext in (".heic", ".heif", ".bmp", ".gif", ".tif", ".tiff", ".webp") and fmt == "원래대로":
+            ext = ".jpg"
+        target = _unique(out_dir / (Path(p).stem + ext))
+        if 0x0112 in exif:
+            exif[0x0112] = 1
+        if ext in (".jpg", ".jpeg"):
+            if im.mode != "RGB":
+                bg = Image.new("RGB", im.size, "white")
+                bg.paste(im, mask=im.getchannel("A") if "A" in im.getbands() else None)
+                im = bg
+            im.save(target, "JPEG", quality=quality, optimize=True, exif=exif.tobytes())
+        else:
+            im.save(target, "PNG", optimize=True)
+        src.close()
+        res.append(target)
+        if progress:
+            progress(i + 1, len(paths))
+    return res
+
+
+# ------------------------------------------------------------------ 사진대지 PDF
+@dataclass
+class SheetItem:
+    path: Path
+    caption: str = ""
+    date: str = ""
+
+
+SHEET_LAYOUTS = {1: (1, 1), 2: (1, 2), 3: (1, 3), 4: (2, 2), 6: (2, 3), 8: (2, 4)}
+
+
+def _pdf_font() -> str:
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    fonts = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
+    cands = [("Malgun", fonts / "malgun.ttf"), ("Gulim", fonts / "gulim.ttc")]
+    if os.environ.get("BVIEW_PDF_FONT"):
+        cands.insert(0, ("Custom", Path(os.environ["BVIEW_PDF_FONT"])))
+    for nm, p in cands:
+        if p.exists():
+            try:
+                if nm not in pdfmetrics.getRegisteredFontNames():
+                    pdfmetrics.registerFont(TTFont(nm, str(p), subfontIndex=0))
+                return nm
+            except Exception:  # noqa: BLE001
+                pass
+    from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+    if "HYGothic-Medium" not in pdfmetrics.getRegisteredFontNames():
+        pdfmetrics.registerFont(UnicodeCIDFont("HYGothic-Medium"))
+    return "HYGothic-Medium"
+
+
+def make_photo_sheet(items: list[SheetItem], out: Path, title: str = "사 진 대 지", project: str = "",
+                     per_page: int = 2, landscape: bool = False, show_date: bool = True,
+                     max_px: int = 2000, progress: Progress = None) -> int:
+    """사진대지 PDF 만들기. 만든 쪽 수를 돌려준다."""
+    import io
+
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.pagesizes import landscape as _land
+    from reportlab.lib.units import mm
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfgen import canvas
+
+    font = _pdf_font()
+    pw, ph = _land(A4) if landscape else A4
+    cols, rows = SHEET_LAYOUTS.get(per_page, (1, 2))
+    if landscape and cols < rows:
+        cols, rows = rows, cols
+    c = canvas.Canvas(str(out), pagesize=(pw, ph))
+    c.setTitle(title.replace(" ", ""))
+    mx, top, bottom = 15 * mm, 30 * mm, 15 * mm
+    gap = 5 * mm
+    cap_h = 9 * mm
+    cw = (pw - 2 * mx - gap * (cols - 1)) / cols
+    ch = (ph - top - bottom - gap * (rows - 1)) / rows
+    pages = max(1, math.ceil(len(items) / (cols * rows)))
+    for pg in range(pages):
+        # 머리글
+        c.setFont(font, 18)
+        c.drawCentredString(pw / 2, ph - 15 * mm, title)
+        c.setFont(font, 9.5)
+        if project:
+            c.drawString(mx, ph - 23 * mm, f"공 사 명 :  {project}")
+        c.drawRightString(pw - mx, ph - 23 * mm, f"{pg + 1} / {pages}")
+        c.setLineWidth(0.8)
+        c.line(mx, ph - 25 * mm, pw - mx, ph - 25 * mm)
+        for k in range(cols * rows):
+            idx = pg * cols * rows + k
+            r, col = divmod(k, cols)
+            x = mx + col * (cw + gap)
+            y = ph - top - (r + 1) * ch - r * gap
+            c.setLineWidth(0.6)
+            c.rect(x, y, cw, ch)
+            c.line(x, y + cap_h, x + cw, y + cap_h)
+            if idx >= len(items):
+                continue
+            it = items[idx]
+            # 사진 (칸 안에 비율 유지)
+            try:
+                im = open_image(it.path)
+                if im.mode != "RGB":
+                    im = im.convert("RGB")
+                im.thumbnail((max_px, max_px), Image.Resampling.LANCZOS)
+                buf = io.BytesIO()
+                im.save(buf, "JPEG", quality=88)
+                buf.seek(0)
+                bw, bh = cw - 4 * mm, ch - cap_h - 4 * mm
+                s = min(bw / im.width, bh / im.height)
+                iw, ih = im.width * s, im.height * s
+                c.drawImage(ImageReader(buf), x + (cw - iw) / 2, y + cap_h + (ch - cap_h - ih) / 2, iw, ih)
+            except Exception:  # noqa: BLE001
+                c.setFont(font, 9)
+                c.drawCentredString(x + cw / 2, y + ch / 2, "사진을 열 수 없습니다")
+            # 설명 줄: 번호 | 설명 | 촬영일
+            c.setFont(font, 9)
+            nw = 13 * mm
+            c.line(x + nw, y, x + nw, y + cap_h)
+            c.drawCentredString(x + nw / 2, y + cap_h / 2 - 3, f"No.{idx + 1}")
+            dw = 26 * mm if (show_date and it.date) else 0
+            if dw:
+                c.line(x + cw - dw, y, x + cw - dw, y + cap_h)
+                c.drawCentredString(x + cw - dw / 2, y + cap_h / 2 - 3, it.date)
+            text = it.caption
+            avail = cw - nw - dw - 4 * mm
+            size = 9.0
+            while size > 6 and c.stringWidth(text, font, size) > avail:
+                size -= 0.5
+            while text and c.stringWidth(text, font, size) > avail:
+                text = text[:-1]
+            c.setFont(font, size)
+            c.drawString(x + nw + 2 * mm, y + cap_h / 2 - 3, text)
+            if progress:
+                progress(idx + 1, len(items))
+        c.showPage()
+    c.save()
+    return pages

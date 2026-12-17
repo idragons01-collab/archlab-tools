@@ -1,0 +1,1521 @@
+"""B급뷰 - 건축사무소용 사진 보기·현장 사진 정리·사진대지 만들기 윈도우 프로그램."""
+from __future__ import annotations
+
+import json
+import os
+import queue
+import string
+import sys
+import threading
+import traceback
+import webbrowser
+from pathlib import Path
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+
+from PIL import Image, ImageTk
+
+import photocore as P
+import updater
+from iconbutton import IconButton, IconSet
+
+APP_NAME = "B급뷰"
+APP_VERSION = "1.0.0"
+FONT_UI = ("Malgun Gothic", 10)
+BG = "#f4f5f7"
+VIEW_BG = "#e4e6ea"
+ACCENT = "#1f5aa6"
+ORANGE = "#ff7a2f"
+LINE = "#c9ccd3"
+LONG_PRESS_MS = 500
+THUMB = 92
+CELL_W, CELL_H = 112, 124
+
+SHEET_PER = (1, 2, 3, 4, 6, 8)
+LONG_SIDES = (0, 3840, 2560, 1920, 1280, 1024, 800)
+FORMATS = ("원래대로", "JPG", "PNG")
+RADII = (100, 300, 500, 1000, 3000)
+PATTERNS = ("{현장}_{날짜}_{번호}", "{날짜}_{현장}_{번호}", "{현장}_{번호}", "{날짜}_{시각}", "{원래이름}_{날짜}")
+GROUP_MODES = ("현장+날짜", "현장만", "날짜만")
+SLIDE_SECS = (2, 3, 5, 8)
+
+
+def settings_path() -> Path:
+    return P.app_data_dir() / "설정.json"
+
+
+def load_settings() -> dict:
+    try:
+        return json.loads(settings_path().read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def save_settings(d: dict) -> None:
+    try:
+        settings_path().write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def human_size(n: int) -> str:
+    for u in ("B", "KB", "MB", "GB"):
+        if n < 1024 or u == "GB":
+            return f"{n:.0f}{u}" if u == "B" else f"{n:.1f}{u}"
+        n /= 1024
+    return ""
+
+
+class App(tk.Tk):
+    def __init__(self, start: str | None = None):
+        super().__init__()
+        self.title(f"{APP_NAME}  v{APP_VERSION}")
+        try:
+            self.iconbitmap(str(P.resource_dir() / "app.ico"))
+        except Exception:  # noqa: BLE001
+            pass
+        k = max(1.0, self.winfo_fpixels("1i") / 96)
+        sh = self.winfo_screenheight() - 80
+        self.geometry(f"{int(1360 * k)}x{min(int(860 * k), sh)}")
+        self.minsize(int(1100 * k), min(int(640 * k), sh))
+        self.configure(bg=BG)
+        self.q: queue.Queue = queue.Queue()
+        self.cfg = load_settings()
+        self.folder: Path | None = None
+        self.files: list[Path] = []
+        self.cur = -1
+        self.sel: list[int] = []          # 고른 순서대로 (사진대지 순서)
+        self.img: Image.Image | None = None
+        self.zoom: float | None = None    # None = 화면 맞춤
+        self.pan = [0.0, 0.0]
+        self._ph = None
+        self._thumbs: dict[int, ImageTk.PhotoImage] = {}
+        self._gen = 0
+        self._full = False
+        self._slide = None
+        self._info_cache: dict[Path, P.PhotoInfo] = {}
+        self._style()
+        self.icons = IconSet(self)
+        self._vars()
+        self._build()
+        self._keys()
+        self.after(60, self._poll)
+        self.after(2500, lambda: self.check_update(manual=False))
+        self.protocol("WM_DELETE_WINDOW", self._close)
+        st = Path(start) if start else None
+        if st and st.exists():
+            self.after(50, lambda: self.open_path(st))
+        elif self.cfg.get("folder") and Path(self.cfg["folder"]).is_dir():
+            self.after(50, lambda: self.load_folder(Path(self.cfg["folder"])))
+        else:
+            self.after(50, self._draw_empty)
+
+    # ------------------------------------------------------------ 화면 틀
+    def _style(self):
+        st = ttk.Style(self)
+        try:
+            st.theme_use("vista" if os.name == "nt" else "clam")
+        except Exception:  # noqa: BLE001
+            pass
+        for el in ("TLabel", "TRadiobutton", "TCheckbutton", "TButton", "TCombobox", "TEntry", "TSpinbox"):
+            st.configure(el, font=FONT_UI)
+        st.configure("TFrame", background=BG)
+        st.configure("TLabel", background=BG)
+        st.configure("Head.TLabel", font=("Malgun Gothic", 10, "bold"), foreground=ACCENT, background=BG)
+        st.configure("Treeview", font=("Malgun Gothic", 9), rowheight=int(22 * max(1, self.winfo_fpixels("1i") / 96)))
+
+    def _vars(self):
+        c = self.cfg
+        self.v_per = tk.IntVar(value=c.get("sheet_per", 2))
+        self.v_land = tk.BooleanVar(value=c.get("sheet_land", False))
+        self.v_sdate = tk.BooleanVar(value=c.get("sheet_date", True))
+        self.v_project = tk.StringVar(value=c.get("project", ""))
+        self.v_long = tk.IntVar(value=c.get("long", 1920))
+        self.v_fmt = tk.StringVar(value=c.get("fmt", "원래대로"))
+        self.v_quality = tk.IntVar(value=c.get("quality", 90))
+        self.v_radius = tk.IntVar(value=c.get("radius", 300))
+        self.v_group = tk.StringVar(value=c.get("group", "현장+날짜"))
+        self.v_move = tk.BooleanVar(value=False)
+        self.v_pattern = tk.StringVar(value=c.get("pattern", PATTERNS[0]))
+        self.v_site = tk.StringVar(value=c.get("site", ""))
+        self.v_slide = tk.IntVar(value=c.get("slide", 3))
+        self.v_sort = tk.StringVar(value=c.get("sort", "이름"))
+        for v in (self.v_per, self.v_land, self.v_sdate, self.v_long, self.v_fmt, self.v_radius,
+                  self.v_group, self.v_pattern, self.v_slide):
+            v.trace_add("write", lambda *a: self._refresh_descs())
+
+    def _icon_cell(self, parent, name, label, command, color="gray", long_press=None):
+        """맨 윗줄: 외곽 없는 아이콘 + 아래 이름 (B급PDF와 같은 모양)."""
+        f = tk.Frame(parent, bg=BG)
+        b = IconButton(f, self.icons, name, command, color=color, bg=BG, kind="square",
+                       long_press=long_press, long_ms=LONG_PRESS_MS, long_runs=False)
+        b.pack()
+        tk.Label(f, text=label, bg=BG, fg="#333", font=("Malgun Gothic", 8, "bold")).pack()
+        f.pack(side="left", padx=2)
+        return b
+
+    def _vsep(self, parent):
+        tk.Frame(parent, bg=LINE, width=1).pack(side="left", fill="y", padx=6, pady=8)
+
+    def _row(self, parent, key, icon, name, desc, cmd, color="gray", long=None):
+        """작은 둥근 아이콘 + 굵은 이름 + 작은 설명 (B급PDF 오른쪽 창과 같은 모양)."""
+        f = tk.Frame(parent, bg=BG)
+        f.pack(fill="x", pady=1)
+        b = IconButton(f, self.icons, icon, cmd, color=color, bg=BG, kind="small",
+                       long_press=long, long_ms=LONG_PRESS_MS, long_runs=False)
+        b.pack(side="left")
+        t = tk.Frame(f, bg=BG)
+        t.pack(side="left", fill="x", expand=True, padx=(6, 0))
+        n = tk.Label(t, text=name, bg=BG, fg="#222", font=("Malgun Gothic", 9, "bold"), anchor="w", cursor="hand2")
+        n.pack(fill="x")
+        v = tk.StringVar(value=desc)
+        self._descs[key] = v
+        d = tk.Label(t, textvariable=v, bg=BG, fg="#777", font=("Malgun Gothic", 8), anchor="w",
+                     justify="left", wraplength=210, cursor="hand2")
+        d.pack(fill="x")
+        for w in (n, d, t):  # 글씨를 눌러도 단추와 같게 (길게 누르기 포함)
+            w.bind("<ButtonPress-1>", b._press)
+            w.bind("<ButtonRelease-1>", lambda e, b=b: b._release(self._fake_inside()))
+        self._btns[key] = b
+        return b
+
+    @staticmethod
+    def _fake_inside():
+        class _E:
+            x = y = 1
+        return _E()
+
+    def _build(self):
+        self._descs: dict[str, tk.StringVar] = {}
+        self._btns: dict[str, IconButton] = {}
+
+        # ---- 맨 윗줄 ----
+        self.bar = bar = tk.Frame(self, bg=BG, padx=8, pady=2)
+        bar.pack(fill="x")
+        tk.Label(bar, text="B급뷰", bg=BG, fg=ACCENT, font=("Malgun Gothic", 14, "bold")).pack(side="left", padx=(4, 10))
+        self._vsep(bar)
+        self._icon_cell(bar, "open_folder", "폴더 열기", self.ask_folder)
+        self._icon_cell(bar, "open_file", "사진 열기", self.ask_file)
+        self._vsep(bar)
+        self._icon_cell(bar, "prev", "이전", lambda: self.go(-1))
+        self._icon_cell(bar, "next", "다음", lambda: self.go(1))
+        self._vsep(bar)
+        self._icon_cell(bar, "zoom_in", "확대", lambda: self.zoom_by(1.25))
+        self._icon_cell(bar, "zoom_out", "축소", lambda: self.zoom_by(0.8))
+        self._icon_cell(bar, "fit", "화면 맞춤", self.zoom_fit)
+        self._icon_cell(bar, "actual", "원래 크기", lambda: self.zoom_set(1.0))
+        self._vsep(bar)
+        self._icon_cell(bar, "rot_left", "왼쪽 회전", lambda: self.rotate(False))
+        self._icon_cell(bar, "rot_right", "오른쪽 회전", lambda: self.rotate(True))
+        self._vsep(bar)
+        self._icon_cell(bar, "fullscreen", "전체 화면", self.toggle_full)
+        self._icon_cell(bar, "slideshow", "슬라이드쇼", self.slideshow, long_press=self.pop_slide)
+        self._vsep(bar)
+        self._icon_cell(bar, "trash", "휴지통", self.delete_current)
+        f = tk.Frame(bar, bg=BG)
+        f.pack(side="right")
+        self.upd_btn = IconButton(f, self.icons, "update", lambda: self.check_update(True), bg=BG, kind="square")
+        self.upd_btn.pack()
+        tk.Label(f, text="업데이트", bg=BG, fg="#333", font=("Malgun Gothic", 8, "bold")).pack()
+        tk.Label(bar, text=f"v{APP_VERSION}", bg=BG, fg="#777", font=("Malgun Gothic", 9)).pack(side="right", padx=6)
+        tk.Label(bar, text="단추를 길게 누르면 설정 창이 열립니다", bg=BG, fg="#999",
+                 font=("Malgun Gothic", 8)).pack(side="right", padx=10)
+        self.bar_line = tk.Frame(self, bg=LINE, height=1)
+        self.bar_line.pack(fill="x")
+
+        self.status = tk.Label(self, bg=BG, fg="#666", font=("Malgun Gothic", 9), anchor="w", padx=14, pady=3)
+        self.status.pack(fill="x", side="bottom")
+
+        # ---- 몸통: 왼쪽 폴더 | 가운데 사진 | 오른쪽 기능 (회색 줄로 폭 조절) ----
+        self.pw = pw = tk.PanedWindow(self, orient="horizontal", bg=LINE, sashwidth=4, bd=0, sashrelief="flat")
+        pw.pack(fill="both", expand=True)
+        self.left = self._build_left(pw)
+        self.mid = self._build_mid(pw)
+        self.right = self._build_right(pw)
+        pw.add(self.left, minsize=170, width=240)
+        pw.add(self.mid, minsize=420, stretch="always")
+        pw.add(self.right, minsize=230, width=262)
+        self._refresh_descs()
+
+    # ---- 왼쪽: 폴더 나무 ----
+    def _build_left(self, pw):
+        f = tk.Frame(pw, bg=BG, padx=8, pady=6)
+        ttk.Label(f, text="폴더", style="Head.TLabel").pack(anchor="w")
+        self.v_path = tk.StringVar()
+        e = ttk.Entry(f, textvariable=self.v_path, font=("Malgun Gothic", 9))
+        e.pack(fill="x", pady=(2, 4))
+        e.bind("<Return>", lambda _e: self.open_path(Path(self.v_path.get().strip().strip('"'))))
+        tf = tk.Frame(f, bg=BG)
+        tf.pack(fill="both", expand=True)
+        self.tree = ttk.Treeview(tf, show="tree", selectmode="browse")
+        sb = ttk.Scrollbar(tf, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        self.tree.pack(side="left", fill="both", expand=True)
+        self.tree.bind("<<TreeviewOpen>>", self._tree_open)
+        self.tree.bind("<<TreeviewSelect>>", self._tree_select)
+        self._tree_roots()
+        return f
+
+    def _tree_roots(self):
+        home = Path.home()
+        roots = []
+        for nm, p in (("바탕 화면", home / "Desktop"), ("사진", home / "Pictures"), ("다운로드", home / "Downloads"),
+                      ("문서", home / "Documents")):
+            if p.is_dir():
+                roots.append((nm, p))
+        if os.name == "nt":
+            for ch in string.ascii_uppercase:
+                d = Path(f"{ch}:\\")
+                if os.path.exists(str(d)):
+                    roots.append((f"{ch}: 드라이브", d))
+        else:
+            roots.append(("/", Path("/")))
+        for nm, p in roots:
+            node = self.tree.insert("", "end", text=f"  {nm}", values=[str(p)], open=False)
+            self.tree.insert(node, "end", text="…")
+
+    def _tree_fill(self, node):
+        kids = self.tree.get_children(node)
+        if len(kids) == 1 and self.tree.item(kids[0], "text") == "…":
+            self.tree.delete(kids[0])
+            p = Path(self.tree.item(node, "values")[0])
+            try:
+                subs = sorted((d for d in p.iterdir() if d.is_dir() and not d.name.startswith((".", "$"))),
+                              key=lambda d: d.name.lower())
+            except OSError:
+                subs = []
+            for d in subs:
+                n = self.tree.insert(node, "end", text=f"  {d.name}", values=[str(d)])
+                self.tree.insert(n, "end", text="…")
+
+    def _tree_reveal(self, folder: Path):
+        """폴더 나무에서 지금 폴더를 펼쳐 보여 준다."""
+        try:
+            target = folder.resolve()
+        except OSError:
+            return
+        best, blen = None, -1
+        for node in self.tree.get_children(""):
+            rp = Path(self.tree.item(node, "values")[0])
+            try:
+                target.relative_to(rp.resolve())
+            except (ValueError, OSError):
+                continue
+            if len(str(rp)) > blen:
+                best, blen = node, len(str(rp))
+        if best is None:
+            return
+        node = best
+        rp = Path(self.tree.item(node, "values")[0]).resolve()
+        for part in target.relative_to(rp).parts:
+            self._tree_fill(node)
+            self.tree.item(node, open=True)
+            nxt = next((c for c in self.tree.get_children(node)
+                        if Path(self.tree.item(c, "values")[0]).name == part), None)
+            if nxt is None:
+                break
+            node = nxt
+        self._tree_lock = True
+        try:
+            self.tree.selection_set(node)
+            self.tree.focus(node)
+            self.tree.see(node)
+            self.update_idletasks()
+        finally:
+            self.after(50, lambda: setattr(self, "_tree_lock", False))
+
+    def _tree_open(self, _e=None):
+        node = self.tree.focus()
+        if node:
+            self._tree_fill(node)
+
+    def _tree_select(self, _e=None):
+        if getattr(self, "_tree_lock", False):
+            return
+        node = self.tree.focus()
+        if node:
+            p = Path(self.tree.item(node, "values")[0])
+            if p != self.folder:
+                self.load_folder(p)
+
+    # ---- 가운데: 사진 + 아래 작은 사진 줄 ----
+    def _build_mid(self, pw):
+        f = tk.Frame(pw, bg=BG)
+        self.title_bar = tb = tk.Frame(f, bg=BG, padx=10, pady=3)
+        tb.pack(fill="x")
+        self.lbl_name = tk.Label(tb, bg=BG, fg="#222", font=("Malgun Gothic", 10, "bold"), anchor="w")
+        self.lbl_name.pack(side="left")
+        self.lbl_zoom = tk.Label(tb, bg=BG, fg="#777", font=("Malgun Gothic", 9))
+        self.lbl_zoom.pack(side="right")
+        self.view = tk.Canvas(f, bg=VIEW_BG, highlightthickness=0, cursor="arrow")
+        self.view.pack(fill="both", expand=True)
+        self.view.bind("<Configure>", lambda e: self.render())
+        self.view.bind("<ButtonPress-1>", self._drag_start)
+        self.view.bind("<B1-Motion>", self._drag)
+        self.view.bind("<Double-Button-1>", lambda e: self.toggle_full())
+        self.view.bind("<MouseWheel>", self._wheel_view)
+        self.view.bind("<Button-4>", self._wheel_view)
+        self.view.bind("<Button-5>", self._wheel_view)
+
+        # 작은 사진 줄
+        self.strip_box = sbx = tk.Frame(f, bg=BG)
+        sbx.pack(fill="x", side="bottom")
+        tk.Frame(sbx, bg=LINE, height=1).pack(fill="x")
+        hd = tk.Frame(sbx, bg=BG, padx=8, pady=2)
+        hd.pack(fill="x")
+        self.lbl_count = tk.Label(hd, bg=BG, fg="#444", font=("Malgun Gothic", 9, "bold"))
+        self.lbl_count.pack(side="left")
+        tk.Label(hd, text="Ctrl+클릭: 여러 장 고르기 · Shift+클릭: 이어서 고르기", bg=BG, fg="#999",
+                 font=("Malgun Gothic", 8)).pack(side="left", padx=10)
+        for icon, txt, cmd in (("select_none", "선택 해제", self.select_none), ("select_all", "모두 선택", self.select_all)):
+            b = tk.Label(hd, image=self.icons.flat_icon(icon, "gray"), text=f" {txt}", compound="left", bg=BG,
+                         fg="#444", font=("Malgun Gothic", 8, "bold"), cursor="hand2")
+            b.pack(side="right", padx=4)
+            b.bind("<Button-1>", lambda e, c=cmd: c())
+        b = tk.Label(hd, image=self.icons.flat_icon("sort", "gray"), textvariable=self.v_sort, compound="left",
+                     bg=BG, fg="#444", font=("Malgun Gothic", 8, "bold"), cursor="hand2")
+        b.pack(side="right", padx=8)
+        b.bind("<Button-1>", lambda e: self.next_sort())
+        self.strip = tk.Canvas(sbx, bg="white", height=CELL_H + 4, highlightthickness=0)
+        self.strip.pack(fill="x")
+        self.strip_sb = ttk.Scrollbar(sbx, orient="horizontal", command=self.strip.xview)
+        self.strip_sb.pack(fill="x")
+        self.strip.configure(xscrollcommand=self.strip_sb.set)
+        self.strip.bind("<Button-1>", lambda e: self._strip_click(e, "one"))
+        self.strip.bind("<Control-Button-1>", lambda e: self._strip_click(e, "toggle"))
+        self.strip.bind("<Shift-Button-1>", lambda e: self._strip_click(e, "range"))
+        self.strip.bind("<MouseWheel>", lambda e: self.strip.xview_scroll(int(-e.delta / 40), "units"))
+        self.strip.bind("<Button-4>", lambda e: self.strip.xview_scroll(-3, "units"))
+        self.strip.bind("<Button-5>", lambda e: self.strip.xview_scroll(3, "units"))
+        self.strip.configure(xscrollincrement=20)
+        return f
+
+    # ---- 오른쪽: 기능 ----
+    def _build_right(self, pw):
+        f = tk.Frame(pw, bg=BG, padx=10, pady=6)
+        ttk.Label(f, text="건축사무소 기능", style="Head.TLabel").pack(anchor="w", pady=(0, 4))
+        self._row(f, "organize", "organize", "현장 사진 정리", "", self.dlg_organize, "orange", long=self.pop_organize)
+        self._row(f, "rename", "rename", "이름 일괄 바꾸기", "", self.dlg_rename, "orange", long=self.pop_rename)
+        self._row(f, "sheet", "sheet", "사진대지 만들기", "", self.dlg_sheet, "orange", long=self.pop_sheet)
+        tk.Frame(f, bg=LINE, height=1).pack(fill="x", pady=6)
+        ttk.Label(f, text="일반 기능", style="Head.TLabel").pack(anchor="w", pady=(0, 4))
+        self._row(f, "resize", "resize", "크기·형식 바꾸기", "", self.dlg_resize, long=self.pop_resize)
+        self._row(f, "map", "map", "찍은 위치 지도 보기", "사진의 GPS 위치를 카카오맵에서", self.open_map)
+        self._row(f, "pdfopen", "to_bpdf", "B급PDF로 보내기", "고른 사진을 PDF 한 묶음으로 만들어 열기",
+                  self.to_pdf)
+        tk.Frame(f, bg=LINE, height=1).pack(fill="x", pady=6)
+        ttk.Label(f, text="사진 정보", style="Head.TLabel").pack(anchor="w", pady=(0, 2))
+        self.info_box = tk.Frame(f, bg=BG)
+        self.info_box.pack(fill="x")
+        self._info_vals = {}
+        for key, icon in (("파일", "open_file"), ("크기", "resize"), ("촬영", "calendar"), ("카메라", "info"),
+                          ("위치", "map")):
+            r = tk.Frame(self.info_box, bg=BG)
+            r.pack(fill="x", pady=1)
+            tk.Label(r, image=self.icons.flat_icon(icon, "gray"), bg=BG).pack(side="left", anchor="n")
+            tk.Label(r, text=key, bg=BG, fg="#555", font=("Malgun Gothic", 8, "bold"), width=5, anchor="w").pack(
+                side="left", anchor="n", pady=2)
+            v = tk.StringVar(value="-")
+            tk.Label(r, textvariable=v, bg=BG, fg="#333", font=("Malgun Gothic", 8), anchor="w", justify="left",
+                     wraplength=170).pack(side="left", fill="x", anchor="n", pady=2)
+            self._info_vals[key] = v
+        return f
+
+    def _refresh_descs(self):
+        d = self._descs
+        if not d:
+            return
+        n = len(self.sel)
+        who = f"고른 {n}장" if n else "폴더 전체"
+        d["organize"].set(f"{self.v_group.get()} 폴더로 · {self.v_radius.get()}m 안은 한 현장\n대상: {who}")
+        d["rename"].set(f"{self.v_pattern.get()}\n대상: {who}")
+        d["sheet"].set(f"A4 {'가로' if self.v_land.get() else '세로'} · 한 쪽 {self.v_per.get()}장"
+                       f"{' · 촬영일' if self.v_sdate.get() else ''}\n대상: {who}")
+        ls = self.v_long.get()
+        d["resize"].set(f"긴 변 {ls}px" if ls else "크기 그대로")
+        d["resize"].set(d["resize"].get() + f" · {self.v_fmt.get()} · 대상: {who}")
+
+    # ------------------------------------------------------------ 키보드
+    def _keys(self):
+        b = self.bind
+        b("<Left>", lambda e: self._k(lambda: self.go(-1)))
+        b("<Right>", lambda e: self._k(lambda: self.go(1)))
+        b("<Prior>", lambda e: self._k(lambda: self.go(-1)))
+        b("<Next>", lambda e: self._k(lambda: self.go(1)))
+        b("<Home>", lambda e: self._k(lambda: self.show(0)))
+        b("<End>", lambda e: self._k(lambda: self.show(len(self.files) - 1)))
+        b("<plus>", lambda e: self._k(lambda: self.zoom_by(1.25)))
+        b("<equal>", lambda e: self._k(lambda: self.zoom_by(1.25)))
+        b("<minus>", lambda e: self._k(lambda: self.zoom_by(0.8)))
+        b("<Key-0>", lambda e: self._k(self.zoom_fit))
+        b("<Key-1>", lambda e: self._k(lambda: self.zoom_set(1.0)))
+        b("<F11>", lambda e: self.toggle_full())
+        b("<Escape>", lambda e: self.exit_full())
+        b("<Delete>", lambda e: self._k(self.delete_current))
+        b("<Control-a>", lambda e: self._k(self.select_all))
+        b("<Control-o>", lambda e: self.ask_folder())
+        b("<space>", lambda e: self._k(lambda: self._toggle_sel(self.cur)))
+
+    def _k(self, fn):
+        w = self.focus_get()
+        if isinstance(w, (tk.Entry, ttk.Entry)):
+            return None
+        fn()
+        return "break"
+
+    # ------------------------------------------------------------ 폴더·사진 열기
+    def ask_folder(self):
+        d = filedialog.askdirectory(title="사진 폴더 고르기", initialdir=str(self.folder or Path.home()))
+        if d:
+            self.load_folder(Path(d))
+
+    def ask_file(self):
+        exts = " ".join(f"*{e}" for e in sorted(P.IMAGE_EXTS))
+        f = filedialog.askopenfilename(title="사진 열기", initialdir=str(self.folder or Path.home()),
+                                       filetypes=[("사진", exts), ("모든 파일", "*.*")])
+        if f:
+            self.open_path(Path(f))
+
+    def open_path(self, p: Path):
+        if p.is_dir():
+            self.load_folder(p)
+        elif p.is_file():
+            self.load_folder(p.parent, select=p)
+        else:
+            self._msg("그 위치를 찾을 수 없습니다.")
+
+    def load_folder(self, folder: Path, select: Path | None = None):
+        self.folder = Path(folder)
+        self.v_path.set(str(self.folder))
+        self.cfg["folder"] = str(self.folder)
+        self.files = self._sorted(P.list_images(self.folder))
+        self._tree_reveal(self.folder)
+        self.sel = []
+        self._thumbs.clear()
+        self._gen += 1
+        self._draw_strip()
+        idx = 0
+        if select is not None:
+            try:
+                idx = [f.resolve() for f in self.files].index(select.resolve())
+            except ValueError:
+                idx = 0
+        if self.files:
+            self.show(idx)
+        else:
+            self.cur = -1
+            self.img = None
+            self._draw_empty()
+            self._show_info(None)
+        self._update_count()
+        self._start_thumbs()
+        self._msg(f"{self.folder}  ·  사진 {len(self.files)}장")
+
+    def _sorted(self, files):
+        mode = self.v_sort.get()
+        if mode == "촬영 순서":
+            return sorted(files, key=lambda f: self._info(f).when)
+        if mode == "새것 먼저":
+            return sorted(files, key=lambda f: self._info(f).when, reverse=True)
+        return files
+
+    def next_sort(self):
+        modes = ["이름", "촬영 순서", "새것 먼저"]
+        self.v_sort.set(modes[(modes.index(self.v_sort.get()) + 1) % len(modes)] if self.v_sort.get() in modes else "이름")
+        if self.folder:
+            keep = self.files[self.cur] if 0 <= self.cur < len(self.files) else None
+            self.load_folder(self.folder, select=keep)
+
+    def _info(self, f: Path) -> P.PhotoInfo:
+        i = self._info_cache.get(f)
+        if i is None:
+            i = self._info_cache[f] = P.read_info(f)
+        return i
+
+    # ------------------------------------------------------------ 큰 사진 보기
+    def show(self, idx: int):
+        if not self.files:
+            return
+        idx = max(0, min(idx, len(self.files) - 1))
+        self.cur = idx
+        f = self.files[idx]
+        try:
+            self.img = P.open_image(f)
+        except Exception as e:  # noqa: BLE001
+            self.img = None
+            self._draw_empty(f"이 사진을 열 수 없습니다\n{e}")
+        self.zoom = None
+        self.pan = [0.0, 0.0]
+        self.render()
+        self._show_info(f)
+        self._draw_strip_marks()
+        self._scroll_strip_to(idx)
+
+    def go(self, step: int):
+        if self.files:
+            n = len(self.files)
+            self.show((self.cur + step) % n)
+
+    def _fit_scale(self):
+        cw, ch = max(1, self.view.winfo_width()), max(1, self.view.winfo_height())
+        iw, ih = self.img.size
+        pad = 0 if self._full else 16
+        return min((cw - pad) / iw, (ch - pad) / ih, 1.0 if max(iw, ih) < 400 else 99)
+
+    def render(self):
+        v = self.view
+        v.delete("all")
+        if self.img is None:
+            if not self.files:
+                self._draw_empty()
+            return
+        cw, ch = v.winfo_width(), v.winfo_height()
+        if cw < 5 or ch < 5:
+            return
+        iw, ih = self.img.size
+        s = self.zoom if self.zoom else self._fit_scale()
+        dw, dh = iw * s, ih * s
+        # 위치: 화면보다 작으면 가운데, 크면 끌어서 움직인 만큼 (가장자리 넘지 않게)
+        x0 = (cw - dw) / 2 if dw <= cw else min(0, max(cw - dw, self.pan[0]))
+        y0 = (ch - dh) / 2 if dh <= ch else min(0, max(ch - dh, self.pan[1]))
+        self.pan = [x0, y0]
+        sx0, sy0 = max(0.0, -x0 / s), max(0.0, -y0 / s)
+        sx1, sy1 = min(iw, (cw - x0) / s), min(ih, (ch - y0) / s)
+        box = (int(sx0), int(sy0), int(min(iw, sx1 + 1)), int(min(ih, sy1 + 1)))
+        tw, th = max(1, round((box[2] - box[0]) * s)), max(1, round((box[3] - box[1]) * s))
+        crop = self.img.crop(box)
+        rs = Image.Resampling.LANCZOS if s < 1 else (Image.Resampling.NEAREST if s >= 3 else Image.Resampling.BILINEAR)
+        crop = crop.resize((tw, th), rs, reducing_gap=2.0 if s < 0.5 else None)
+        self._ph = ImageTk.PhotoImage(crop)
+        v.create_image(x0 + box[0] * s, y0 + box[1] * s, image=self._ph, anchor="nw")
+        v.configure(cursor="fleur" if dw > cw or dh > ch else "arrow")
+        self.lbl_zoom.configure(text=f"{iw}×{ih}  ·  {s * 100:.0f}%{' (화면 맞춤)' if not self.zoom else ''}")
+        f = self.files[self.cur]
+        self.lbl_name.configure(text=f"{f.name}    ({self.cur + 1} / {len(self.files)})")
+
+    def _draw_empty(self, text=None):
+        v = self.view
+        v.delete("all")
+        cw, ch = max(v.winfo_width(), 200), max(v.winfo_height(), 200)
+        v.create_image(cw / 2, ch / 2 - 30, image=self.icons.get("open_folder", "orange", "small"))
+        v.create_text(cw / 2, ch / 2 + 18, text=text or "왼쪽에서 폴더를 고르거나 [폴더 열기]를 누르세요\n"
+                      "사진 파일을 이 프로그램으로 열어도 됩니다", fill="#777", font=("Malgun Gothic", 10),
+                      justify="center")
+        self.lbl_name.configure(text="")
+        self.lbl_zoom.configure(text="")
+
+    def zoom_set(self, z: float, center=None):
+        if self.img is None:
+            return
+        old = self.zoom or self._fit_scale()
+        z = max(0.02, min(16.0, z))
+        cw, ch = self.view.winfo_width(), self.view.winfo_height()
+        cx, cy = center if center else (cw / 2, ch / 2)
+        # 가리키는 점이 그대로 있게
+        ix, iy = (cx - self.pan[0]) / old, (cy - self.pan[1]) / old
+        self.zoom = z
+        self.pan = [cx - ix * z, cy - iy * z]
+        self.render()
+
+    def zoom_by(self, k: float, center=None):
+        if self.img is not None:
+            self.zoom_set((self.zoom or self._fit_scale()) * k, center)
+
+    def zoom_fit(self):
+        self.zoom = None
+        self.render()
+
+    def _drag_start(self, e):
+        self.view.focus_set()
+        self._d0 = (e.x, e.y, self.pan[0], self.pan[1])
+
+    def _drag(self, e):
+        if self.img is None or not hasattr(self, "_d0"):
+            return
+        x, y, px, py = self._d0
+        self.pan = [px + e.x - x, py + e.y - y]
+        self.render()
+
+    def _wheel_view(self, e):
+        up = (getattr(e, "delta", 0) > 0) or getattr(e, "num", 0) == 4
+        if e.state & 0x0004:  # Ctrl + 휠 = 확대·축소
+            self.zoom_by(1.2 if up else 1 / 1.2, (e.x, e.y))
+        else:  # 휠 = 이전·다음 사진
+            self.go(-1 if up else 1)
+
+    # ------------------------------------------------------------ 작은 사진 줄
+    def _draw_strip(self):
+        s = self.strip
+        s.delete("all")
+        for i, f in enumerate(self.files):
+            x = i * CELL_W + 4
+            s.create_rectangle(x, 4, x + CELL_W - 8, CELL_H - 2, outline="#e3e5ea", fill="#f7f8fa", tags=(f"c{i}", "cell"))
+            nm = f.name if len(f.name) <= 16 else f.name[:7] + "…" + f.name[-8:]
+            s.create_text(x + (CELL_W - 8) / 2, CELL_H - 12, text=nm, fill="#555", font=("Malgun Gothic", 7),
+                          tags=(f"t{i}",))
+            if i in self._thumbs:
+                s.create_image(x + (CELL_W - 8) / 2, 8 + THUMB / 2, image=self._thumbs[i], tags=(f"i{i}",))
+        s.configure(scrollregion=(0, 0, max(1, len(self.files) * CELL_W + 4), CELL_H + 2))
+        self._draw_strip_marks()
+
+    def _draw_strip_marks(self):
+        s = self.strip
+        s.delete("mark")
+        for k, i in enumerate(self.sel):
+            x = i * CELL_W + 4
+            s.create_rectangle(x, 4, x + CELL_W - 8, CELL_H - 2, outline=ORANGE, width=3, tags=("mark",))
+            s.create_oval(x + 4, 7, x + 22, 25, fill=ORANGE, outline="white", tags=("mark",))
+            s.create_text(x + 13, 16, text=str(k + 1), fill="white", font=("Malgun Gothic", 7, "bold"), tags=("mark",))
+        if 0 <= self.cur < len(self.files):
+            x = self.cur * CELL_W + 4
+            s.create_rectangle(x - 1, 3, x + CELL_W - 7, CELL_H - 1, outline=ACCENT, width=2, tags=("mark",))
+        self._update_count()
+
+    def _scroll_strip_to(self, idx):
+        s = self.strip
+        total = max(1, len(self.files) * CELL_W + 4)
+        w = s.winfo_width()
+        a, b = s.xview()
+        x = idx * CELL_W
+        if x < a * total or x + CELL_W > b * total:
+            s.xview_moveto(max(0, (x - w / 2 + CELL_W / 2) / total))
+
+    def _strip_click(self, e, mode):
+        x = self.strip.canvasx(e.x)
+        i = int((x - 4) // CELL_W)
+        if not (0 <= i < len(self.files)):
+            return "break"
+        if mode == "toggle":
+            self._toggle_sel(i, redraw=False)
+        elif mode == "range":
+            a = self.sel[-1] if self.sel else self.cur
+            lo, hi = sorted((a, i))
+            for k in range(lo, hi + 1):
+                if k not in self.sel:
+                    self.sel.append(k)
+        if i != self.cur:
+            self.show(i)
+        else:
+            self._draw_strip_marks()
+        self._refresh_descs()
+        return "break"
+
+    def _toggle_sel(self, i, redraw=True):
+        if not (0 <= i < len(self.files)):
+            return
+        if i in self.sel:
+            self.sel.remove(i)
+        else:
+            self.sel.append(i)
+        if redraw:
+            self._draw_strip_marks()
+        self._refresh_descs()
+
+    def select_all(self):
+        self.sel = list(range(len(self.files)))
+        self._draw_strip_marks()
+        self._refresh_descs()
+
+    def select_none(self):
+        self.sel = []
+        self._draw_strip_marks()
+        self._refresh_descs()
+
+    def _update_count(self):
+        n, k = len(self.files), len(self.sel)
+        self.lbl_count.configure(text=f"사진 {n}장" + (f"  ·  고른 사진 {k}장" if k else ""))
+
+    def _start_thumbs(self):
+        gen, files = self._gen, list(self.files)
+
+        def run():
+            for i, f in enumerate(files):
+                if gen != self._gen:
+                    return
+                try:
+                    im = P.thumbnail(f, THUMB)
+                except Exception:  # noqa: BLE001
+                    im = None
+                self.q.put(("thumb", gen, i, im))
+        threading.Thread(target=run, daemon=True).start()
+
+    def targets(self) -> list[Path]:
+        """고른 사진(고른 순서) — 없으면 폴더 전체."""
+        if self.sel:
+            return [self.files[i] for i in self.sel if 0 <= i < len(self.files)]
+        return list(self.files)
+
+    def _need_files(self) -> list[Path] | None:
+        t = self.targets()
+        if not t:
+            messagebox.showinfo(APP_NAME, "먼저 사진이 있는 폴더를 여세요.", parent=self)
+            return None
+        return t
+
+    # ------------------------------------------------------------ 사진 정보
+    def _show_info(self, f: Path | None):
+        v = self._info_vals
+        if f is None:
+            for x in v.values():
+                x.set("-")
+            return
+        i = self._info(f)
+        v["파일"].set(f"{f.name}\n{human_size(i.size)}")
+        v["크기"].set(f"{i.width} × {i.height} px" if i.width else "-")
+        v["촬영"].set(i.taken.strftime("%Y.%m.%d  %H:%M") if i.taken else "기록 없음 (파일 날짜 " + i.when.strftime("%Y.%m.%d") + ")")
+        v["카메라"].set(i.camera or "-")
+        v["위치"].set(f"{i.lat:.5f}, {i.lon:.5f}" if i.has_gps else "기록 없음")
+
+    def open_map(self):
+        if not (0 <= self.cur < len(self.files)):
+            return
+        i = self._info(self.files[self.cur])
+        if not i.has_gps:
+            messagebox.showinfo(APP_NAME, "이 사진에는 찍은 위치(GPS)가 없습니다.\n"
+                                "휴대폰 카메라 설정에서 '위치 태그'를 켜면 다음부터 기록됩니다.", parent=self)
+            return
+        webbrowser.open(f"https://map.kakao.com/link/map/{i.path.stem},{i.lat:.6f},{i.lon:.6f}")
+
+    # ------------------------------------------------------------ 회전·삭제·전체 화면
+    def rotate(self, clockwise: bool):
+        if not (0 <= self.cur < len(self.files)):
+            return
+        f = self.files[self.cur]
+        try:
+            P.rotate_file(f, clockwise)
+        except Exception as e:  # noqa: BLE001
+            messagebox.showerror(APP_NAME, f"돌리지 못했습니다.\n{e}", parent=self)
+            return
+        self._info_cache.pop(f, None)
+        self._thumbs.pop(self.cur, None)
+        try:
+            th = P.thumbnail(f, THUMB)
+            self._thumbs[self.cur] = ImageTk.PhotoImage(th)
+        except Exception:  # noqa: BLE001
+            pass
+        self._draw_strip()
+        self.show(self.cur)
+        self._msg(f"{f.name} 을(를) {'오른쪽' if clockwise else '왼쪽'}으로 돌려 저장했습니다.")
+
+    def delete_current(self):
+        if not (0 <= self.cur < len(self.files)):
+            return
+        f = self.files[self.cur]
+        if not messagebox.askyesno(APP_NAME, f"{f.name}\n\n이 사진을 휴지통으로 보낼까요?", parent=self):
+            return
+        try:
+            P.recycle([f])
+        except Exception as e:  # noqa: BLE001
+            messagebox.showerror(APP_NAME, str(e), parent=self)
+            return
+        keep = self.cur
+        self.load_folder(self.folder)
+        if self.files:
+            self.show(min(keep, len(self.files) - 1))
+        self._msg(f"{f.name} 을(를) 휴지통으로 보냈습니다.")
+
+    def toggle_full(self):
+        if self._full:
+            self.exit_full()
+            return
+        self._full = True
+        for w in (self.bar, self.bar_line, self.status, self.title_bar, self.strip_box):
+            w.pack_forget()
+        self.pw.forget(self.left)
+        self.pw.forget(self.right)
+        self.view.configure(bg="black")
+        self.attributes("-fullscreen", True)
+        self.after(50, self.render)
+
+    def exit_full(self):
+        if self._slide:
+            self.after_cancel(self._slide)
+            self._slide = None
+        if not self._full:
+            return
+        self._full = False
+        self.attributes("-fullscreen", False)
+        self.view.configure(bg=VIEW_BG)
+        self.pw.pack_forget()
+        self.bar.pack(fill="x")
+        self.bar_line.pack(fill="x")
+        self.status.pack(fill="x", side="bottom")
+        self.pw.pack(fill="both", expand=True)
+        self.pw.forget(self.mid)
+        self.pw.add(self.left, minsize=170, width=240)
+        self.pw.add(self.mid, minsize=420, stretch="always")
+        self.pw.add(self.right, minsize=230, width=262)
+        self.title_bar.pack(fill="x", before=self.view)
+        self.strip_box.pack(fill="x", side="bottom")
+        self.after(50, self.render)
+
+    def slideshow(self):
+        if not self.files:
+            return
+        if not self._full:
+            self.toggle_full()
+
+        def tick():
+            self.go(1)
+            self._slide = self.after(self.v_slide.get() * 1000, tick)
+        self._slide = self.after(self.v_slide.get() * 1000, tick)
+        self._msg("슬라이드쇼: Esc 를 누르면 멈춥니다")
+
+    # ------------------------------------------------------------ 길게 누르면 나오는 설정 창
+    def _popup(self, btn, title):
+        old = getattr(self, "_settings_pop", None)
+        if old is not None and old.winfo_exists():
+            old.destroy()
+        pop = tk.Toplevel(self)
+        self._settings_pop = pop
+        pop.wm_overrideredirect(True)
+        pop.configure(bg=LINE)
+        body = tk.Frame(pop, bg="white", padx=12, pady=10)
+        body.pack(padx=1, pady=1)
+        tk.Label(body, text=title, bg="white", fg=ACCENT, font=("Malgun Gothic", 9, "bold")).pack(anchor="w")
+
+        def close(_e=None):
+            if pop.winfo_exists():
+                pop.grab_release()
+                pop.destroy()
+            self._settings_pop = None
+
+        def place():
+            tk.Label(body, text="창 밖을 누르면 닫힙니다", bg="white", fg="#999",
+                     font=("Malgun Gothic", 7)).pack(anchor="e", pady=(8, 0))
+            pop.update_idletasks()
+            pw_, ph = pop.winfo_reqwidth(), pop.winfo_reqheight()
+            bx, by = btn.winfo_rootx(), btn.winfo_rooty()
+            if by - self.winfo_rooty() < 90:
+                x, y = bx - 10, by + btn.winfo_height() + 4
+            else:
+                x, y = bx - pw_ - 10, by - 10
+                if x < self.winfo_rootx():
+                    x = bx + btn.winfo_width() + 10
+            y = max(self.winfo_rooty(), min(y, self.winfo_rooty() + self.winfo_height() - ph))
+            pop.geometry(f"+{x}+{y}")
+
+            def outside(e):
+                px, py = pop.winfo_rootx(), pop.winfo_rooty()
+                if not (px <= e.x_root < px + pop.winfo_width() and py <= e.y_root < py + pop.winfo_height()):
+                    close()
+            pop.bind("<ButtonPress-1>", outside, add="+")
+            pop.bind("<Escape>", close)
+            pop.after(10, lambda: (pop.grab_set(), pop.focus_set()) if pop.winfo_exists() else None)
+        return pop, body, close, place
+
+    @staticmethod
+    def _sub(body, text):
+        tk.Label(body, text=text, bg="white", fg="#555", font=("Malgun Gothic", 8)).pack(anchor="w", pady=(8, 2))
+
+    @staticmethod
+    def _choices(body, var, values, width=6, cols=4, labels=None, bg="white"):
+        f = tk.Frame(body, bg=bg)
+        f.pack(anchor="w")
+        for i, v in enumerate(values):
+            tk.Radiobutton(f, text=str(labels[i] if labels else v), value=v, variable=var, indicatoron=False,
+                           width=width, font=("Malgun Gothic", 8), bg="#f0f1f4", selectcolor="#ffd9bf",
+                           relief="flat", offrelief="flat", bd=1, padx=2, pady=2, cursor="hand2"
+                           ).grid(row=i // cols, column=i % cols, padx=1, pady=1, sticky="ew")
+        return f
+
+    def pop_sheet(self, btn):
+        pop, body, close, place = self._popup(btn, "사진대지 설정")
+        self._sub(body, "한 쪽에 넣을 사진 수")
+        self._choices(body, self.v_per, SHEET_PER, width=5, cols=6, labels=[f"{n}장" for n in SHEET_PER])
+        self._sub(body, "용지")
+        self._choices(body, self.v_land, (False, True), width=9, labels=["A4 세로", "A4 가로"])
+        self._sub(body, "설명 줄")
+        tk.Checkbutton(body, text="촬영일 넣기", variable=self.v_sdate, bg="white", activebackground="white",
+                       font=("Malgun Gothic", 9)).pack(anchor="w")
+        place()
+
+    def pop_resize(self, btn):
+        pop, body, close, place = self._popup(btn, "크기·형식 설정")
+        self._sub(body, "긴 변 (px)")
+        self._choices(body, self.v_long, LONG_SIDES, width=6, cols=4,
+                      labels=["그대로" if n == 0 else n for n in LONG_SIDES])
+        self._sub(body, "저장 형식")
+        self._choices(body, self.v_fmt, FORMATS, width=8, cols=3)
+        place()
+
+    def pop_organize(self, btn):
+        pop, body, close, place = self._popup(btn, "현장 사진 정리 설정")
+        self._sub(body, "폴더 나누는 방법")
+        self._choices(body, self.v_group, GROUP_MODES, width=9, cols=3)
+        self._sub(body, "이 거리 안에서 찍은 사진은 한 현장")
+        self._choices(body, self.v_radius, RADII, width=6, cols=5, labels=[f"{r}m" for r in RADII])
+        place()
+
+    def pop_rename(self, btn):
+        pop, body, close, place = self._popup(btn, "이름 형식")
+        self._choices(body, self.v_pattern, PATTERNS, width=20, cols=1)
+        place()
+
+    def pop_slide(self, btn):
+        pop, body, close, place = self._popup(btn, "슬라이드쇼")
+        self._sub(body, "넘기는 간격")
+        self._choices(body, self.v_slide, SLIDE_SECS, width=5, cols=4, labels=[f"{s}초" for s in SLIDE_SECS])
+        place()
+
+    # ------------------------------------------------------------ 기능 창 공통
+    def _dialog(self, title, w=620, h=560):
+        d = tk.Toplevel(self)
+        d.title(title)
+        d.configure(bg=BG)
+        d.transient(self)
+        k = max(1.0, self.winfo_fpixels("1i") / 96)
+        d.geometry(f"{int(w * k)}x{int(h * k)}+{self.winfo_rootx() + 80}+{self.winfo_rooty() + 60}")
+        try:
+            d.iconbitmap(str(P.resource_dir() / "app.ico"))
+        except Exception:  # noqa: BLE001
+            pass
+        d.bind("<Escape>", lambda e: d.destroy())
+        body = tk.Frame(d, bg=BG, padx=14, pady=10)
+        body.pack(fill="both", expand=True)
+        foot = tk.Frame(d, bg=BG, padx=14, pady=10)
+        foot.pack(fill="x", side="bottom", before=body)
+        d.after(20, d.grab_set)
+        return d, body, foot
+
+    def _field(self, parent, label, var, width=30):
+        r = tk.Frame(parent, bg=BG)
+        r.pack(fill="x", pady=3)
+        tk.Label(r, text=label, bg=BG, fg="#333", font=("Malgun Gothic", 9, "bold"), width=10, anchor="w").pack(side="left")
+        e = ttk.Entry(r, textvariable=var, width=width, font=("Malgun Gothic", 10))
+        e.pack(side="left", fill="x", expand=True)
+        return e
+
+    def _label_row(self, parent, label):
+        r = tk.Frame(parent, bg=BG)
+        r.pack(fill="x", pady=3)
+        tk.Label(r, text=label, bg=BG, fg="#333", font=("Malgun Gothic", 9, "bold"), width=10, anchor="w").pack(side="left")
+        return r
+
+    def _folder_row(self, parent, label, var):
+        r = self._label_row(parent, label)
+        ttk.Entry(r, textvariable=var, font=("Malgun Gothic", 9)).pack(side="left", fill="x", expand=True)
+
+        def pick():
+            d = filedialog.askdirectory(initialdir=var.get() or str(self.folder or Path.home()), parent=parent)
+            if d:
+                var.set(d)
+        ttk.Button(r, text="바꾸기", command=pick).pack(side="left", padx=(4, 0))
+
+    @staticmethod
+    def _btn(parent, text, cmd, primary=False):
+        b = tk.Button(parent, text=text, command=cmd, font=("Malgun Gothic", 10, "bold" if primary else "normal"),
+                      bg=ORANGE if primary else "#e7e9ee", fg="white" if primary else "#333",
+                      activebackground="#ff9150" if primary else "#dcdfe5", relief="flat", padx=16, pady=5,
+                      cursor="hand2", bd=0)
+        b.pack(side="right", padx=4)
+        return b
+
+    def _run_bg(self, work, done, busy_text):
+        """오래 걸리는 일을 뒤에서 하고, 끝나면 done(결과) 실행."""
+        self._msg(busy_text)
+        self.configure(cursor="watch")
+
+        def run():
+            try:
+                r = work(lambda a, b: self.q.put(("status", f"{busy_text} {a}/{b}")))
+                self.q.put(("call", lambda: done(r)))
+            except Exception as e:  # noqa: BLE001
+                tb = traceback.format_exc()
+                self.q.put(("call", lambda: self._bg_error(e, tb)))
+        threading.Thread(target=run, daemon=True).start()
+
+    def _bg_error(self, e, tb):
+        self.configure(cursor="")
+        self._log_error(tb)
+        messagebox.showerror(APP_NAME, f"작업 중 문제가 생겼습니다.\n\n{e}", parent=self)
+
+    # ------------------------------------------------------------ 1. 현장 사진 정리
+    def dlg_organize(self):
+        files = self._need_files()
+        if not files:
+            return
+        infos = [self._info(f) for f in files]
+        d, body, foot = self._dialog("현장 사진 정리 - 찍은 위치·날짜로 폴더 나누기", 660, 600)
+        tk.Label(body, text=f"대상 사진 {len(files)}장  ·  GPS 있음 {sum(i.has_gps for i in infos)}장",
+                 bg=BG, fg="#444", font=("Malgun Gothic", 9, "bold")).pack(anchor="w")
+        r = self._label_row(body, "나누는 방법")
+        self._choices(r, self.v_group, GROUP_MODES, width=10, cols=3, bg=BG).pack(side="left")
+        r = self._label_row(body, "한 현장 거리")
+        self._choices(r, self.v_radius, RADII, width=6, cols=5, labels=[f"{x}m" for x in RADII], bg=BG).pack(side="left")
+        tk.Label(body, text="현장 이름을 고쳐 쓰세요. 같은 이름을 쓰면 한 폴더로 합쳐집니다.", bg=BG, fg="#888",
+                 font=("Malgun Gothic", 8)).pack(anchor="w", pady=(8, 2))
+        box = tk.Frame(body, bg="white", highlightthickness=1, highlightbackground="#d5d8de")
+        box.pack(fill="both", expand=True)
+        site_vars: list[tuple[P.Site, tk.StringVar]] = []
+
+        def fill(*_a):
+            for w in box.winfo_children():
+                w.destroy()
+            site_vars.clear()
+            sites = P.group_sites(infos, self.v_radius.get())
+            hdr = tk.Frame(box, bg="#f0f1f4")
+            hdr.pack(fill="x")
+            for t, wd in (("현장 이름", 22), ("사진", 6), ("찍은 날짜", 24), ("", 8)):
+                tk.Label(hdr, text=t, bg="#f0f1f4", fg="#555", font=("Malgun Gothic", 8, "bold"), width=wd,
+                         anchor="w").pack(side="left", padx=2)
+            for s in sites:
+                row = tk.Frame(box, bg="white")
+                row.pack(fill="x", pady=1)
+                v = tk.StringVar(value=s.name)
+                ttk.Entry(row, textvariable=v, width=22, font=("Malgun Gothic", 9)).pack(side="left", padx=2)
+                tk.Label(row, text=f"{len(s.photos)}장", bg="white", width=6, anchor="w",
+                         font=("Malgun Gothic", 9)).pack(side="left", padx=2)
+                tk.Label(row, text=s.dates, bg="white", width=24, anchor="w", font=("Malgun Gothic", 9)).pack(
+                    side="left", padx=2)
+                if s.lat is not None:
+                    lk = tk.Label(row, text="지도", fg=ACCENT, bg="white", cursor="hand2",
+                                  font=("Malgun Gothic", 9, "underline"))
+                    lk.pack(side="left", padx=2)
+                    lk.bind("<Button-1>", lambda e, s=s: webbrowser.open(
+                        f"https://map.kakao.com/link/map/현장,{s.lat:.6f},{s.lon:.6f}"))
+                site_vars.append((s, v))
+        self.v_radius.trace_add("write", fill)
+        fill()
+        dest = tk.StringVar(value=str((self.folder or Path.home()) / "현장별 정리"))
+        self._folder_row(body, "저장 위치", dest)
+        r = self._label_row(body, "원본")
+        self._choices(r, self.v_move, (False, True), width=12, cols=2,
+                      labels=["복사 (원본 그대로)", "이동 (원본 옮김)"], bg=BG).pack(side="left")
+
+        def go():
+            for s, v in site_vars:
+                s.name = v.get().strip() or s.name
+            mode = self.v_group.get()
+            by_site, by_date = mode != "날짜만", mode != "현장만"
+            sites = [s for s, _ in site_vars]
+            move = self.v_move.get()
+            if move and not messagebox.askyesno(APP_NAME, "원본 사진을 새 폴더로 옮깁니다. 계속할까요?", parent=d):
+                return
+            out = Path(dest.get())
+            d.destroy()
+
+            def done(n):
+                self.configure(cursor="")
+                self._msg(f"{n}장을 {out} 에 정리했습니다.")
+                if move and self.folder:
+                    self.load_folder(self.folder)
+                if messagebox.askyesno(APP_NAME, f"{n}장을 정리했습니다.\n\n{out}\n\n정리한 폴더를 열까요?", parent=self):
+                    self.load_folder(out)
+            self._run_bg(lambda prog: P.organize(sites, out, by_site, by_date, move, prog), done, "정리하는 중…")
+        self._btn(foot, "정리하기", go, primary=True)
+        self._btn(foot, "닫기", d.destroy)
+
+    # ------------------------------------------------------------ 2. 이름 일괄 바꾸기
+    def dlg_rename(self):
+        files = self._need_files()
+        if not files:
+            return
+        infos = [self._info(f) for f in files]
+        d, body, foot = self._dialog("이름 일괄 바꾸기", 640, 560)
+        if not self.v_site.get() and self.folder:
+            self.v_site.set(self.folder.name)
+        self._field(body, "현장 이름", self.v_site)
+        r = self._label_row(body, "이름 형식")
+        cb = ttk.Combobox(r, textvariable=self.v_pattern, values=PATTERNS, font=("Malgun Gothic", 10))
+        cb.pack(side="left", fill="x", expand=True)
+        tk.Label(body, text=f"넣을 수 있는 말: {P.RENAME_TOKENS}", bg=BG, fg="#888",
+                 font=("Malgun Gothic", 8)).pack(anchor="w")
+        v_start, v_dig, v_time = tk.IntVar(value=1), tk.IntVar(value=3), tk.BooleanVar(value=True)
+        r = self._label_row(body, "번호")
+        tk.Label(r, text="시작", bg=BG, font=("Malgun Gothic", 9)).pack(side="left")
+        ttk.Spinbox(r, from_=0, to=99999, textvariable=v_start, width=6).pack(side="left", padx=(2, 10))
+        tk.Label(r, text="자릿수", bg=BG, font=("Malgun Gothic", 9)).pack(side="left")
+        ttk.Spinbox(r, from_=1, to=6, textvariable=v_dig, width=4).pack(side="left", padx=(2, 10))
+        tk.Checkbutton(r, text="찍은 순서대로 번호", variable=v_time, bg=BG, activebackground=BG,
+                       font=("Malgun Gothic", 9)).pack(side="left")
+        tk.Label(body, text="미리보기", bg=BG, fg="#555", font=("Malgun Gothic", 9, "bold")).pack(anchor="w", pady=(8, 2))
+        lb = tk.Listbox(body, font=("Malgun Gothic", 9), activestyle="none", highlightthickness=1,
+                        highlightbackground="#d5d8de", relief="flat")
+        lb.pack(fill="both", expand=True)
+        plan: list = []
+
+        def refresh(*_a):
+            nonlocal plan
+            try:
+                plan = P.plan_rename(infos, self.v_pattern.get(), self.v_site.get().strip(), int(v_start.get()),
+                                     int(v_dig.get()), bool(v_time.get()))
+            except (tk.TclError, ValueError):
+                return
+            lb.delete(0, "end")
+            for a, b in plan[:300]:
+                lb.insert("end", f"{a.name}   →   {b.name}")
+            if len(plan) > 300:
+                lb.insert("end", f"… 외 {len(plan) - 300}장")
+        for v in (self.v_pattern, self.v_site, v_start, v_dig, v_time):
+            v.trace_add("write", refresh)
+        refresh()
+
+        def go():
+            if not plan:
+                return
+            if not messagebox.askyesno(APP_NAME, f"{len(plan)}장의 이름을 바꿉니다. 계속할까요?", parent=d):
+                return
+            try:
+                n = P.apply_rename(plan)
+            except Exception as e:  # noqa: BLE001
+                messagebox.showerror(APP_NAME, f"이름을 바꾸지 못했습니다.\n{e}", parent=d)
+                return
+            d.destroy()
+            self._info_cache.clear()
+            cur_new = None
+            if 0 <= self.cur < len(self.files):
+                cur_new = dict(plan).get(self.files[self.cur])
+            self.load_folder(self.folder, select=cur_new)
+            self._msg(f"{n}장의 이름을 바꿨습니다.")
+        self._btn(foot, "이름 바꾸기", go, primary=True)
+        self._btn(foot, "닫기", d.destroy)
+
+    # ------------------------------------------------------------ 3. 사진대지 만들기
+    def dlg_sheet(self):
+        files = self._need_files()
+        if not files:
+            return
+        d, body, foot = self._dialog("사진대지 만들기", 720, 640)
+        v_title = tk.StringVar(value=self.cfg.get("sheet_title", "사 진 대 지"))
+        self._field(body, "제목", v_title)
+        self._field(body, "공사명", self.v_project)
+        r = self._label_row(body, "한 쪽 사진")
+        self._choices(r, self.v_per, SHEET_PER, width=5, cols=6, labels=[f"{n}장" for n in SHEET_PER], bg=BG).pack(side="left")
+        r = self._label_row(body, "용지")
+        self._choices(r, self.v_land, (False, True), width=9, cols=2, labels=["A4 세로", "A4 가로"], bg=BG).pack(side="left")
+        tk.Checkbutton(r, text="촬영일 넣기", variable=self.v_sdate, bg=BG, activebackground=BG,
+                       font=("Malgun Gothic", 9)).pack(side="left", padx=12)
+        r = self._label_row(body, "같은 설명")
+        v_all = tk.StringVar()
+        ttk.Entry(r, textvariable=v_all, font=("Malgun Gothic", 9)).pack(side="left", fill="x", expand=True)
+        all_row = r
+        tk.Label(body, text="사진마다 설명을 쓰세요 (예: 1층 기초 배근 상태). 순서는 고른 순서입니다.",
+                 bg=BG, fg="#888", font=("Malgun Gothic", 8)).pack(anchor="w", pady=(6, 2))
+        holder = tk.Frame(body, bg="white", highlightthickness=1, highlightbackground="#d5d8de")
+        holder.pack(fill="both", expand=True)
+        cv = tk.Canvas(holder, bg="white", highlightthickness=0)
+        sb = ttk.Scrollbar(holder, orient="vertical", command=cv.yview)
+        cv.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        cv.pack(side="left", fill="both", expand=True)
+        inner = tk.Frame(cv, bg="white")
+        win = cv.create_window(0, 0, window=inner, anchor="nw")
+        inner.bind("<Configure>", lambda e: cv.configure(scrollregion=cv.bbox("all")))
+        cv.bind("<Configure>", lambda e: cv.itemconfigure(win, width=e.width))
+        cv.bind_all("<MouseWheel>", lambda e: cv.yview_scroll(int(-e.delta / 120), "units") if cv.winfo_exists() else None)
+        rows: list[tuple[Path, tk.StringVar, tk.StringVar]] = []
+        thumbs = []
+        for k, f in enumerate(files):
+            row = tk.Frame(inner, bg="white")
+            row.pack(fill="x", pady=1, padx=4)
+            tk.Label(row, text=f"No.{k + 1}", bg="white", fg="#555", width=6, font=("Malgun Gothic", 9)).pack(side="left")
+            i = self.files.index(f) if f in self.files else -1
+            if i in self._thumbs:
+                try:
+                    t = P.thumbnail(f, 40)
+                    ph = ImageTk.PhotoImage(t)
+                    thumbs.append(ph)
+                    tk.Label(row, image=ph, bg="white", width=44).pack(side="left")
+                except Exception:  # noqa: BLE001
+                    pass
+            vc = tk.StringVar()
+            ttk.Entry(row, textvariable=vc, font=("Malgun Gothic", 9)).pack(side="left", fill="x", expand=True, padx=4)
+            vd = tk.StringVar(value=self._info(f).when.strftime("%Y.%m.%d"))
+            ttk.Entry(row, textvariable=vd, width=11, font=("Malgun Gothic", 9)).pack(side="left", padx=2)
+            rows.append((f, vc, vd))
+        d._thumbs = thumbs
+
+        def put_all():
+            for _f, vc, _d in rows:
+                vc.set(v_all.get())
+        ttk.Button(all_row, text="모든 사진에 넣기", command=put_all).pack(side="left", padx=(4, 0))
+
+        def go():
+            items = [P.SheetItem(f, vc.get().strip(), vd.get().strip()) for f, vc, vd in rows]
+            proj = self.v_project.get().strip()
+            name = f"사진대지_{proj or (self.folder.name if self.folder else '')}.pdf".replace("_.pdf", ".pdf")
+            out = filedialog.asksaveasfilename(parent=d, title="사진대지 저장", defaultextension=".pdf",
+                                               initialdir=str(self.folder or Path.home()),
+                                               initialfile=P.safe_name(name), filetypes=[("PDF", "*.pdf")])
+            if not out:
+                return
+            self.cfg["sheet_title"] = v_title.get()
+            title, per, land, sd = v_title.get(), self.v_per.get(), self.v_land.get(), self.v_sdate.get()
+            d.destroy()
+
+            def done(pages):
+                self.configure(cursor="")
+                self._msg(f"사진대지 {pages}쪽을 만들었습니다: {out}")
+                if messagebox.askyesno(APP_NAME, f"사진대지 {pages}쪽을 만들었습니다.\n\n{out}\n\n지금 열어 볼까요?",
+                                       parent=self):
+                    self._open_file(out)
+            self._run_bg(lambda prog: P.make_photo_sheet(items, Path(out), title, proj, per, land, sd, progress=prog),
+                         done, "사진대지 만드는 중…")
+        self._btn(foot, "PDF 만들기", go, primary=True)
+        self._btn(foot, "닫기", d.destroy)
+
+    # ------------------------------------------------------------ 크기·형식 바꾸기
+    def dlg_resize(self):
+        files = self._need_files()
+        if not files:
+            return
+        d, body, foot = self._dialog("크기·형식 바꾸기", 600, 360)
+        tk.Label(body, text=f"대상 사진 {len(files)}장  ·  원본은 그대로 두고 새 폴더에 저장합니다", bg=BG, fg="#444",
+                 font=("Malgun Gothic", 9, "bold")).pack(anchor="w", pady=(0, 6))
+        r = self._label_row(body, "긴 변 (px)")
+        self._choices(r, self.v_long, LONG_SIDES, width=6, cols=7,
+                      labels=["그대로" if n == 0 else n for n in LONG_SIDES], bg=BG).pack(side="left")
+        r = self._label_row(body, "형식")
+        self._choices(r, self.v_fmt, FORMATS, width=8, cols=3, bg=BG).pack(side="left")
+        r = self._label_row(body, "JPG 품질")
+        ttk.Scale(r, from_=50, to=100, variable=self.v_quality, orient="horizontal", length=220).pack(side="left")
+        ql = tk.Label(r, bg=BG, font=("Malgun Gothic", 9))
+        ql.pack(side="left", padx=6)
+        self.v_quality.trace_add("write", lambda *a: ql.configure(text=str(int(self.v_quality.get()))))
+        ql.configure(text=str(int(self.v_quality.get())))
+        dest = tk.StringVar(value=str((self.folder or Path.home()) / "크기변경"))
+        self._folder_row(body, "저장 위치", dest)
+        tk.Label(body, text="촬영 날짜·위치 정보는 그대로 남습니다. 보고서·카톡 전송용은 1920 또는 1280을 권합니다.",
+                 bg=BG, fg="#888", font=("Malgun Gothic", 8)).pack(anchor="w", pady=(8, 0))
+
+        def go():
+            out, ls, fmt, q = Path(dest.get()), self.v_long.get(), self.v_fmt.get(), int(self.v_quality.get())
+            d.destroy()
+
+            def done(res):
+                self.configure(cursor="")
+                self._msg(f"{len(res)}장을 {out} 에 저장했습니다.")
+                if messagebox.askyesno(APP_NAME, f"{len(res)}장을 저장했습니다.\n\n{out}\n\n그 폴더를 열까요?", parent=self):
+                    self.load_folder(out)
+            self._run_bg(lambda prog: P.resize_batch(files, out, ls, fmt, q, prog), done, "크기 바꾸는 중…")
+        self._btn(foot, "바꾸기", go, primary=True)
+        self._btn(foot, "닫기", d.destroy)
+
+    # ------------------------------------------------------------ B급PDF로 보내기
+    def to_pdf(self):
+        files = self._need_files()
+        if not files:
+            return
+        out = filedialog.asksaveasfilename(parent=self, title="PDF로 저장", defaultextension=".pdf",
+                                           initialdir=str(self.folder or Path.home()),
+                                           initialfile=f"{self.folder.name if self.folder else '사진'}.pdf",
+                                           filetypes=[("PDF", "*.pdf")])
+        if not out:
+            return
+        items = [P.SheetItem(f) for f in files]
+
+        def work(prog):
+            ims = []
+            for i, it in enumerate(items):
+                im = P.open_image(it.path).convert("RGB")
+                im.thumbnail((3000, 3000))
+                ims.append(im)
+                prog(i + 1, len(items))
+            ims[0].save(out, "PDF", save_all=True, append_images=ims[1:], resolution=200)
+            return len(ims)
+
+        def done(n):
+            self.configure(cursor="")
+            self._msg(f"사진 {n}장을 PDF로 묶었습니다: {out}")
+            self._open_file(out)
+        self._run_bg(work, done, "PDF로 묶는 중…")
+
+    def _open_file(self, path):
+        """B급PDF가 깔려 있으면 그것으로, 아니면 기본 프로그램으로 연다."""
+        exe = self._bpdf_exe()
+        try:
+            if exe:
+                import subprocess
+                subprocess.Popen([exe, str(path)])
+            elif os.name == "nt":
+                os.startfile(str(path))  # noqa: S606
+            else:
+                webbrowser.open(Path(path).as_uri())
+        except Exception as e:  # noqa: BLE001
+            messagebox.showerror(APP_NAME, f"파일을 열지 못했습니다.\n{e}", parent=self)
+
+    @staticmethod
+    def _bpdf_exe() -> str | None:
+        if os.name != "nt":
+            return None
+        try:
+            import winreg
+            for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+                for sub in (r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+                            r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"):
+                    try:
+                        with winreg.OpenKey(root, sub) as k:
+                            for i in range(winreg.QueryInfoKey(k)[0]):
+                                name = winreg.EnumKey(k, i)
+                                with winreg.OpenKey(k, name) as kk:
+                                    try:
+                                        dn = winreg.QueryValueEx(kk, "DisplayName")[0]
+                                    except OSError:
+                                        continue
+                                    if "B급PDF" in dn or "PDF이미지변환기" in dn or "PDF-Image" in dn:
+                                        loc = winreg.QueryValueEx(kk, "InstallLocation")[0]
+                                        exe = Path(loc) / "PDF이미지변환기.exe"
+                                        if exe.exists():
+                                            return str(exe)
+                    except OSError:
+                        continue
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+
+    # ------------------------------------------------------------ 기타
+    def _msg(self, text):
+        self.status.configure(text=text)
+
+    def _log_error(self, tb):
+        try:
+            with open(P.app_data_dir() / "오류기록.txt", "a", encoding="utf-8") as f:
+                f.write(tb + "\n")
+        except Exception:  # noqa: BLE001
+            pass
+
+    def report_callback_exception(self, exc, val, tb):
+        text = "".join(traceback.format_exception(exc, val, tb))
+        self._log_error(text)
+        try:
+            messagebox.showerror(APP_NAME, f"문제가 생겼습니다.\n\n{val}\n\n(오류기록.txt에 남겼습니다)", parent=self)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _close(self):
+        self.cfg.update(sheet_per=self.v_per.get(), sheet_land=bool(self.v_land.get()), sheet_date=bool(self.v_sdate.get()),
+                        project=self.v_project.get(), long=self.v_long.get(), fmt=self.v_fmt.get(),
+                        quality=int(self.v_quality.get()), radius=self.v_radius.get(), group=self.v_group.get(),
+                        pattern=self.v_pattern.get(), site=self.v_site.get(), slide=self.v_slide.get(),
+                        sort=self.v_sort.get())
+        save_settings(self.cfg)
+        self.destroy()
+
+    # ------------------------------------------------------------ 업데이트
+    def check_update(self, manual=False):
+        self.upd_btn.configure(state="disabled")
+
+        def run():
+            try:
+                self.q.put(("upd_found", updater.check(APP_VERSION), manual))
+            except updater.UpdateUnavailable as e:
+                self.q.put(("upd_err", str(e), manual))
+        threading.Thread(target=run, daemon=True).start()
+
+    def _on_update_found(self, rel, manual):
+        self.upd_btn.configure(state="normal")
+        if rel is None:
+            if manual:
+                messagebox.showinfo(APP_NAME, f"지금 최신 버전(v{APP_VERSION})을 쓰고 있습니다.", parent=self)
+            return
+        notes = f"\n\n바뀐 점:\n{rel.notes[:600]}" if rel.notes else ""
+        if not messagebox.askyesno(APP_NAME, f"새 버전 v{rel.version}이 나왔습니다. (지금 v{APP_VERSION}){notes}\n\n"
+                                             "지금 업데이트할까요? 받은 뒤 프로그램이 잠시 닫혔다가 다시 열립니다.",
+                                   parent=self):
+            return
+        self.upd_btn.configure(state="disabled")
+
+        def run():
+            try:
+                path = updater.download(rel, lambda dn, t: self.q.put(("status", f"새 버전 받는 중… {dn / 1048576:.1f}MB")))
+                self.q.put(("upd_ready", path))
+            except Exception as e:  # noqa: BLE001
+                self.q.put(("error", f"업데이트를 받지 못했습니다.\n\n{e}"))
+        threading.Thread(target=run, daemon=True).start()
+
+    def _poll(self):
+        try:
+            while True:
+                msg = self.q.get_nowait()
+                kind = msg[0]
+                if kind == "thumb":
+                    _k, gen, i, im = msg
+                    if gen == self._gen and im is not None:
+                        self._thumbs[i] = ImageTk.PhotoImage(im)
+                        x = i * CELL_W + 4
+                        self.strip.create_image(x + (CELL_W - 8) / 2, 8 + THUMB / 2, image=self._thumbs[i])
+                        self.strip.tag_raise("mark")
+                elif kind == "call":
+                    msg[1]()
+                elif kind == "upd_found":
+                    self._on_update_found(msg[1], msg[2])
+                elif kind == "upd_err":
+                    self.upd_btn.configure(state="normal")
+                    if msg[2] and messagebox.askyesno(APP_NAME, f"{msg[1]}\n\n다운로드 페이지를 열까요?", parent=self):
+                        webbrowser.open(updater.PAGE_URL)
+                elif kind == "upd_ready":
+                    try:
+                        updater.run_installer(msg[1])
+                        self.after(300, self._close)
+                    except Exception as e:  # noqa: BLE001
+                        messagebox.showerror(APP_NAME, f"설치 프로그램을 실행하지 못했습니다.\n{e}", parent=self)
+                elif kind == "status":
+                    self.status.configure(text=msg[1])
+                elif kind == "error":
+                    self.upd_btn.configure(state="normal")
+                    messagebox.showerror(APP_NAME, msg[1], parent=self)
+        except queue.Empty:
+            pass
+        self.after(50, self._poll)
+
+
+# ---------------------------------------------------------------- 자체 점검 (빌드 확인용)
+def _selftest(out_file: str) -> None:
+    lines = []
+    try:
+        import tempfile
+
+        import samples
+        tmp = Path(tempfile.mkdtemp(prefix="bview_"))
+        src = tmp / "현장사진"
+        src.mkdir()
+        samples.make_samples(src)
+        infos = [P.read_info(f) for f in P.list_images(src)]
+        sites = P.group_sites(infos)
+        n = P.organize(sites, tmp / "정리")
+        pages = P.make_photo_sheet([P.SheetItem(i.path, "설명", "2026.12.01") for i in infos], tmp / "대지.pdf",
+                                   project="점검", per_page=4)
+        res = P.resize_batch([i.path for i in infos], tmp / "작게", 640)
+        lines.append(f"core=ok sites={len(sites)} organized={n} pages={pages} resized={len(res)} heic={P.HEIC}")
+        app = App(str(src))
+        app.update()
+        app.after(100, app.update)
+        import time
+        t0 = time.time()
+        while len(app._thumbs) < 5 and time.time() - t0 < 20:
+            app.update()
+            time.sleep(0.05)
+        app.go(1)
+        app.zoom_by(2)
+        app.render()
+        app.select_all()
+        for fn in (app.dlg_sheet, app.dlg_rename, app.dlg_organize, app.dlg_resize):
+            fn()
+            app.update()
+            for w in app.winfo_children():
+                if isinstance(w, tk.Toplevel):
+                    w.destroy()
+        lines.append(f"ui=ok files={len(app.files)} thumbs={len(app._thumbs)} shown={app._ph is not None}")
+        app.destroy()
+    except Exception:  # noqa: BLE001
+        lines.append("error\n" + traceback.format_exc())
+    Path(out_file).write_text("\n".join(lines), encoding="utf-8")
+
+
+def main():
+    if len(sys.argv) >= 3 and sys.argv[1] == "--selftest":
+        _selftest(sys.argv[2])
+        return
+    if os.name == "nt":
+        try:
+            import ctypes
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:  # noqa: BLE001
+            pass
+    App(sys.argv[1] if len(sys.argv) > 1 else None).mainloop()
+
+
+if __name__ == "__main__":
+    main()

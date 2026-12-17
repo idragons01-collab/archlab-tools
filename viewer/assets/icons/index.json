@@ -1,0 +1,52 @@
+{
+ "names": [
+  "open_folder",
+  "open_file",
+  "prev",
+  "next",
+  "zoom_in",
+  "zoom_out",
+  "fit",
+  "actual",
+  "rot_left",
+  "rot_right",
+  "fullscreen",
+  "slideshow",
+  "trash",
+  "organize",
+  "rename",
+  "sheet",
+  "resize",
+  "info",
+  "map",
+  "to_bpdf",
+  "select_all",
+  "select_none",
+  "sort",
+  "calendar",
+  "update",
+  "blank"
+ ],
+ "variants": [
+  "gray",
+  "gray_hover",
+  "orange",
+  "orange_hover",
+  "active",
+  "disabled"
+ ],
+ "cell": 60,
+ "small_cell": 46,
+ "square_cell": 46,
+ "flat_cell": 24,
+ "flat_variants": [
+  "gray",
+  "orange"
+ ],
+ "scales": [
+  1,
+  1.25,
+  1.5,
+  2
+ ]
+}
