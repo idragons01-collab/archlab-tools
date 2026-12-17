@@ -62,6 +62,7 @@ jobs:
           if ($r -notmatch "edit:highlight,pen,retext,stamp,strike,text,underline,whiteout moved=True saved=5 stampmm=True") { throw "edit selftest failed: $r" }
           if ($r -notmatch "capture=True") { throw "capture selftest failed: $r" }
           if ($r -notmatch "stamprel=\d") { throw "stamp link selftest failed: $r" }
+          if ($r -notmatch "fonts=\d+ ko=True") { throw "font selftest failed: $r" }
           if ($r -notmatch "printers:\d+") { throw "printing selftest failed: $r" }
 
       - name: 설치 프로그램 만들기 (Inno Setup)

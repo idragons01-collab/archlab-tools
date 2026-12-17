@@ -27,7 +27,7 @@ import printing
 import updater
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.7.4"
+APP_VERSION = "1.7.5"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -216,6 +216,9 @@ class App(_BaseTk):
         self.tool_colors = {"text": "#d0201b", "retext": "#111111", "highlight": "#ffe600",
                             "underline": "#d0201b", "strike": "#d0201b", "pen": "#d0201b"}
         self.tool_widths = {"underline": 1.5, "strike": 1.5, "pen": 1.5}
+        # 글자 넣기·글씨 수정의 마지막 글꼴·정렬 (다음에도 그대로)
+        self.tool_fonts: dict[str, str | None] = {"text": None, "retext": None}
+        self.tool_aligns = {"text": "left", "retext": "left"}
         self.protocol("WM_DELETE_WINDOW", self.on_close)
 
         self.icons = IconSet(self)
@@ -1292,11 +1295,13 @@ class App(_BaseTk):
         elif t == "pen":
             self._drag = ("pen", [(x, y)])
         elif t == "text":
-            res = dialogs.TextDialog(self, "글자 넣기", size=self._num(self.font_size, 12), color=self._col("text")).show()
+            res = dialogs.TextDialog(self, "글자 넣기", size=self._num(self.font_size, 12), color=self._col("text"),
+                                     font=self.tool_fonts["text"], align=self.tool_aligns["text"]).show()
             if res:
-                text, size, color = res
+                text, size, color, font, align = res
+                self.tool_fonts["text"], self.tool_aligns["text"] = font, align
                 self.cur.push_undo()
-                a = E.make("text", x=x, y=y - size * 0.6, text=text, size=size, color=color)
+                a = E.make("text", x=x, y=y - size * 0.6, text=text, size=size, color=color, font=font, align=align)
                 self._page_annots().append(a)
                 self.sel_annot = a
                 self._after_edit()
@@ -1394,10 +1399,12 @@ class App(_BaseTk):
                 return
             lw = self._width(t)
             if t == "retext":
-                res = dialogs.TextDialog(self, "글씨 수정 (덮어쓰기)", color=self._col("retext"), show_size=False).show()
+                res = dialogs.TextDialog(self, "글씨 수정 (덮어쓰기)", color=self._col("retext"), show_size=False,
+                                         font=self.tool_fonts["retext"], align=self.tool_aligns["retext"]).show()
                 if not res:
                     return
-                a = E.make("retext", rect=(x0, y0, x1, y1), text=res[0], color=res[2])
+                self.tool_fonts["retext"], self.tool_aligns["retext"] = res[3], res[4]
+                a = E.make("retext", rect=(x0, y0, x1, y1), text=res[0], color=res[2], font=res[3], align=res[4])
             elif t == "whiteout":
                 a = E.make("whiteout", rect=(x0, y0, x1, y1))
             elif t == "highlight":
@@ -1428,10 +1435,11 @@ class App(_BaseTk):
             return
         self._drag = None
         res = dialogs.TextDialog(self, "글자 고치기", text=a.get("text", ""), size=a.get("size", 12),
-                                 color=a.get("color", "#000000"), show_size=a["kind"] == "text").show()
+                                 color=a.get("color", "#000000"), show_size=a["kind"] == "text",
+                                 font=a.get("font"), align=a.get("align", "left")).show()
         if res:
             self.cur.push_undo()
-            a["text"], a["color"] = res[0], res[2]
+            a["text"], a["color"], a["font"], a["align"] = res[0], res[2], res[3], res[4]
             if a["kind"] == "text":
                 a["size"] = res[1]
             self.sel_annot = a
@@ -2069,6 +2077,14 @@ def _selftest_body(out_file, files, log):
                 time.sleep(0.02)
             cap_ok.append(tgt.exists() and tgt.stat().st_size > 0)
         log.append(f"capture={all(cap_ok)}")
+        fonts = E.list_fonts()
+        fl = dict(fonts)
+        ko = "맑은 고딕" in fl
+        if ko:  # 고른 글꼴·가운데 정렬로 저장되는지
+            t = [E.make("text", x=60, y=60, text="가운데\n정렬 시험", size=14, color="#000000",
+                        font=fl.get("바탕", fl["맑은 고딕"]), align="center")]
+            E.save_with_annotations(doc.src_pdf, {0: t}, Path(tmp) / "글꼴.pdf", doc.src_pwd)
+        log.append(f"fonts={len(fonts)} ko={ko}")
         try:
             import stamplink
             rel = stamplink.latest_release()
@@ -2158,6 +2174,7 @@ def main():
         _selftest(sys.argv[2], sys.argv[3:])
         return
     app = App()
+    threading.Thread(target=E.list_fonts, daemon=True).start()  # 글꼴 목록 미리 읽기
     app.after(2000, app.check_update)  # 켤 때 조용히 새 버전 확인
     if sys.argv[1:]:  # 보내기 메뉴·아이콘에 끌어다 놓기로 받은 파일
         app.after(200, lambda: app.add_paths(sys.argv[1:]))

@@ -40,14 +40,35 @@ class _Modal(tk.Toplevel):
 
 # ---------------- 글자 입력 ----------------
 class TextDialog(_Modal):
-    def __init__(self, master, title="글자 넣기", text="", size=12.0, color="#000000", show_size=True):
+    """글자 입력 + 글꼴·정렬·크기·색. 결과: (글자, 크기, 색, 글꼴, 정렬)."""
+    ALIGN_LABELS = (("left", "왼쪽"), ("center", "가운데"), ("right", "오른쪽"))
+
+    def __init__(self, master, title="글자 넣기", text="", size=12.0, color="#000000", show_size=True,
+                 font=None, align="left"):
         super().__init__(master, title)
         f = ttk.Frame(self, padding=12)
         f.pack(fill="both", expand=True)
-        ttk.Label(f, text="넣을 글자 (Enter 줄바꿈, Ctrl+Enter 확인)").pack(anchor="w")
+        # 글꼴·정렬
+        top = ttk.Frame(f)
+        top.pack(fill="x")
+        ttk.Label(top, text="글꼴").pack(side="left")
+        self.fonts = E.list_fonts()
+        names = [n for n, _ in self.fonts] or [E.font_name(None)]
+        self.font_var = tk.StringVar(value=E.font_name(font) if font else names[0])
+        cb = ttk.Combobox(top, textvariable=self.font_var, values=names, width=22, state="readonly", height=20)
+        cb.pack(side="left", padx=(4, 12))
+        cb.bind("<<ComboboxSelected>>", lambda e: self._preview())
+        ttk.Label(top, text="정렬").pack(side="left")
+        self.align = tk.StringVar(value=align if align in E.ALIGNS else "left")
+        for val, lab in self.ALIGN_LABELS:
+            tk.Radiobutton(top, text=lab, value=val, variable=self.align, indicatoron=False, width=6,
+                           font=("Malgun Gothic", 8), bg="#f0f1f4", selectcolor="#ffd9bf", relief="flat",
+                           offrelief="flat", bd=1, cursor="hand2", command=self._preview).pack(side="left", padx=1)
+        ttk.Label(f, text="넣을 글자 (Enter 줄바꿈, Ctrl+Enter 확인)").pack(anchor="w", pady=(10, 0))
         self.txt = tk.Text(f, width=44, height=5, font=("Malgun Gothic", 11), wrap="none")
         self.txt.pack(fill="both", expand=True, pady=(4, 8))
         self.txt.insert("1.0", text)
+        self.txt.bind("<KeyRelease>", lambda e: self._preview())
         row = ttk.Frame(f)
         row.pack(fill="x")
         self.size = tk.StringVar(value=f"{size:g}")
@@ -66,13 +87,28 @@ class TextDialog(_Modal):
         ttk.Button(btns, text="취소", command=self.cancel).pack(side="right")
         ttk.Button(btns, text="확인", command=self.ok).pack(side="right", padx=6)
         self.txt.bind("<Control-Return>", lambda e: (self.ok(), "break")[1])
+        self._preview()
         self.after(50, self.txt.focus_set)
+
+    def _spec(self):
+        name = self.font_var.get()
+        return next((sp for n, sp in self.fonts if n == name), None)
+
+    def _preview(self):
+        """입력 칸에서도 고른 글꼴·정렬로 보여 준다."""
+        try:
+            self.txt.configure(font=(self.font_var.get(), 12), fg=self.color)
+        except tk.TclError:
+            pass
+        self.txt.tag_configure("al", justify=self.align.get())
+        self.txt.tag_add("al", "1.0", "end")
 
     def _pick(self, _e=None):
         c = colorchooser.askcolor(self.color, parent=self)[1]
         if c:
             self.color = c
             self.sw.configure(bg=c)
+            self._preview()
 
     def ok(self):
         text = self.txt.get("1.0", "end").rstrip("\n")
@@ -83,7 +119,7 @@ class TextDialog(_Modal):
             size = max(4.0, float(self.size.get()))
         except ValueError:
             size = 12.0
-        self.result = (text, size, self.color)
+        self.result = (text, size, self.color, self._spec(), self.align.get())
         self.destroy()
 
 

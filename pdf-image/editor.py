@@ -36,23 +36,122 @@ def font_path() -> str | None:
     return next((p for p in _font_candidates() if os.path.exists(p)), None)
 
 
-_pil_fonts: dict[int, ImageFont.FreeTypeFont] = {}
+KO_NAMES = {"Malgun Gothic": "맑은 고딕", "Gulim": "굴림", "GulimChe": "굴림체", "Dotum": "돋움",
+            "DotumChe": "돋움체", "Batang": "바탕", "BatangChe": "바탕체", "Gungsuh": "궁서", "GungsuhChe": "궁서체",
+            "NanumGothic": "나눔고딕", "NanumMyeongjo": "나눔명조", "NanumBarunGothic": "나눔바른고딕",
+            "NanumSquare": "나눔스퀘어", "NanumPen": "나눔손글씨 펜", "NanumBrush": "나눔손글씨 붓",
+            "HYGothic-Medium": "HY중고딕", "HYHeadLine-Medium": "HY헤드라인M", "HYMyeongJo-Extra": "HY견명조"}
+FAVORITES = ["맑은 고딕", "굴림", "돋움", "바탕", "궁서", "나눔고딕", "나눔명조", "나눔바른고딕", "굴림체", "돋움체", "바탕체", "궁서체"]
+ALIGNS = ("left", "center", "right")
+_font_list: list[tuple[str, str]] | None = None
 
 
-def pil_font(px: int):
+def _font_dirs():
+    win = os.environ.get("WINDIR", r"C:\Windows")
+    dirs = [os.path.join(win, "Fonts")]
+    la = os.environ.get("LOCALAPPDATA")
+    if la:
+        dirs.append(os.path.join(la, "Microsoft", "Windows", "Fonts"))
+    if sys.platform != "win32":
+        dirs += ["/usr/share/fonts", "/usr/local/share/fonts", os.path.expanduser("~/.fonts")]
+    return dirs
+
+
+def list_fonts() -> list[tuple[str, str]]:
+    """PC에 설치된 글꼴 [(보이는 이름, '경로|번호')]. 굵게·기울임 같은 변형은 빼고 보통 글꼴만."""
+    global _font_list
+    if _font_list is not None:
+        return _font_list
+    found: dict[str, str] = {}
+    for d in _font_dirs():
+        if not os.path.isdir(d):
+            continue
+        for root, _dirs, files in os.walk(d):
+            for fn in files:
+                low = fn.lower()
+                if not low.endswith((".ttf", ".ttc")):
+                    continue
+                path = os.path.join(root, fn)
+                for idx in range(8 if low.endswith(".ttc") else 1):
+                    try:
+                        fam, style = ImageFont.truetype(path, 12, index=idx).getname()
+                    except Exception:  # noqa: BLE001
+                        break
+                    if (style or "").lower() not in ("regular", "normal", "book", "roman", "medium", ""):
+                        continue
+                    name = KO_NAMES.get(fam, fam)
+                    found.setdefault(name, f"{path}|{idx}")
+    fav = [n for n in FAVORITES if n in found]
+    rest = sorted((n for n in found if n not in fav), key=str.lower)
+    _font_list = [(n, found[n]) for n in fav + rest]
+    return _font_list
+
+
+def font_name(spec: str | None) -> str:
+    """'경로|번호' → 보이는 이름 (없으면 기본 글꼴 이름)."""
+    if spec:
+        for n, sp in list_fonts():
+            if sp == spec:
+                return n
+        try:
+            p, i = _split_spec(spec)
+            fam = ImageFont.truetype(p, 12, index=i).getname()[0]
+            return KO_NAMES.get(fam, fam)
+        except Exception:  # noqa: BLE001
+            pass
+    fp = font_path()
+    if fp:
+        try:
+            fam = ImageFont.truetype(fp, 12).getname()[0]
+            return KO_NAMES.get(fam, fam)
+        except Exception:  # noqa: BLE001
+            pass
+    return "기본 글꼴"
+
+
+def _split_spec(spec: str | None) -> tuple[str | None, int]:
+    if not spec:
+        return font_path(), 0
+    p, _, i = spec.partition("|")
+    if not os.path.exists(p):
+        return font_path(), 0
+    try:
+        return p, int(i or 0)
+    except ValueError:
+        return p, 0
+
+
+_pil_fonts: dict[tuple, ImageFont.FreeTypeFont] = {}
+
+
+def pil_font(px: int, spec: str | None = None):
     px = max(4, int(px))
-    if px not in _pil_fonts:
-        fp = font_path()
-        _pil_fonts[px] = ImageFont.truetype(fp, px) if fp else ImageFont.load_default()
-    return _pil_fonts[px]
+    key = (spec, px)
+    if key not in _pil_fonts:
+        fp, idx = _split_spec(spec)
+        try:
+            _pil_fonts[key] = ImageFont.truetype(fp, px, index=idx) if fp else ImageFont.load_default()
+        except Exception:  # noqa: BLE001
+            dp = font_path()
+            _pil_fonts[key] = ImageFont.truetype(dp, px) if dp else ImageFont.load_default()
+    return _pil_fonts[key]
 
 
-def text_size_pt(text: str, size: float) -> tuple[float, float]:
+def _line_widths(text: str, size: float, spec=None) -> list[float]:
+    f = pil_font(size * 4, spec)
+    return [f.getlength(line) / 4 for line in (text or " ").split("\n")]
+
+
+def text_size_pt(text: str, size: float, spec: str | None = None) -> tuple[float, float]:
     """글자 상자 크기(pt)."""
-    lines = (text or " ").split("\n")
-    f = pil_font(size * 4)
-    w = max(f.getlength(line) for line in lines) / 4
-    return w + size * 0.2, len(lines) * size * LINE_H
+    ws = _line_widths(text, size, spec)
+    return max(ws) + size * 0.2, len(ws) * size * LINE_H
+
+
+def _line_xs(text, size, spec, left, width, align):
+    """정렬에 맞춘 줄마다의 시작 x."""
+    k = {"center": 0.5, "right": 1.0}.get(align or "left", 0.0)
+    return [left + (width - w) * k for w in _line_widths(text, size, spec)]
 
 
 def hex_rgb(c: str) -> tuple[int, int, int]:
@@ -80,7 +179,7 @@ def bbox(a: dict) -> tuple[float, float, float, float]:
         w = a.get("width", 1.5)
         return min(xs) - w, min(ys) - w, max(xs) + w, max(ys) + w
     if k == "text":
-        w, h = text_size_pt(a["text"], a["size"])
+        w, h = text_size_pt(a["text"], a["size"], a.get("font"))
         return a["x"], a["y"], a["x"] + w, a["y"] + h
     return norm_rect(a["rect"])
 
@@ -101,7 +200,7 @@ def resize(a: dict, x1: float, y1: float) -> None:
     """오른쪽 아래 모서리를 (x1, y1)로 옮긴다."""
     k = a["kind"]
     if k == "text":
-        _w, h = text_size_pt(a["text"], a["size"])
+        _w, h = text_size_pt(a["text"], a["size"], a.get("font"))
         a["size"] = max(4.0, a["size"] * max(0.2, (y1 - a["y"]) / h))
         return
     if k == "pen":
@@ -118,15 +217,30 @@ def resize(a: dict, x1: float, y1: float) -> None:
     a["rect"] = (x0, y0, x0 + w, y0 + h)
 
 
-def fit_text_size(text: str, rect) -> float:
+def fit_text_size(text: str, rect, spec: str | None = None) -> float:
     """글씨 수정 상자 안에 들어가는 글자 크기."""
     x0, y0, x1, y1 = norm_rect(rect)
     lines = max(1, len((text or " ").split("\n")))
     size = (y1 - y0) / (lines * LINE_H) * 0.98
-    w, _ = text_size_pt(text, size)
+    w, _ = text_size_pt(text, size, spec)
     if w > (x1 - x0) and w > 0:
         size *= (x1 - x0) / w
     return max(3.0, size)
+
+
+def text_layout(a: dict):
+    """(줄들, 줄마다 x, 맨 윗줄 y, 크기, 글꼴) — 화면과 PDF가 똑같이 쓰는 배치."""
+    spec, align = a.get("font"), a.get("align", "left")
+    if a["kind"] == "retext":
+        x0, y0, x1, y1 = norm_rect(a["rect"])
+        size = fit_text_size(a["text"], a["rect"], spec)
+        pad = size * 0.1
+        xs = _line_xs(a["text"], size, spec, x0 + pad, (x1 - x0) - 2 * pad, align)
+        return a["text"].split("\n"), xs, y0, size, spec
+    size = a["size"]
+    ws = _line_widths(a["text"], size, spec)
+    xs = _line_xs(a["text"], size, spec, a["x"] + size * 0.1, max(ws), align)
+    return a["text"].split("\n"), xs, a["y"], size, spec
 
 
 # ---------------- 화면에 그리기 (PIL) ----------------
@@ -145,8 +259,7 @@ def draw_overlay(img: Image.Image, annots: list[dict], scale: float) -> Image.Im
             x0, y0, x1, y1 = norm_rect(a["rect"])
             d.rectangle([S(x0), S(y0), S(x1), S(y1)], fill=(255, 255, 255, 255))
             if k == "retext" and a.get("text"):
-                size = fit_text_size(a["text"], a["rect"])
-                _draw_text(d, a["text"], x0 + size * 0.1, y0, size, col, scale)
+                _draw_text(d, a, col, scale)
         elif k == "highlight":
             x0, y0, x1, y1 = norm_rect(a["rect"])
             d.rectangle([S(x0), S(y0), S(x1), S(y1)], fill=col + (int(255 * a.get("alpha", 0.35)),))
@@ -159,7 +272,7 @@ def draw_overlay(img: Image.Image, annots: list[dict], scale: float) -> Image.Im
             if len(pts) > 1:
                 d.line(pts, fill=col + (255,), width=max(1, round(S(a.get("width", 1.5)))), joint="curve")
         elif k == "text":
-            _draw_text(d, a["text"], a["x"], a["y"], a["size"], col, scale)
+            _draw_text(d, a, col, scale)
         elif k == "stamp":
             x0, y0, x1, y1 = norm_rect(a["rect"])
             try:
@@ -172,9 +285,10 @@ def draw_overlay(img: Image.Image, annots: list[dict], scale: float) -> Image.Im
     return base.convert("RGB")
 
 
-def _draw_text(d, text, x, y, size, col, scale):
-    f = pil_font(size * scale)
-    for i, line in enumerate((text or "").split("\n")):
+def _draw_text(d, a, col, scale):
+    lines, xs, y, size, spec = text_layout(a)
+    f = pil_font(size * scale, spec)
+    for i, (line, x) in enumerate(zip(lines, xs)):
         by = (y + i * size * LINE_H + size * BASE) * scale
         d.text((x * scale, by), line, font=f, fill=col + (255,), anchor="ls")
 
@@ -224,8 +338,7 @@ def _overlay_pdf(annots: list[dict], w: float, h: float) -> bytes:
             c.setFillColorRGB(1, 1, 1)
             c.rect(x0, fy(y1), x1 - x0, y1 - y0, stroke=0, fill=1)
             if k == "retext" and a.get("text"):
-                size = fit_text_size(a["text"], a["rect"])
-                _rl_text(c, a["text"], x0 + size * 0.1, y0, size, (r, g, b), fy)
+                _rl_text(c, a, (r, g, b), fy)
         elif k == "highlight":
             x0, y0, x1, y1 = norm_rect(a["rect"])
             c.setFillColorRGB(r, g, b)
@@ -250,7 +363,7 @@ def _overlay_pdf(annots: list[dict], w: float, h: float) -> bytes:
                     p.lineTo(x, fy(y))
                 c.drawPath(p, stroke=1, fill=0)
         elif k == "text":
-            _rl_text(c, a["text"], a["x"], a["y"], a["size"], (r, g, b), fy)
+            _rl_text(c, a, (r, g, b), fy)
         elif k == "stamp":
             x0, y0, x1, y1 = norm_rect(a["rect"])
             c.drawImage(ImageReader(load_stamp(a["image"])), x0, fy(y1), x1 - x0, y1 - y0, mask="auto")
@@ -260,10 +373,32 @@ def _overlay_pdf(annots: list[dict], w: float, h: float) -> bytes:
     return buf.getvalue()
 
 
-def _rl_text(c, text, x, y, size, rgb, fy):
+_rl_fonts: dict[str, str] = {}
+
+
+def _rl_font_for(spec: str | None) -> str:
+    """고른 글꼴을 reportlab에 등록 (안 되는 글꼴이면 기본 글꼴)."""
+    if not spec:
+        return _rl_font()
+    if spec not in _rl_fonts:
+        from reportlab.pdfbase import pdfmetrics
+        from reportlab.pdfbase.ttfonts import TTFont
+        p, idx = _split_spec(spec)
+        name = f"F{len(_rl_fonts) + 1}"
+        try:
+            kw = {"subfontIndex": idx} if p.lower().endswith(".ttc") else {}
+            pdfmetrics.registerFont(TTFont(name, p, **kw))
+            _rl_fonts[spec] = name
+        except Exception:  # noqa: BLE001
+            _rl_fonts[spec] = _rl_font()
+    return _rl_fonts[spec]
+
+
+def _rl_text(c, a, rgb, fy):
+    lines, xs, y, size, spec = text_layout(a)
     c.setFillColorRGB(*rgb)
-    c.setFont(_rl_font(), size)
-    for i, line in enumerate((text or "").split("\n")):
+    c.setFont(_rl_font_for(spec), size)
+    for i, (line, x) in enumerate(zip(lines, xs)):
         c.drawString(x, fy(y + i * size * LINE_H + size * BASE), line)
 
 

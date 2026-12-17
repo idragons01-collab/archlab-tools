@@ -124,3 +124,12 @@ assert up.pick_latest(rels).version == "1.7.3"
 if sys.platform != "win32":
     assert stamplink.find_exe() is None
 print("B급stamp 연동 테스트 통과")
+
+# 글꼴·정렬 배치
+a1 = ed.make("text", x=100, y=100, text="ab\nabcdef", size=20, color="#000000", align="right")
+lines, xs, y, size, spec = ed.text_layout(a1)
+assert xs[0] > xs[1], xs  # 짧은 줄이 오른쪽으로
+a2 = ed.make("retext", rect=(0, 0, 400, 30), text="mid", color="#000000", align="center")
+_, xs2, *_ = ed.text_layout(a2)
+assert 150 < xs2[0] < 200, xs2
+print("글꼴·정렬 테스트 통과")
