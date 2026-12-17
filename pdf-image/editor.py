@@ -180,7 +180,8 @@ def bbox(a: dict) -> tuple[float, float, float, float]:
         return min(xs) - w, min(ys) - w, max(xs) + w, max(ys) + w
     if k == "text":
         w, h = text_size_pt(a["text"], a["size"], a.get("font"))
-        return a["x"], a["y"], a["x"] + w, a["y"] + h
+        x0 = text_left(a)
+        return x0, a["y"], x0 + w, a["y"] + h
     return norm_rect(a["rect"])
 
 
@@ -239,8 +240,16 @@ def text_layout(a: dict):
         return a["text"].split("\n"), xs, y0, size, spec
     size = a["size"]
     ws = _line_widths(a["text"], size, spec)
-    xs = _line_xs(a["text"], size, spec, a["x"] + size * 0.1, max(ws), align)
+    left = text_left(a)  # 정렬은 클릭한 점(a["x"]) 기준: 왼쪽=점에서 시작, 가운데=점이 가운데, 오른쪽=점에서 끝
+    xs = _line_xs(a["text"], size, spec, left + size * 0.1, max(ws), align)
     return a["text"].split("\n"), xs, a["y"], size, spec
+
+
+def text_left(a: dict) -> float:
+    """글자 넣기 상자의 왼쪽 x (정렬 기준점 a["x"]에서 계산)."""
+    w, _h = text_size_pt(a["text"], a["size"], a.get("font"))
+    k = {"center": 0.5, "right": 1.0}.get(a.get("align") or "left", 0.0)
+    return a["x"] - w * k
 
 
 # ---------------- 화면에 그리기 (PIL) ----------------

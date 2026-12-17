@@ -27,7 +27,7 @@ import printing
 import updater
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.7.5"
+APP_VERSION = "1.7.6"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -475,12 +475,12 @@ class App(_BaseTk):
             self.do_split_each, "orange", busy=True)
         row("split_n", "split_n", "전체를 나누기", "", self.do_split_every, "orange",
             long=lambda btn: self.pop_split_n(btn), busy=True)
-        row("capture", "capture", "영역 캡처 → 이미지·PDF", "", self.start_capture, "orange",
-            long=lambda btn: self.pop_image_opts(btn), busy=True)
-        sep()
-        # 합치기 · PDF 만들기
         row("merge", "merge", "열린 파일 합치기 → PDF 하나", "", self.do_merge, "orange",
             long=lambda btn: self.pop_paper(btn), busy=True)
+        sep()
+        # 합치기 · PDF 만들기
+        row("capture", "capture", "영역 캡처 → 이미지·PDF", "", self.start_capture, "orange",
+            long=lambda btn: self.pop_image_opts(btn), busy=True)
         row("img_pdf", "img_to_pdf", "이미지 → PDF (한 장씩)", "", self.do_image_pdfs, "orange",
             long=lambda btn: self.pop_paper(btn), busy=True)
         sep()
@@ -1101,6 +1101,70 @@ class App(_BaseTk):
             a["size"] = self._num(self.font_size, 12)
             self._after_edit()
 
+    def _font_align_settings(self, body, key):
+        """글자 넣기·글씨 수정: 글꼴 목록과 정렬 (길게 누른 설정 창 안)."""
+        fonts = E.list_fonts()
+        tk.Label(body, text="글꼴", bg="white", fg="#555", font=("Malgun Gothic", 8)).pack(anchor="w", pady=(8, 2))
+        fr = tk.Frame(body, bg="white")
+        fr.pack(anchor="w")
+        lb = tk.Listbox(fr, height=7, width=24, exportselection=False, activestyle="none",
+                        font=("Malgun Gothic", 9), selectbackground="#ffd9bf", selectforeground="#222",
+                        highlightthickness=1, highlightcolor="#c9ccd3", relief="flat")
+        sb = ttk.Scrollbar(fr, orient="vertical", command=lb.yview)
+        lb.configure(yscrollcommand=sb.set)
+        lb.pack(side="left")
+        sb.pack(side="left", fill="y")
+        for n, _sp in fonts:
+            lb.insert("end", n)
+        cur = self.tool_fonts.get(key)
+        idx = next((i for i, (_n, sp) in enumerate(fonts) if sp == cur), 0 if cur is None else None)
+        if idx is not None and fonts:
+            lb.selection_set(idx)
+            lb.see(idx)
+        sample = tk.Label(body, text="가나다 ABC 123", bg="white", fg=self._col(key), anchor="w")
+        sample.pack(fill="x", pady=(4, 0))
+
+        def show_sample():
+            sel = lb.curselection()
+            name = fonts[sel[0]][0] if sel else E.font_name(None)
+            try:
+                sample.configure(font=(name, 12))
+            except tk.TclError:
+                pass
+
+        def pick(_e=None):
+            sel = lb.curselection()
+            if not sel:
+                return
+            spec = fonts[sel[0]][1]
+            self.tool_fonts[key] = spec
+            show_sample()
+            a = self.sel_annot
+            if a and self.cur and a["kind"] == key:
+                self.cur.push_undo()
+                a["font"] = spec
+                self._after_edit()
+        lb.bind("<<ListboxSelect>>", pick)
+        show_sample()
+
+        tk.Label(body, text="정렬" + (" (클릭한 점 기준)" if key == "text" else " (상자 안에서)"), bg="white",
+                 fg="#555", font=("Malgun Gothic", 8)).pack(anchor="w", pady=(8, 2))
+        av = tk.StringVar(value=self.tool_aligns.get(key, "left"))
+
+        def set_align():
+            self.tool_aligns[key] = av.get()
+            a = self.sel_annot
+            if a and self.cur and a["kind"] == key:
+                self.cur.push_undo()
+                a["align"] = av.get()
+                self._after_edit()
+        row = tk.Frame(body, bg="white")
+        row.pack(anchor="w")
+        for val, lab in (("left", "왼쪽"), ("center", "가운데"), ("right", "오른쪽")):
+            tk.Radiobutton(row, text=lab, value=val, variable=av, indicatoron=False, width=6,
+                           font=("Malgun Gothic", 8), bg="#f0f1f4", selectcolor="#ffd9bf", relief="flat",
+                           offrelief="flat", bd=1, cursor="hand2", command=set_align).pack(side="left", padx=1)
+
     def open_tool_settings(self, key, btn):
         """편집 단추를 길게 누르면 나오는 색·굵기·글자 크기 창."""
         which, show_w, show_size = TOOL_SETTINGS[key]
@@ -1169,12 +1233,15 @@ class App(_BaseTk):
 
             def refresh_size():
                 sp.set(self.font_size.get())
+        if key in ("text", "retext"):
+            self._font_align_settings(body, key)
         tk.Label(body, text="창 밖을 누르면 닫힙니다", bg="white", fg="#999", font=("Malgun Gothic", 7)).pack(anchor="e", pady=(6, 0))
 
         pop.update_idletasks()
         x = btn.winfo_rootx() + btn.winfo_width() // 2 - pop.winfo_reqwidth() // 2
         y = btn.winfo_rooty() + btn.winfo_height() + 18
         x = max(self.winfo_rootx(), min(x, self.winfo_rootx() + self.winfo_width() - pop.winfo_reqwidth()))
+        y = max(0, min(y, self.winfo_screenheight() - pop.winfo_reqheight() - 40))
         pop.geometry(f"+{x}+{y}")
 
         def close(_e=None):
