@@ -27,7 +27,7 @@ import printing
 import updater
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.8.0"
+APP_VERSION = "1.8.1"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 

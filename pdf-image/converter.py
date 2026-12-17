@@ -600,23 +600,37 @@ def chars_in_rect(chars, rect, vertical=False):
         res = chars_in_rect(sw, (y0, x0, y1, x1))
         return [(t, b, a, d, c) for t, a, b, c, d in res]
     x0, y0, x1, y1 = rect
-    lines: list[list] = []
-    for ch, a, b, c, d in chars:
-        cx, cy = (a + c) / 2, (b + d) / 2
-        if not (x0 <= cx <= x1 and y0 <= cy <= y1):
-            continue
-        h = d - b
-        cur = lines[-1] if lines else None
-        if cur and abs(cy - cur[5]) <= max(h, cur[4] - cur[2]) * 0.5 and a >= cur[1] - h:
-            cur[0] += ch
-            cur[1], cur[2] = min(cur[1], a), min(cur[2], b)
-            cur[3], cur[4] = max(cur[3], c), max(cur[4], d)
-            cur[5] = (cur[2] + cur[4]) / 2
+    sel = [(ch, a, b, c, d) for ch, a, b, c, d in chars
+           if x0 <= (a + c) / 2 <= x1 and y0 <= (b + d) / 2 <= y1]
+    if not sel:
+        return []
+    # 내용 순서와 상관없이 높이(가운데 y)가 같은 글자끼리 한 줄로 묶는다.
+    # 줄 안에서는 맨 왼쪽 글자부터 맨 오른쪽 글자까지 띄어쓰기 칸도 이어서 하나의 상자.
+    hs = sorted(d - b for _ch, a, b, c, d in sel if d > b)
+    mh = hs[len(hs) // 2] if hs else 10.0
+    groups: list[list] = []
+    for item in sorted(sel, key=lambda t: (t[2] + t[4]) / 2):
+        cy = (item[2] + item[4]) / 2
+        g = groups[-1] if groups else None
+        if g and abs(cy - g[0]) <= mh * 0.5:
+            g[1].append(item)
+            g[0] = sum((t[2] + t[4]) / 2 for t in g[1]) / len(g[1])
         else:
-            lines.append([ch, a, b, c, d, cy])
+            groups.append([cy, [item]])
     res = []
-    for t, a, b, c, d, _cy in lines:
-        t = t.strip()
-        if t:
-            res.append((t, a, b, c, d))
+    for _cy, items in groups:
+        items.sort(key=lambda t: t[1])
+        text = ""
+        prev_r = None
+        for ch, a, b, c, d in items:
+            if prev_r is not None and ch != " " and not text.endswith(" ") and ch not in ".,:;)]}%" and a - prev_r > mh * 0.4:
+                text += " "  # 글자 사이가 벌어져 있으면 띄어쓰기로
+            text += ch
+            prev_r = c
+        text = " ".join(text.split())
+        if not text:
+            continue
+        real = [t for t in items if t[0].strip()]
+        res.append((text, min(t[1] for t in real), min(t[2] for t in real),
+                    max(t[3] for t in real), max(t[4] for t in real)))
     return res
