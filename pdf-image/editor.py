@@ -57,11 +57,42 @@ def _font_dirs():
     return dirs
 
 
-def list_fonts() -> list[tuple[str, str]]:
-    """PC에 설치된 글꼴 [(보이는 이름, '경로|번호')]. 굵게·기울임 같은 변형은 빼고 보통 글꼴만."""
-    global _font_list
-    if _font_list is not None:
-        return _font_list
+def _registry_fonts() -> dict[str, str]:
+    """윈도우 레지스트리에 등록된 글꼴 {보이는 이름: '경로|번호'} (글꼴 파일을 열지 않아 빠르다)."""
+    import re
+    import winreg
+    out: dict[str, str] = {}
+    fonts_dir = _font_dirs()[0]
+    skip = re.compile(r"\b(bold|italic|oblique|light|semilight|semibold|black|heavy|thin|extra|ultra|demi|"
+                      r"condensed|narrow|medium|symbol)\b", re.I)
+    key = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts"
+    for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+        try:
+            k = winreg.OpenKey(hive, key)
+        except OSError:
+            continue
+        with k:
+            i = 0
+            while True:
+                try:
+                    name, val, _t = winreg.EnumValue(k, i)
+                except OSError:
+                    break
+                i += 1
+                if not isinstance(val, str) or not val.lower().endswith((".ttf", ".ttc")):
+                    continue
+                path = val if os.path.isabs(val) else os.path.join(fonts_dir, val)
+                if not os.path.exists(path):
+                    continue
+                base = re.sub(r"\s*\((TrueType|OpenType)\)\s*$", "", name, flags=re.I)
+                for idx, fam in enumerate(x.strip() for x in base.split("&")):
+                    if not fam or skip.search(fam) or fam.startswith("@"):
+                        continue
+                    out.setdefault(KO_NAMES.get(fam, fam), f"{path}|{idx}")
+    return out
+
+
+def _scan_fonts() -> dict[str, str]:
     found: dict[str, str] = {}
     for d in _font_dirs():
         if not os.path.isdir(d):
@@ -79,8 +110,23 @@ def list_fonts() -> list[tuple[str, str]]:
                         break
                     if (style or "").lower() not in ("regular", "normal", "book", "roman", "medium", ""):
                         continue
-                    name = KO_NAMES.get(fam, fam)
-                    found.setdefault(name, f"{path}|{idx}")
+                    found.setdefault(KO_NAMES.get(fam, fam), f"{path}|{idx}")
+    return found
+
+
+def list_fonts() -> list[tuple[str, str]]:
+    """PC에 설치된 글꼴 [(보이는 이름, '경로|번호')]. 굵게·기울임 같은 변형은 빼고 보통 글꼴만."""
+    global _font_list
+    if _font_list is not None:
+        return _font_list
+    found: dict[str, str] = {}
+    if sys.platform == "win32":
+        try:
+            found = _registry_fonts()
+        except Exception:  # noqa: BLE001
+            found = {}
+    if not found:
+        found = _scan_fonts()
     fav = [n for n in FAVORITES if n in found]
     rest = sorted((n for n in found if n not in fav), key=str.lower)
     _font_list = [(n, found[n]) for n in fav + rest]

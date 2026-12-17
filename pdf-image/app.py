@@ -27,7 +27,7 @@ import printing
 import updater
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.7.6"
+APP_VERSION = "1.7.7"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -167,6 +167,22 @@ TOOL_CURSOR = {"select": "arrow", "text": "xterm", "pen": "pencil", "stamp": "ha
 
 
 class App(_BaseTk):
+    def report_callback_exception(self, exc, val, tb):  # noqa: D401
+        """단추·마우스 처리 중 오류가 나면 조용히 멈추지 말고 알리고 기록한다."""
+        import traceback
+        text = "".join(traceback.format_exception(exc, val, tb))
+        try:
+            log = E.data_dir().parent / "오류기록.txt"
+            with open(log, "a", encoding="utf-8") as f:
+                f.write(f"--- {APP_NAME} {APP_VERSION}\n{text}\n")
+        except Exception:  # noqa: BLE001
+            log = None
+        try:
+            messagebox.showerror(APP_NAME, f"작업 중 오류가 났습니다.\n\n{val}\n\n"
+                                           + (f"기록: {log}" if log else ""))
+        except Exception:  # noqa: BLE001
+            pass
+
     def __init__(self):
         super().__init__()
         self.title(f"{APP_NAME}  v{APP_VERSION}")
@@ -2153,6 +2169,41 @@ def _selftest_body(out_file, files, log):
             d0 = app.docs[0]
             E.save_with_annotations(d0.src_pdf, {0: t}, Path(tmp) / "글꼴.pdf", d0.src_pwd)
         log.append(f"fonts={len(fonts)} ko={ko}")
+        # 실제 글자 입력 창을 열어 글자 넣기·글씨 수정이 되는지 (마우스로)
+        errs = []
+        app.report_callback_exception = lambda exc, val, tb: errs.append(f"{exc.__name__}: {val}")
+        real_show = dialogs.TextDialog.show
+
+        def auto_show(dlg):
+            dlg.update()
+            dlg.txt.insert("1.0", "자체 점검 글자")
+            dlg.align.set("center")
+            dlg._preview()
+            dlg.ok()
+            return dlg.result
+        dialogs.TextDialog.show = auto_show
+        c = app.prev_cv
+        app.show_doc(app.docs[0])
+        app._render_preview()
+        app.update()
+        ox, oy = app._origin
+        sc = app._scale
+        n0 = len(app.cur.annots.get(0, []))
+        app.set_tool("text")
+        c.event_generate("<ButtonPress-1>", x=int(ox + 100 * sc), y=int(oy + 600 * sc))
+        c.event_generate("<ButtonRelease-1>", x=int(ox + 100 * sc), y=int(oy + 600 * sc))
+        app.update()
+        app.set_tool("retext")
+        c.event_generate("<ButtonPress-1>", x=int(ox + 100 * sc), y=int(oy + 650 * sc))
+        c.event_generate("<B1-Motion>", x=int(ox + 300 * sc), y=int(oy + 680 * sc))
+        c.event_generate("<ButtonRelease-1>", x=int(ox + 300 * sc), y=int(oy + 680 * sc))
+        app.update()
+        app._render_preview()
+        app.update()
+        dialogs.TextDialog.show = real_show
+        app.set_tool("select")
+        added = [a["kind"] for a in app.cur.annots.get(0, [])[n0:]]
+        log.append(f"typing={','.join(added) or 'none'} errors={len(errs)} {' | '.join(errs)[:300]}")
         try:
             import stamplink
             rel = stamplink.latest_release()
@@ -2242,7 +2293,6 @@ def main():
         _selftest(sys.argv[2], sys.argv[3:])
         return
     app = App()
-    threading.Thread(target=E.list_fonts, daemon=True).start()  # 글꼴 목록 미리 읽기
     app.after(2000, app.check_update)  # 켤 때 조용히 새 버전 확인
     if sys.argv[1:]:  # 보내기 메뉴·아이콘에 끌어다 놓기로 받은 파일
         app.after(200, lambda: app.add_paths(sys.argv[1:]))

@@ -52,9 +52,16 @@ class TextDialog(_Modal):
         top = ttk.Frame(f)
         top.pack(fill="x")
         ttk.Label(top, text="글꼴").pack(side="left")
-        self.fonts = E.list_fonts()
-        names = [n for n, _ in self.fonts] or [E.font_name(None)]
-        self.font_var = tk.StringVar(value=E.font_name(font) if font else names[0])
+        try:
+            self.fonts = E.list_fonts()
+        except Exception:  # noqa: BLE001  (글꼴 목록을 못 읽어도 글자는 넣을 수 있게)
+            self.fonts = []
+        names = [n for n, _ in self.fonts] or ["기본 글꼴"]
+        try:
+            cur = E.font_name(font) if font else names[0]
+        except Exception:  # noqa: BLE001
+            cur = names[0]
+        self.font_var = tk.StringVar(value=cur if cur in names else names[0])
         cb = ttk.Combobox(top, textvariable=self.font_var, values=names, width=22, state="readonly", height=20)
         cb.pack(side="left", padx=(4, 12))
         cb.bind("<<ComboboxSelected>>", lambda e: self._preview())
@@ -97,7 +104,8 @@ class TextDialog(_Modal):
     def _preview(self):
         """입력 칸에서도 고른 글꼴·정렬로 보여 준다."""
         try:
-            self.txt.configure(font=(self.font_var.get(), 12), fg=self.color)
+            name = self.font_var.get()
+            self.txt.configure(font=(name if name != "기본 글꼴" else "Malgun Gothic", 12), fg=self.color)
         except tk.TclError:
             pass
         self.txt.tag_configure("al", justify=self.align.get())
