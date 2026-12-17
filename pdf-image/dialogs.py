@@ -258,8 +258,9 @@ class TextStamp(_Modal):
 class SignatureManager(_Modal):
     CELL = 150
 
-    def __init__(self, master):
+    def __init__(self, master, pages=1, selected=(), scope=("cur", "")):
         super().__init__(master, "서명·도장 추가")
+        self.scope = scope
         f = ttk.Frame(self, padding=12)
         f.pack(fill="both", expand=True)
         ttk.Label(f, text="넣을 서명이나 도장을 고르고 [페이지에 넣기]를 누르세요. "
@@ -291,6 +292,8 @@ class SignatureManager(_Modal):
         self.sz.pack(side="left")
         ttk.Label(szf, text="  (한 번 정한 크기는 기억합니다. 페이지마다 클릭하면 같은 크기로 계속 들어갑니다)",
                   foreground="#666", font=("Malgun Gothic", 8)).pack(side="left")
+        self.pscope = PageScope(f, pages, selected, scope)
+        self.pscope.pack(fill="x", pady=(0, 8))
         btns = ttk.Frame(f)
         btns.pack(fill="x")
         ttk.Label(btns, text=f"보관 위치: {E.data_dir()}", foreground="#888",
@@ -478,9 +481,64 @@ class SignatureManager(_Modal):
         if not v:
             messagebox.showinfo(APP_NAME, "크기는 1~1000 mm 사이 숫자로 넣어 주세요.", parent=self)
             return
+        sc = self.pscope.get()
+        if sc is None:
+            return
         E.set_stamp_size_mm(self.sel, *v)
+        self.scope = sc
         self.result = self.sel
         self.destroy()
+
+
+# ---------------- 넣을 페이지 고르기 ----------------
+def scope_pages(scope, count: int, cur: int, selected=()) -> list[int]:
+    """('cur'|'sel'|'all'|'range', 글자) → 넣을 페이지 번호(0부터). 지금 쪽이 맨 앞."""
+    mode, text = scope
+    if mode == "all":
+        pages = list(range(count))
+    elif mode == "sel":
+        pages = sorted(p for p in selected if 0 <= p < count) or [cur]
+    elif mode == "range":
+        from converter import parse_page_range
+        pages = parse_page_range(text, count)
+    else:
+        pages = [cur]
+    if cur in pages:
+        pages.remove(cur)
+        pages.insert(0, cur)
+    return pages
+
+
+class PageScope(ttk.Frame):
+    """넣을 페이지: 지금 쪽 / 왼쪽에서 고른 쪽 / 모든 쪽 / 쪽 번호."""
+
+    def __init__(self, master, pages=1, selected=(), scope=("cur", "")):
+        super().__init__(master)
+        self.count = max(1, pages)
+        self.selected = sorted(selected)
+        self.mode = tk.StringVar(value=scope[0] if scope else "cur")
+        self.text = tk.StringVar(value=scope[1] if scope and len(scope) > 1 else "")
+        ttk.Label(self, text="넣을 페이지:").pack(side="left")
+        n = len(self.selected)
+        for val, lab in (("cur", "지금 쪽만"), ("sel", f"고른 쪽 ({n}쪽)"),
+                         ("all", f"모든 쪽 ({self.count}쪽)"), ("range", "쪽 번호")):
+            ttk.Radiobutton(self, text=lab, value=val, variable=self.mode).pack(side="left", padx=(6, 0))
+        self.ent = ttk.Entry(self, textvariable=self.text, width=12)
+        self.ent.pack(side="left", padx=(2, 0))
+        self.ent.bind("<FocusIn>", lambda e: self.mode.set("range"))
+        ttk.Label(self, text=" 예: 1-3, 5", foreground="#666", font=("Malgun Gothic", 8)).pack(side="left")
+
+    def get(self):
+        m = self.mode.get()
+        if m == "range":
+            try:
+                from converter import parse_page_range
+                if not self.text.get().strip() or not parse_page_range(self.text.get(), self.count):
+                    raise ValueError("쪽 번호를 넣어 주세요. 예: 1-3, 5")
+            except ValueError as e:
+                messagebox.showinfo(APP_NAME, str(e), parent=self)
+                return None
+        return (m, self.text.get().strip())
 
 
 # ---------------- 서명·도장 크기 (mm) ----------------

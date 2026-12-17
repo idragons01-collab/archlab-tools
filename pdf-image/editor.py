@@ -133,6 +133,47 @@ def list_fonts() -> list[tuple[str, str]]:
     return _font_list
 
 
+def _norm_font(n: str) -> str:
+    import re
+    n = n.split("+", 1)[1] if re.match(r"^[A-Z]{6}\+", n or "") else (n or "")
+    n = re.sub(r"[,\-_ ]?(bold|italic|oblique|regular|roman|medium|light|semibold|black|mt|ps|std|pro)$", "", n, flags=re.I)
+    n = re.sub(r"[,\-_ ]?(bold|italic|oblique|regular|mt|ps)$", "", n, flags=re.I)
+    return re.sub(r"[\s\-_,.]", "", n).lower()
+
+
+ALIASES = {"helvetica": "Arial", "arialmt": "Arial", "timesnewromanpsmt": "Times New Roman", "times": "Times New Roman",
+           "timesroman": "Times New Roman", "courier": "Courier New", "malgungothicbold": "맑은 고딕"}
+
+
+def match_font(pdf_font: str) -> str | None:
+    """PDF 글자의 글꼴 이름에 맞는, PC에 설치된 글꼴 '경로|번호' (못 찾으면 None)."""
+    if not pdf_font:
+        return None
+    n = _norm_font(pdf_font)
+    if not n:
+        return None
+    rev = {v: k for k, v in KO_NAMES.items()}
+    fonts = list_fonts()
+    keys = []
+    for disp, spec in fonts:
+        keys.append((_norm_font(disp), spec))
+        if disp in rev:
+            keys.append((_norm_font(rev[disp]), spec))
+    alias = ALIASES.get(n)
+    if alias:
+        hit = next((sp for d, sp in fonts if d == alias), None)
+        if hit:
+            return hit
+    for k, sp in keys:
+        if k == n:
+            return sp
+    best = None
+    for k, sp in keys:
+        if len(k) >= 4 and (n.startswith(k) or k.startswith(n)) and (best is None or len(k) > len(best[0])):
+            best = (k, sp)
+    return best[1] if best else None
+
+
 def font_name(spec: str | None) -> str:
     """'경로|번호' → 보이는 이름 (없으면 기본 글꼴 이름)."""
     if spec:
@@ -255,6 +296,8 @@ def rotate_annots_cw(annots: list[dict], W: float, H: float) -> None:
             x0, y0, x1, y1 = norm_rect(a["rect"])
             p0, p1 = _rot_pt(x0, y0, W, H), _rot_pt(x1, y1, W, H)
             a["rect"] = norm_rect((p0[0], p0[1], p1[0], p1[1]))
+            a.pop("ox", None)
+            a.pop("oy", None)
         out.append(a)
     annots[:] = out
 
@@ -324,6 +367,14 @@ def text_layout(a: dict):
     spec, align = a.get("font"), a.get("align", "left")
     if a["kind"] == "retext":
         x0, y0, x1, y1 = norm_rect(a["rect"])
+        if a.get("size"):  # 원래 글자의 크기·자리를 알아본 경우 그대로
+            size = float(a["size"])
+            tx = x0 + a.get("ox", size * 0.1)
+            if align == "left":
+                xs = [tx] * len(a["text"].split("\n"))
+            else:
+                xs = _line_xs(a["text"], size, spec, x0, x1 - x0, align)
+            return a["text"].split("\n"), xs, y0 + a.get("oy", 0.0), size, spec
         size = fit_text_size(a["text"], a["rect"], spec)
         pad = size * 0.1
         xs = _line_xs(a["text"], size, spec, x0 + pad, (x1 - x0) - 2 * pad, align)
@@ -387,8 +438,9 @@ def draw_overlay(img: Image.Image, annots: list[dict], scale: float) -> Image.Im
 def _draw_text(d, a, col, scale):
     lines, xs, y, size, spec = text_layout(a)
     f = pil_font(size * scale, spec)
+    lh = a.get("lh", LINE_H)
     for i, (line, x) in enumerate(zip(lines, xs)):
-        by = (y + i * size * LINE_H + size * BASE) * scale
+        by = (y + i * size * lh + size * BASE) * scale
         d.text((x * scale, by), line, font=f, fill=col + (255,), anchor="ls")
 
 
@@ -497,8 +549,9 @@ def _rl_text(c, a, rgb, fy):
     lines, xs, y, size, spec = text_layout(a)
     c.setFillColorRGB(*rgb)
     c.setFont(_rl_font_for(spec), size)
+    lh = a.get("lh", LINE_H)
     for i, (line, x) in enumerate(zip(lines, xs)):
-        c.drawString(x, fy(y + i * size * LINE_H + size * BASE), line)
+        c.drawString(x, fy(y + i * size * lh + size * BASE), line)
 
 
 def save_with_annotations(src_pdf, annots_by_page: dict[int, list[dict]], out_pdf,

@@ -533,7 +533,54 @@ def _disp_mapper(page):
     def box(l, b, r, t):
         xs, ys = zip(m(l, b), m(r, t))
         return min(xs), min(ys), max(xs), max(ys)
+    box.point = m
     return box
+
+
+class Ch(str):
+    """글자 하나 (+ PDF 글꼴 정보: size 크기 pt, font 글꼴 이름, ox·oy 기준선 시작점 화면 좌표)."""
+    size = 0.0
+    font = ""
+    ox = oy = 0.0
+
+
+class LineText(str):
+    """알아본 글자 줄 (+ 가장 많이 쓴 글꼴·크기, 기준선 y, 시작 x)."""
+    size = 0.0
+    font = ""
+    base = 0.0
+    left = 0.0
+
+
+def _font_info(tp, i):
+    import ctypes
+    r = pdfium.raw
+    try:
+        size = float(r.FPDFText_GetFontSize(tp.raw, i))
+    except Exception:  # noqa: BLE001
+        size = 0.0
+    name = ""
+    try:
+        flags = ctypes.c_int()
+        n = r.FPDFText_GetFontInfo(tp.raw, i, None, 0, ctypes.byref(flags))
+        if n:
+            buf = ctypes.create_string_buffer(n)
+            r.FPDFText_GetFontInfo(tp.raw, i, buf, n, ctypes.byref(flags))
+            raw = buf.value
+            try:
+                name = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                name = raw.decode("cp949", "replace")  # 한글 글꼴 이름
+    except Exception:  # noqa: BLE001
+        pass
+    ox = oy = None
+    try:
+        x, y = ctypes.c_double(), ctypes.c_double()
+        if r.FPDFText_GetCharOrigin(tp.raw, i, ctypes.byref(x), ctypes.byref(y)):
+            ox, oy = x.value, y.value
+    except Exception:  # noqa: BLE001
+        pass
+    return size, name, ox, oy
 
 
 def page_rotation(pdf, index: int) -> int:
@@ -565,7 +612,15 @@ def page_chars(pdf, index: int) -> list[tuple[str, float, float, float, float]]:
                         if ch == " " and out:  # 띄어쓰기는 위치가 없어도 글자 사이에 남긴다
                             out.append((" ",) + out[-1][1:])
                         continue
-                    out.append((ch,) + box(l, b, r, t))
+                    c = Ch(ch)
+                    if ch.strip():
+                        size, name, ox, oy = _font_info(tp, i)
+                        c.size, c.font = size, name
+                        if ox is not None:
+                            c.ox, c.oy = box.point(ox, oy)
+                        else:
+                            c.ox, c.oy = box(l, b, r, t)[0], box(l, b, r, t)[3]
+                    out.append((c,) + box(l, b, r, t))
             finally:
                 tp.close()
         finally:
@@ -645,6 +700,14 @@ def chars_in_rect(chars, rect, vertical=False):
             continue
         real = [t for t in items if t[0].strip()]
         core = [t for t in real if (t[4] - t[2]) >= 0.6 * mh] or real  # 줄 높이는 보통 글자로
-        res.append((text, min(t[1] for t in real), min(t[2] for t in core),
+        lt = LineText(text)
+        metas = [t[0] for t in core if getattr(t[0], "size", 0)]
+        if metas:
+            from collections import Counter
+            lt.size = Counter(round(m.size, 1) for m in metas).most_common(1)[0][0]
+            lt.font = Counter(m.font for m in metas).most_common(1)[0][0]
+            lt.base = sorted(m.oy for m in metas)[len(metas) // 2]
+            lt.left = min(getattr(t[0], "ox", t[1]) or t[1] for t in real)
+        res.append((lt, min(t[1] for t in real), min(t[2] for t in core),
                     max(t[3] for t in real), max(t[4] for t in core)))
     return res

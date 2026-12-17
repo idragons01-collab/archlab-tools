@@ -170,3 +170,37 @@ with tempfile.TemporaryDirectory() as t:
         assert all("," not in l[0] or "427" in l[0] or "3,000" in l[0] for l in ls), ls
     pd.close()
 print("쉼표·단위 테스트 통과")
+
+# 글씨 수정: 글자 크기·글꼴·기준선 알아보기, PC 글꼴 맞추기
+with tempfile.TemporaryDirectory() as t:
+    from reportlab.pdfgen import canvas as rc
+    pth = os.path.join(t, "f.pdf")
+    cc = rc.Canvas(pth, pagesize=(600, 800))
+    cc.setFont("Helvetica", 14); cc.drawString(100, 700, "Line one")
+    cc.drawString(100, 680, "Line two")
+    cc.showPage(); cc.save()
+    pd = c.pdfium.PdfDocument(pth)
+    ls = c.chars_in_rect(c.page_chars(pd, 0), (90, 80, 300, 130))
+    pd.close()
+    assert len(ls) == 2 and abs(ls[0][0].size - 14) < 0.5 and "Helvetica" in ls[0][0].font, ls
+    assert abs(ls[0][0].base - 100) < 0.5 and abs(ls[1][0].base - 120) < 0.5 and abs(ls[0][0].left - 100) < 0.5
+import editor as E  # noqa: E402
+E._font_list = [("Arial", "/f/arial.ttf|0"), ("맑은 고딕", "/f/malgun.ttf|0"), ("Times New Roman", "/f/times.ttf|0")]
+assert E.match_font("ABCDEF+MalgunGothic") == "/f/malgun.ttf|0"
+assert E.match_font("Helvetica") == "/f/arial.ttf|0"
+assert E.match_font("TimesNewRomanPSMT") == "/f/times.ttf|0"
+assert E.match_font("ArialMT,Bold") == "/f/arial.ttf|0"
+assert E.match_font("NoSuchFont") is None
+E._font_list = None
+a = E.make("retext", rect=(90, 80, 300, 130), text="A\nB", size=14, ox=10, oy=8, lh=20 / 14)
+lines, xs, y, size, _spec = E.text_layout(a)
+assert size == 14 and xs == [100, 100] and y == 88
+print("글씨 수정 글꼴·크기 테스트 통과")
+
+# 서명·도장 여러 페이지
+import dialogs  # noqa: E402
+assert dialogs.scope_pages(("cur", ""), 5, 2) == [2]
+assert dialogs.scope_pages(("all", ""), 3, 1) == [1, 0, 2]
+assert dialogs.scope_pages(("sel", ""), 5, 0, {3, 1}) == [1, 3]
+assert dialogs.scope_pages(("range", "2-3,5"), 5, 0) == [1, 2, 4]
+print("여러 페이지 도장 테스트 통과")

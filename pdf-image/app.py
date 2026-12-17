@@ -27,7 +27,7 @@ import printing
 import updater
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.8.3"
+APP_VERSION = "1.8.4"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -298,6 +298,7 @@ class App(_BaseTk):
         # 글자 넣기·글씨 수정의 마지막 글꼴·정렬 (다음에도 그대로)
         self.tool_fonts: dict[str, str | None] = {"text": None, "retext": None}
         self.tool_aligns = {"text": "left", "retext": "left"}
+        self.stamp_scope = ("cur", "")  # 서명·도장 넣을 페이지
         self.rot_turns, self.rot_scope = 1, "cur"  # 회전 단추: 오른쪽 90°, 지금 쪽
         self.protocol("WM_DELETE_WINDOW", self.on_close)
 
@@ -1425,17 +1426,24 @@ class App(_BaseTk):
 
     def set_tool(self, key):
         if key == "stamp":
-            p = dialogs.SignatureManager(self).show()
+            dlg = dialogs.SignatureManager(self, pages=self.cur.count if self.cur else 1,
+                                           selected=self.selected, scope=self.stamp_scope)
+            p = dlg.show()
             if not p:
                 key = "select"
             else:
                 self.pending_stamp = Path(p)
+                self.stamp_scope = dlg.scope
         self.tool = key
         for k, b in self.tool_btns.items():
             b.set_active(k == key)
         cursor = TOOL_CURSOR.get(key, "crosshair")
         self.prev_cv.configure(cursor=cursor)
-        self.tool_hint.configure(text=self.HINTS.get(key, ""))
+        hint = self.HINTS.get(key, "")
+        if key == "stamp" and self.stamp_scope[0] != "cur":
+            where = {"sel": "고른 쪽", "all": "모든 쪽", "range": f"{self.stamp_scope[1]}쪽"}[self.stamp_scope[0]]
+            hint = f"넣을 곳을 클릭하면 {where}의 같은 자리에 한 번에 들어갑니다. 두 번 클릭하면 크기를 숫자로 고칩니다."
+        self.tool_hint.configure(text=hint)
         if key != "select":
             self.sel_annot = None
             self._draw_selection()
@@ -1547,6 +1555,13 @@ class App(_BaseTk):
                        image=str(self.pending_stamp), aspect=aspect)
             self._page_annots().append(a)
             self.sel_annot = a
+            more = self._stamp_copies(a)
+            if more:
+                self._after_edit(all_thumbs=True)
+                self.tool_hint.configure(
+                    text=f"{len(more) + 1}개 페이지 같은 자리에 넣었습니다 (가로 {w_mm:g}mm). "
+                         "되돌리기 한 번이면 모두 빠집니다. 끝내려면 [선택].")
+                return
             self.tool_hint.configure(
                 text=f"넣었습니다 (가로 {w_mm:g}mm). 다른 곳·다른 페이지를 클릭하면 같은 크기로 또 들어갑니다. "
                      "두 번 클릭하면 크기를 숫자로 고칩니다. 끝내려면 [선택].")
@@ -1617,6 +1632,45 @@ class App(_BaseTk):
                     if x0 <= (b[0] + b[2]) / 2 <= x1 and y0 <= (b[1] + b[3]) / 2 <= y1]
         return []
 
+    def _retext_info(self, snaps):
+        """알아본 글자 줄들의 (크기, 맞는 PC 글꼴, PDF 글꼴 이름). 알 수 없으면 None."""
+        doc = self.cur
+        lines = [t for t, *_ in snaps if t and getattr(t, "size", 0) > 0]
+        if not lines or doc.turns(self.cur_page) or doc.vertical(self.cur_page):
+            return None
+        from collections import Counter
+        size = Counter(round(t.size * 2) / 2 for t in lines).most_common(1)[0][0]
+        fname = Counter(t.font for t in lines if t.font).most_common(1)
+        fname = fname[0][0] if fname else ""
+        try:
+            spec = E.match_font(fname)
+        except Exception:  # noqa: BLE001
+            spec = None
+        return size, spec, fname
+
+    def _retext_annot(self, snaps, union, res):
+        """원래 글자의 첫 줄 기준선·왼쪽에 맞춰 같은 크기로 다시 쓰는 글씨 수정 주석."""
+        text, size, color, spec, align = res
+        lines = [t for t, *_ in snaps if t and getattr(t, "size", 0) > 0]
+        first = lines[0]
+        lh = E.LINE_H
+        if len(lines) > 1 and size:
+            gap = (lines[-1].base - first.base) / (len(lines) - 1)
+            if gap > 0:
+                lh = gap / size
+        tx, ty = first.left, first.base - E.BASE * size
+        rows = text.split("\n")
+        w = max(E.text_size_pt(r, size, spec)[0] for r in rows) if rows else 0
+        x0 = min(union[0], tx - 0.5)
+        y0 = min(union[1], ty)
+        x1 = max(union[2], tx + w + 1)
+        y1 = max(union[3], ty + (len(rows) - 1) * size * lh + size * 1.15)
+        a = E.make("retext", rect=(x0, y0, x1, y1), text=text, color=color, font=spec, align=align, size=size)
+        a["ox"], a["oy"] = tx - x0, ty - y0
+        if abs(lh - E.LINE_H) > 1e-3:
+            a["lh"] = lh
+        return a
+
     def _p_up(self, e):
         d, self._drag = self._drag, None
         if not d or not self.cur:
@@ -1650,12 +1704,32 @@ class App(_BaseTk):
             new = []
             if t == "retext":
                 found = "\n".join(tx for tx, *_ in snaps if tx)
-                res = dialogs.TextDialog(self, "글씨 수정 (덮어쓰기)", text=found, color=self._col("retext"),
-                                         show_size=False, font=self.tool_fonts["retext"],
-                                         align=self.tool_aligns["retext"]).show()
+                info = self._retext_info(snaps)
+                if info:  # PDF 글자의 글꼴·크기를 알아봐 그대로 쓴다
+                    size0, spec0, fname = info
+                    res = dialogs.TextDialog(self, "글씨 수정 (같은 글꼴·크기)", text=found, size=size0,
+                                             color=self._col("retext"), show_size=True,
+                                             font=spec0 or self.tool_fonts["retext"],
+                                             align=self.tool_aligns["retext"]).show()
+                else:
+                    res = dialogs.TextDialog(self, "글씨 수정 (덮어쓰기)", text=found, color=self._col("retext"),
+                                             show_size=False, font=self.tool_fonts["retext"],
+                                             align=self.tool_aligns["retext"]).show()
                 if not res:
                     return
-                self.tool_fonts["retext"], self.tool_aligns["retext"] = res[3], res[4]
+                self.tool_aligns["retext"] = res[4]
+                if not info:
+                    self.tool_fonts["retext"] = res[3]
+                if info:
+                    a = self._retext_annot(snaps, union, res)
+                    new.append(a)
+                    self.cur.push_undo()
+                    self._page_annots().extend(new)
+                    self.tool_hint.configure(
+                        text=f"원래 글자: {fname or '글꼴 이름 없음'} {size0:g}pt → "
+                             f"{E.font_name(res[3])} {res[1]:g}pt 로 고쳤습니다.")
+                    self._after_edit()
+                    return
                 rr = union
                 if snaps and any(tx for tx, *_ in snaps):  # 원래 글자 크기에 맞춘 상자
                     hs = sorted(b1 - b0 for _t, a0, b0, a1, b1 in snaps)
@@ -1699,15 +1773,38 @@ class App(_BaseTk):
             return
         self._drag = None
         res = dialogs.TextDialog(self, "글자 고치기", text=a.get("text", ""), size=a.get("size", 12),
-                                 color=a.get("color", "#000000"), show_size=a["kind"] == "text",
+                                 color=a.get("color", "#000000"), show_size=a["kind"] == "text" or "size" in a,
                                  font=a.get("font"), align=a.get("align", "left")).show()
         if res:
             self.cur.push_undo()
             a["text"], a["color"], a["font"], a["align"] = res[0], res[2], res[3], res[4]
-            if a["kind"] == "text":
+            if a["kind"] == "text" or "size" in a:
                 a["size"] = res[1]
             self.sel_annot = a
             self._after_edit()
+
+    def _stamp_copies(self, a) -> list[int]:
+        """고른 범위(고른 쪽·모든 쪽·쪽 번호)의 다른 페이지에도 같은 자리·크기로 넣는다."""
+        doc = self.cur
+        try:
+            pages = dialogs.scope_pages(self.stamp_scope, doc.count, self.cur_page, self.selected)
+        except ValueError:
+            return []
+        W, H = doc.page_size(self.cur_page)
+        x0, y0, x1, y1 = E.norm_rect(a["rect"])
+        cx, cy, w, h = (x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0
+        done = []
+        for i in pages:
+            if i == self.cur_page:
+                continue
+            Wi, Hi = doc.page_size(i)
+            # 쪽 크기가 다르면 같은 비율 자리에
+            nx, ny = cx * Wi / W, cy * Hi / H
+            doc.annots.setdefault(i, []).append(
+                E.make("stamp", rect=(nx - w / 2, ny - h / 2, nx + w / 2, ny + h / 2),
+                       image=a["image"], aspect=a.get("aspect")))
+            done.append(i)
+        return done
 
     def edit_stamp_size(self, a):
         """넣은 서명·도장의 크기를 mm 숫자로 고친다 (가운데 기준)."""
@@ -2399,6 +2496,15 @@ def _selftest_body(out_file, files, log):
             with cv.PDFIUM_LOCK:
                 _pd.close()
             log.append(f"recognize={got[0][0] if got else 'none'}")
+            # 글씨 수정: 원래 글꼴·크기 알아보기 → 같은 크기·기준선으로 다시 쓰기
+            app.show_doc(app.docs[0])
+            sn = [(t, *b) for t, *b in got]
+            info = app._retext_info(sn)
+            ra = app._retext_annot(sn, sn[0][1:], ("Fixed", info[0], "#000000", info[1], "left")) if info else None
+            ok_rf = bool(info) and abs(info[0] - 20) < 0.6 and ra is not None and abs(
+                E.norm_rect(ra["rect"])[0] + ra["ox"] - 100) < 1.5 and abs(
+                E.norm_rect(ra["rect"])[1] + ra["oy"] + E.BASE * 20 - 100) < 1.5
+            log.append(f"retextfont={ok_rf} font={info[1] and E.font_name(info[1]) if info else None}")
         except Exception as ex:  # noqa: BLE001
             log.append(f"recognize=error {ex}")
         # 쪽 돌리기 → 저장하면 가로·세로가 바뀌는지, 되돌리기
@@ -2469,6 +2575,19 @@ def _selftest_body(out_file, files, log):
         st_a = doc.annots[0][-1]
         sw = (st_a["rect"][2] - st_a["rect"][0]) / E.MM
         stamp_mm = len(doc.annots[0]) == before + 1 and abs(sw - 25) < 0.2
+        # 여러 페이지에 한 번에 넣기 (모든 쪽)
+        import types
+        app.stamp_scope = ("all", "")
+        counts = [len(doc.annots.get(i, [])) for i in range(doc.count)]
+        ev = types.SimpleNamespace(x=int(ox + 450 * sc), y=int(oy + 650 * sc), state=0)
+        app._p_down(ev)
+        app._p_up(ev)
+        app.update()
+        multi = all(len(doc.annots.get(i, [])) == counts[i] + 1 for i in range(doc.count))
+        app.undo()
+        multi = multi and all(len(doc.annots.get(i, [])) == counts[i] for i in range(doc.count))
+        app.stamp_scope = ("cur", "")
+        log.append(f"stampmulti={multi} pages={doc.count}")
         app.set_tool("select")
         kinds = sorted({a["kind"] for a in doc.annots[0]})
         out_pdf = Path(tmp) / "편집.pdf"

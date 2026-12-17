@@ -66,6 +66,8 @@ jobs:
           if ($r -notmatch "typing=text,retext errors=0") { throw "typing selftest failed: $r" }
           if ($r -notmatch "recognize=Recognize me") { throw "recognize selftest failed: $r" }
           if ($r -notmatch "rotate=True") { throw "rotate selftest failed: $r" }
+          if ($r -notmatch "retextfont=True") { throw "retext font selftest failed: $r" }
+          if ($r -notmatch "stampmulti=True") { throw "multi-page stamp selftest failed: $r" }
           if ($r -notmatch "printers:\d+") { throw "printing selftest failed: $r" }
 
       - name: 설치 프로그램 만들기 (Inno Setup)
