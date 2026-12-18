@@ -27,7 +27,7 @@ import printing
 import updater
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.8.5"
+APP_VERSION = "1.8.6"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -1130,7 +1130,11 @@ class App(_BaseTk):
                 cells.append((f, False))
                 self.rotate_btn = rb
             cell(key, key, label, tip, lambda k=key: self.set_tool(k))
-        b = cell(None, "print", "인쇄", "", self.print_doc, gap=True, color="orange")
+        # 서명·도장과 인쇄 사이: 편집한 PDF 저장
+        b = cell(None, "save", "저장", "", self.save_edits, gap=True, color="orange")
+        self.action_buttons.append(b)
+        self.edit_save_btn = b
+        b = cell(None, "print", "인쇄", "", self.print_doc, color="orange")
         self.action_buttons.append(b)
 
         def reflow(_e=None):
@@ -2613,6 +2617,7 @@ def _selftest_body(out_file, files, log):
         multi = multi and all(len(doc.annots.get(i, [])) == counts[i] for i in range(doc.count))
         app.stamp_scope = ("cur", "")
         log.append(f"stampmulti={multi} pages={doc.count}")
+        log.append(f"editsave={getattr(app, 'edit_save_btn', None) is not None}")
         app.set_tool("select")
         kinds = sorted({a["kind"] for a in doc.annots[0]})
         out_pdf = Path(tmp) / "편집.pdf"
