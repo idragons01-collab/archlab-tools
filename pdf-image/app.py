@@ -27,7 +27,7 @@ import printing
 import updater
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.8.6"
+APP_VERSION = "1.8.7"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -2014,11 +2014,41 @@ class App(_BaseTk):
         if dirty:
             names = "\n".join(f"· {d.path.name}" for d in dirty[:5])
             ans = messagebox.askyesnocancel(
-                APP_NAME, f"저장하지 않은 편집 내용이 있습니다.\n{names}\n\n저장하지 않고 닫을까요?\n"
-                          "(예: 닫기 · 아니요/취소: 돌아가서 [편집 저장])")
-            if not ans:
+                APP_NAME, f"저장하지 않은 편집 내용이 있습니다.\n{names}\n\n저장하고 닫을까요?\n\n"
+                          "예: 저장하고 닫기\n아니요: 저장하지 않고 닫기\n취소: 닫지 않고 돌아가기")
+            if ans is None:
+                return
+            if ans and not self._save_before_close(dirty):
                 return
         self.destroy()
+
+    def _save_before_close(self, docs) -> bool:
+        """닫기 전에 편집한 PDF를 하나씩 저장한다. 저장 창에서 취소하면 False (닫지 않음)."""
+        open_paths = {os.path.normcase(str(d.path)) for d in self.docs}
+        for doc in docs:
+            base = self._out_base(doc) or doc.path.parent
+            while True:
+                target = filedialog.asksaveasfilename(
+                    title=f"편집한 PDF 저장 - {doc.path.name}", defaultextension=".pdf",
+                    filetypes=[("PDF 파일", "*.pdf")], initialdir=str(base),
+                    initialfile=f"{doc.path.stem}_편집.pdf")
+                if not target:
+                    return False
+                if os.path.normcase(str(Path(target))) in open_paths:
+                    messagebox.showwarning(APP_NAME, "열려 있는 파일과 다른 이름으로 저장하세요.\n(원본은 그대로 두는 것이 안전합니다)")
+                    continue
+                break
+            try:
+                self.configure(cursor="watch")
+                self.update()
+                E.save_with_annotations(doc.src_pdf, E.snapshot(doc.annots), Path(target), doc.src_pwd)
+            except Exception as e:  # noqa: BLE001
+                messagebox.showerror(APP_NAME, f"저장하지 못했습니다.\n{e}")
+                return False
+            finally:
+                self.configure(cursor="")
+            doc.dirty = False
+        return True
 
     def _update_info(self):
         doc = self.cur
