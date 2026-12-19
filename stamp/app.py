@@ -20,7 +20,7 @@ import updater
 from iconbutton import IconButton, IconSet
 
 APP_NAME = "B급stamp"
-APP_VERSION = "1.5.2"
+APP_VERSION = "1.5.3"
 FONT_UI = ("Malgun Gothic", 10)
 PREVIEW = 360
 BG = "#f4f5f7"
