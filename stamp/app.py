@@ -17,10 +17,11 @@ import appframe
 import fontscan
 import stampcore as S
 import updater
+import winpos
 from iconbutton import IconButton, IconSet
 
 APP_NAME = "B급stamp"
-APP_VERSION = "1.5.3"
+APP_VERSION = "1.5.4"
 FONT_UI = ("Malgun Gothic", 10)
 PREVIEW = 360
 BG = "#f4f5f7"
@@ -60,9 +61,8 @@ class App(tk.Tk):
         except Exception:
             pass
         k = max(1.0, self.winfo_fpixels("1i") / 96)
-        sh = self.winfo_screenheight() - 80
-        self.geometry(f"{int(1180 * k)}x{min(int(800 * k), sh)}")
-        self.minsize(int(1080 * k), min(int(640 * k), sh))
+        w, h = winpos.place(self, int(1180 * k), int(800 * k))
+        self.minsize(min(int(1080 * k), w), min(int(640 * k), h))
         self.configure(bg="#f4f5f7")
         self.q: queue.Queue = queue.Queue()
         self.fonts: list[fontscan.FontInfo] = []
