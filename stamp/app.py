@@ -20,7 +20,7 @@ import updater
 from iconbutton import IconButton, IconSet
 
 APP_NAME = "B급stamp"
-APP_VERSION = "1.5.1"
+APP_VERSION = "1.5.2"
 FONT_UI = ("Malgun Gothic", 10)
 PREVIEW = 360
 BG = "#f4f5f7"
@@ -54,6 +54,7 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title(f"{APP_NAME}  v{APP_VERSION}")
+        appframe.color_title(self)
         try:
             self.iconbitmap(str(S.resource_dir() / "app.ico"))
         except Exception:
@@ -146,7 +147,6 @@ class App(tk.Tk):
         self._vars()
 
         # ---- 맨 윗줄: 외곽 없는 아이콘 + 이름 ----
-        self.head = appframe.make_head(self, APP_NAME, APP_VERSION, "단추를 길게 누르면 설정 창이 열립니다")
         bar = tk.Frame(self, bg=BG, padx=8, pady=2)
         bar.pack(fill="x")
         for icon, label, cmd, long in (("png", "PNG 저장", self.save_png, self.pop_png),
@@ -161,6 +161,8 @@ class App(tk.Tk):
         f.pack(side="left", padx=3)
         f, self.upd_btn = self._icon_cell(bar, "update", "업데이트", lambda: self.check_update(True))
         f.pack(side="right")
+        tk.Label(bar, text="단추를 길게 누르면 설정 창이 열립니다", bg=BG, fg="#999",
+                 font=("Malgun Gothic", 8)).pack(side="right", padx=10)
         tk.Frame(self, bg="#c9ccd3", height=1).pack(fill="x")
 
         body = tk.Frame(self, bg=BG, padx=10, pady=8)
