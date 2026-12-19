@@ -19,10 +19,11 @@ import appframe
 import photocore as P
 import videocore as V
 import updater
+import winpos
 from iconbutton import IconButton, IconSet
 
 APP_NAME = "B급뷰"
-APP_VERSION = "1.1.4"
+APP_VERSION = "1.1.5"
 FONT_UI = ("Malgun Gothic", 10)
 BG = "#f4f5f7"
 VIEW_BG = "#e4e6ea"
@@ -78,9 +79,8 @@ class App(tk.Tk):
         except Exception:  # noqa: BLE001
             pass
         k = max(1.0, self.winfo_fpixels("1i") / 96)
-        sh = self.winfo_screenheight() - 80
-        self.geometry(f"{int(1360 * k)}x{min(int(860 * k), sh)}")
-        self.minsize(int(1100 * k), min(int(640 * k), sh))
+        w, h = winpos.place(self, int(1360 * k), int(860 * k))
+        self.minsize(min(int(1100 * k), w), min(int(640 * k), h))
         self.configure(bg=BG)
         self.q: queue.Queue = queue.Queue()
         self.cfg = load_settings()
@@ -1002,7 +1002,7 @@ class App(tk.Tk):
         d.configure(bg=BG)
         d.transient(self)
         k = max(1.0, self.winfo_fpixels("1i") / 96)
-        d.geometry(f"{int(w * k)}x{int(h * k)}+{self.winfo_rootx() + 80}+{self.winfo_rooty() + 60}")
+        winpos.place(d, int(w * k), int(h * k), (self.winfo_rootx() + 80, self.winfo_rooty() + 60))
         try:
             d.iconbitmap(str(P.resource_dir() / "app.ico"))
         except Exception:  # noqa: BLE001
