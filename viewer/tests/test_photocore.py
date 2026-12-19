@@ -97,6 +97,17 @@ def safe_rename(d: Path) -> None:
     assert look() == {"2.jpg": "1.jpg", "3.jpg": "2.jpg", "4.jpg": "3.jpg", "5.jpg": "4.jpg", ".~bview0.jpg": ".~bview0.jpg"}, look()
 
 
+def window_fits() -> None:
+    """창을 화면 안에 넣는 계산: 벗어난 만큼만 당기고, 큰 창은 줄인다."""
+    import winpos
+    area = (0, 0, 1920, 1040)
+    assert winpos.fit(234, 100, 1376, 899, area) == (234, 100, 1376, 899)   # 안에 있으면 그대로
+    assert winpos.fit(234, 234, 1376, 899, area) == (234, 141, 1376, 899)   # 아래로 벗어남
+    assert winpos.fit(900, -30, 1376, 899, area) == (544, 0, 1376, 899)     # 오른쪽·위로 벗어남
+    assert winpos.fit(50, 50, 2056, 1329, area) == (0, 0, 1920, 1040)       # 화면보다 큼
+    assert winpos.fit(-200, 10, 800, 600, (-1920, 0, 0, 1040)) == (-800, 10, 800, 600)  # 왼쪽 모니터
+
+
 def run() -> str:
     tmp = Path(tempfile.mkdtemp(prefix="bview_"))
     src = tmp / "원본"
@@ -130,6 +141,7 @@ def run() -> str:
     assert pdf[:5] == b"%PDF-" and len(pdf) > 5000
     safe_rotate(tmp / "회전")
     safe_rename(tmp / "이름")
+    window_fits()
     return f"core=ok sites={len(sites)} sheet_pages={pages}"
 
 
