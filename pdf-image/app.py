@@ -19,6 +19,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from PIL import Image, ImageTk
 
+import appframe
 import converter as cv
 import dialogs
 from iconbutton import IconButton, IconSet
@@ -27,7 +28,7 @@ import printing
 import updater
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.8.7"
+APP_VERSION = "1.8.8"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -304,9 +305,11 @@ class App(_BaseTk):
 
         self.icons = IconSet(self)
         self._bg = style.lookup("TFrame", "background") or self.cget("bg")
+        self.head = appframe.make_head(self, APP_NAME, APP_VERSION,
+                                       "파일을 창에 끌어다 놓아도 열립니다" if HAS_DND else "")
         self._build_toolbar()
-        self._build_body()
         self._build_statusbar()
+        self._build_body()
         self._bind_keys()
         if HAS_DND:
             self.drop_target_register(DND_FILES)
@@ -372,9 +375,6 @@ class App(_BaseTk):
         f, self.upd_btn = self._icon_cell(bar, "update", "업데이트", lambda: self.check_update(manual=True),
                                           kind="square")
         f.pack(side="right")
-        ttk.Label(bar, text=f"v{APP_VERSION}", style="Sub.TLabel").pack(side="right", padx=6)
-        hint = "파일을 창에 끌어다 놓아도 열립니다" if HAS_DND else ""
-        ttk.Label(bar, text=hint, style="Sub.TLabel").pack(side="right", padx=10)
 
     def _build_body(self):
         pw = ttk.PanedWindow(self, orient="horizontal")
@@ -754,12 +754,9 @@ class App(_BaseTk):
             holder.yview_scroll(int(-e.delta / 120), "units")
 
     def _build_statusbar(self):
-        bar = ttk.Frame(self, padding=(8, 4))
-        bar.pack(fill="x")
-        self.status = ttk.Label(bar, text="")
-        self.status.pack(side="left", fill="x", expand=True)
-        self.bar = ttk.Progressbar(bar, mode="determinate", length=260)
-        self.bar.pack(side="right")
+        self.status_box, self.status = appframe.make_status(self)
+        self.bar = ttk.Progressbar(self.status_box, mode="determinate", length=260)
+        self.bar.pack(side="right", padx=(0, 10), before=self.status)
 
     def _bind_keys(self):
         self.bind("<Control-o>", lambda e: self.open_files())
