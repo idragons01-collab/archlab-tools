@@ -11,6 +11,92 @@ import photocore as P  # noqa: E402
 from samples import make_samples  # noqa: E402
 
 
+def safe_rotate(d: Path) -> None:
+    """여러 장짜리 파일은 그대로 두고, 보조 사진이 붙은 휴대폰 JPG는 촬영 정보를 지킨다."""
+    d.mkdir()
+    pics = [Image.new("RGB", (80, 60), c) for c in ("red", "green", "blue")]
+    for name in ("a.tif", "a.gif", "a.webp", "a.png"):
+        pics[0].save(d / name, save_all=True, append_images=pics[1:])
+        before = (d / name).read_bytes()
+        try:
+            P.rotate_file(d / name, True)
+            raise AssertionError(name)
+        except P.MultiPageError:
+            pass
+        assert (d / name).read_bytes() == before, name
+    for name in ("b.tif", "b.gif", "b.webp", "b.png", "b.jpg", "b.bmp"):
+        pics[0].save(d / name)
+        P.rotate_file(d / name, True)
+        with Image.open(d / name) as im:
+            assert im.size == (60, 80), name
+    draw = Image.effect_noise((90, 50), 80)  # 스캔 TIFF: 흑백·회색·컬러, 압축 방식마다 그림이 그대로여야 한다
+    for mode, comp in (("1", "group4"), ("1", None), ("L", "tiff_lzw"), ("RGB", "tiff_lzw"), ("RGB", None), ("RGB", "tiff_adobe_deflate")):
+        pic = draw.convert(mode)
+        pic.save(d / "s.tif", compression=comp, dpi=(300, 200))
+        P.rotate_file(d / "s.tif", True)
+        with Image.open(d / "s.tif") as im:
+            want = pic.transpose(Image.Transpose.ROTATE_270)
+            assert im.size == (50, 90) and im.convert("RGB").tobytes() == want.convert("RGB").tobytes(), (mode, comp)
+            assert tuple(round(x) for x in im.info["dpi"]) == (200, 300), im.info["dpi"]
+    ex = Image.Exif()
+    ex[0x0110], ex[0x0132] = "Galaxy", "2026:12:01 09:10:00"
+    pics[0].save(d / "c.jpg", format="MPO", save_all=True, append_images=pics[1:2], exif=ex.tobytes())
+    P.rotate_file(d / "c.jpg", True)
+    with Image.open(d / "c.jpg") as im:
+        assert im.size == (60, 80) and im.getexif()[0x0110] == "Galaxy" and im.getexif()[0x0132] == ex[0x0132]
+    assert not list(d.glob("*.~rot*"))
+
+
+def safe_rename(d: Path) -> None:
+    """몇 번째에서 실패하든 이름과 내용이 처음과 같아야 한다."""
+    d.mkdir()
+    names = ["1.jpg", "2.jpg", "3.jpg", "4.jpg"]
+    for n in names + [".~bview0.jpg"]:  # 예전에 남은 임시 파일도 덮어쓰면 안 된다
+        (d / n).write_text(n)
+    plan = [(d / a, d / b) for a, b in zip(names, names[1:] + ["5.jpg"])]  # 새 이름이 옆 사진 이름과 겹침
+
+    def look():
+        return {p.name: p.read_text() for p in d.iterdir()}
+    start, real = look(), os.rename
+    for bad in range(1, 9):
+        calls = []
+
+        def fake(a, b):
+            calls.append(1)
+            if len(calls) == bad:
+                raise PermissionError(13, "사용 중")
+            real(a, b)
+        os.rename = fake
+        try:
+            P.apply_rename(plan)
+            raise AssertionError(bad)
+        except P.RenameError as e:
+            assert not e.left, (bad, e.left)
+        finally:
+            os.rename = real
+        assert look() == start, (bad, look())
+
+    calls = []
+
+    def stuck(a, b):  # 3번째에서 실패하고 첫 사진은 되돌리지도 못하는 경우
+        calls.append(1)
+        if len(calls) == 3 or len(calls) > 3 and Path(b).name == "1.jpg":
+            raise PermissionError(13, "사용 중")
+        real(a, b)
+    os.rename = stuck
+    try:
+        P.apply_rename(plan)
+        raise AssertionError("stuck")
+    except P.RenameError as e:
+        assert [o.name for _, o in e.left] == ["1.jpg"] and e.left[0][0].read_text() == "1.jpg" and "1.jpg" in str(e)
+        real(*e.left[0])
+    finally:
+        os.rename = real
+    assert look() == start
+    assert P.apply_rename(plan) == 4
+    assert look() == {"2.jpg": "1.jpg", "3.jpg": "2.jpg", "4.jpg": "3.jpg", "5.jpg": "4.jpg", ".~bview0.jpg": ".~bview0.jpg"}, look()
+
+
 def run() -> str:
     tmp = Path(tempfile.mkdtemp(prefix="bview_"))
     src = tmp / "원본"
@@ -42,6 +128,8 @@ def run() -> str:
         pages += P.make_photo_sheet(items, tmp / f"사진대지_{per}.pdf", project="○○동 근린생활시설 신축공사", per_page=per)
     pdf = (tmp / "사진대지_2.pdf").read_bytes()
     assert pdf[:5] == b"%PDF-" and len(pdf) > 5000
+    safe_rotate(tmp / "회전")
+    safe_rename(tmp / "이름")
     return f"core=ok sites={len(sites)} sheet_pages={pages}"
 
 
