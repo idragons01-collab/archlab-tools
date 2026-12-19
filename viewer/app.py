@@ -22,7 +22,7 @@ import updater
 from iconbutton import IconButton, IconSet
 
 APP_NAME = "B급뷰"
-APP_VERSION = "1.1.1"
+APP_VERSION = "1.1.2"
 FONT_UI = ("Malgun Gothic", 10)
 BG = "#f4f5f7"
 VIEW_BG = "#e4e6ea"
@@ -72,6 +72,7 @@ class App(tk.Tk):
     def __init__(self, start: str | None = None):
         super().__init__()
         self.title(f"{APP_NAME}  v{APP_VERSION}")
+        appframe.color_title(self)
         try:
             self.iconbitmap(str(P.resource_dir() / "app.ico"))
         except Exception:  # noqa: BLE001
@@ -192,7 +193,6 @@ class App(tk.Tk):
         self._btns: dict[str, IconButton] = {}
 
         # ---- 맨 윗줄 ----
-        self.head = appframe.make_head(self, APP_NAME, APP_VERSION, "단추를 길게 누르면 설정 창이 열립니다")
         self.bar = bar = tk.Frame(self, bg=BG, padx=8, pady=2)
         bar.pack(fill="x")
         self._icon_cell(bar, "open_folder", "폴더 열기", self.ask_folder)
@@ -219,6 +219,8 @@ class App(tk.Tk):
         self.upd_btn = IconButton(f, self.icons, "update", lambda: self.check_update(True), bg=BG, kind="square")
         self.upd_btn.pack()
         tk.Label(f, text="업데이트", bg=BG, fg="#333", font=("Malgun Gothic", 8, "bold")).pack()
+        tk.Label(bar, text="단추를 길게 누르면 설정 창이 열립니다", bg=BG, fg="#999",
+                 font=("Malgun Gothic", 8)).pack(side="right", padx=10)
         self.bar_line = tk.Frame(self, bg=LINE, height=1)
         self.bar_line.pack(fill="x")
 
@@ -850,7 +852,7 @@ class App(tk.Tk):
             self.exit_full()
             return
         self._full = True
-        for w in (self.head, self.bar, self.bar_line, self.status_box, self.title_bar, self.strip_box):
+        for w in (self.bar, self.bar_line, self.status_box, self.title_bar, self.strip_box):
             w.pack_forget()
         self.pw.forget(self.left)
         self.pw.forget(self.right)
@@ -868,7 +870,6 @@ class App(tk.Tk):
         self.attributes("-fullscreen", False)
         self.view.configure(bg=VIEW_BG)
         self.pw.pack_forget()
-        self.head.pack(fill="x")
         self.bar.pack(fill="x")
         self.bar_line.pack(fill="x")
         self.status_box.pack(fill="x", side="bottom")
