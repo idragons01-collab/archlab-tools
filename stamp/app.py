@@ -13,13 +13,14 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
 
+import appframe
 import fontscan
 import stampcore as S
 import updater
 from iconbutton import IconButton, IconSet
 
 APP_NAME = "B급stamp"
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.5.1"
 FONT_UI = ("Malgun Gothic", 10)
 PREVIEW = 360
 BG = "#f4f5f7"
@@ -145,11 +146,9 @@ class App(tk.Tk):
         self._vars()
 
         # ---- 맨 윗줄: 외곽 없는 아이콘 + 이름 ----
+        self.head = appframe.make_head(self, APP_NAME, APP_VERSION, "단추를 길게 누르면 설정 창이 열립니다")
         bar = tk.Frame(self, bg=BG, padx=8, pady=2)
         bar.pack(fill="x")
-        tk.Label(bar, text="B급stamp", bg=BG, fg=ACCENT, font=("Malgun Gothic", 14, "bold")).pack(
-            side="left", padx=(4, 10))
-        self._vsep(bar)
         for icon, label, cmd, long in (("png", "PNG 저장", self.save_png, self.pop_png),
                                        ("pdf", "PDF 저장", self.save_pdf, self.pop_pdf),
                                        ("to_bpdf", "B급PDF 보관함", self.to_bpdf, None)):
@@ -162,9 +161,6 @@ class App(tk.Tk):
         f.pack(side="left", padx=3)
         f, self.upd_btn = self._icon_cell(bar, "update", "업데이트", lambda: self.check_update(True))
         f.pack(side="right")
-        tk.Label(bar, text=f"v{APP_VERSION}", bg=BG, fg="#777", font=("Malgun Gothic", 9)).pack(side="right", padx=6)
-        tk.Label(bar, text="단추를 길게 누르면 설정 창이 열립니다", bg=BG, fg="#999",
-                 font=("Malgun Gothic", 8)).pack(side="right", padx=10)
         tk.Frame(self, bg="#c9ccd3", height=1).pack(fill="x")
 
         body = tk.Frame(self, bg=BG, padx=10, pady=8)
@@ -271,8 +267,7 @@ class App(tk.Tk):
         self.prev = tk.Label(card, bg="white")
         self.prev.pack(expand=True)
 
-        self.status = tk.Label(self, bg=BG, fg="#666", font=("Malgun Gothic", 9), anchor="w", padx=14, pady=4)
-        self.status.pack(fill="x", side="bottom")
+        self.status_box, self.status = appframe.make_status(self)
 
         for v in (self.name, self.ring, self.center, self.layout, self.size, self.mark, self.mark_n,
                   self.order, self.add_in, self.color, self.worn, self.oval, self.fill, self.double,
