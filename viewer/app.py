@@ -15,13 +15,14 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
 
+import appframe
 import photocore as P
 import videocore as V
 import updater
 from iconbutton import IconButton, IconSet
 
 APP_NAME = "B급뷰"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.1.1"
 FONT_UI = ("Malgun Gothic", 10)
 BG = "#f4f5f7"
 VIEW_BG = "#e4e6ea"
@@ -191,10 +192,9 @@ class App(tk.Tk):
         self._btns: dict[str, IconButton] = {}
 
         # ---- 맨 윗줄 ----
+        self.head = appframe.make_head(self, APP_NAME, APP_VERSION, "단추를 길게 누르면 설정 창이 열립니다")
         self.bar = bar = tk.Frame(self, bg=BG, padx=8, pady=2)
         bar.pack(fill="x")
-        tk.Label(bar, text="B급뷰", bg=BG, fg=ACCENT, font=("Malgun Gothic", 14, "bold")).pack(side="left", padx=(4, 10))
-        self._vsep(bar)
         self._icon_cell(bar, "open_folder", "폴더 열기", self.ask_folder)
         self._icon_cell(bar, "open_file", "사진 열기", self.ask_file)
         self._vsep(bar)
@@ -219,14 +219,10 @@ class App(tk.Tk):
         self.upd_btn = IconButton(f, self.icons, "update", lambda: self.check_update(True), bg=BG, kind="square")
         self.upd_btn.pack()
         tk.Label(f, text="업데이트", bg=BG, fg="#333", font=("Malgun Gothic", 8, "bold")).pack()
-        tk.Label(bar, text=f"v{APP_VERSION}", bg=BG, fg="#777", font=("Malgun Gothic", 9)).pack(side="right", padx=6)
-        tk.Label(bar, text="단추를 길게 누르면 설정 창이 열립니다", bg=BG, fg="#999",
-                 font=("Malgun Gothic", 8)).pack(side="right", padx=10)
         self.bar_line = tk.Frame(self, bg=LINE, height=1)
         self.bar_line.pack(fill="x")
 
-        self.status = tk.Label(self, bg=BG, fg="#666", font=("Malgun Gothic", 9), anchor="w", padx=14, pady=3)
-        self.status.pack(fill="x", side="bottom")
+        self.status_box, self.status = appframe.make_status(self)
 
         # ---- 몸통: 왼쪽 폴더 | 가운데 사진 | 오른쪽 기능 (회색 줄로 폭 조절) ----
         self.pw = pw = tk.PanedWindow(self, orient="horizontal", bg=LINE, sashwidth=4, bd=0, sashrelief="flat")
@@ -854,7 +850,7 @@ class App(tk.Tk):
             self.exit_full()
             return
         self._full = True
-        for w in (self.bar, self.bar_line, self.status, self.title_bar, self.strip_box):
+        for w in (self.head, self.bar, self.bar_line, self.status_box, self.title_bar, self.strip_box):
             w.pack_forget()
         self.pw.forget(self.left)
         self.pw.forget(self.right)
@@ -872,9 +868,10 @@ class App(tk.Tk):
         self.attributes("-fullscreen", False)
         self.view.configure(bg=VIEW_BG)
         self.pw.pack_forget()
+        self.head.pack(fill="x")
         self.bar.pack(fill="x")
         self.bar_line.pack(fill="x")
-        self.status.pack(fill="x", side="bottom")
+        self.status_box.pack(fill="x", side="bottom")
         self.pw.pack(fill="both", expand=True)
         self.pw.forget(self.mid)
         self.pw.add(self.left, minsize=170, width=240)
