@@ -162,16 +162,34 @@ def thumbnail(path: Path, size: int) -> Image.Image:
     return im
 
 
+# TIFF에서 옮겨 적을 설명 정보. 크기·압축처럼 그림 구조를 적은 값까지 옮기면 돌린 그림이 깨진다.
+_TIFF_KEEP = {270, 271, 272, 274, 282, 283, 296, 305, 306, 315, 700, 33432, 34675, 0x8769, 0x8825}
+
+
+class MultiPageError(ValueError):
+    """여러 장이 든 파일이라 돌려 저장하면 나머지 장이 없어지는 경우."""
+
+
 def rotate_file(path: Path, clockwise: bool) -> None:
-    """사진 파일 자체를 90° 돌려 저장 (촬영 정보 유지)."""
+    """사진 파일 자체를 90° 돌려 저장 (촬영 정보 유지). 여러 장짜리 파일은 건드리지 않는다."""
     path = Path(path)
-    src = Image.open(path)
-    exif = src.getexif()
-    fmt = src.format
-    im = ImageOps.exif_transpose(src)
-    im = im.transpose(Image.Transpose.ROTATE_270 if clockwise else Image.Transpose.ROTATE_90)
+    with Image.open(path) as src:
+        fmt = src.format
+        pages = getattr(src, "n_frames", 1)
+        if fmt == "MPO":  # 보조 사진이 붙은 휴대폰 JPG: 보이는 사진만 보통 JPG로 저장
+            fmt = "JPEG"
+        elif pages > 1:
+            raise MultiPageError(f"{pages}장이 들어 있는 파일입니다.")
+        exif = src.getexif()
+        im = ImageOps.exif_transpose(src)
+        im = im.transpose(Image.Transpose.ROTATE_270 if clockwise else Image.Transpose.ROTATE_90)
     if 0x0112 in exif:
         exif[0x0112] = 1
+    if fmt == "TIFF":
+        for tag in [t for t in exif if t not in _TIFF_KEEP]:
+            del exif[tag]
+        if 282 in exif and 283 in exif:  # 가로·세로 해상도도 함께 바뀐다
+            exif[282], exif[283] = exif[283], exif[282]
     kw = {}
     if fmt == "JPEG":
         kw = dict(quality=95, subsampling=0, exif=exif.tobytes())
@@ -179,10 +197,13 @@ def rotate_file(path: Path, clockwise: bool) -> None:
             im = im.convert("RGB")
     elif fmt in ("PNG", "WEBP", "TIFF"):
         kw = {"exif": exif.tobytes()} if len(exif) else {}
-    tmp = path.with_name(path.stem + ".~rot" + path.suffix)
-    im.save(tmp, format=fmt, **kw)
-    src.close()
-    os.replace(tmp, path)
+    tmp = _unique(path.with_name(path.stem + ".~rot" + path.suffix))
+    try:
+        im.save(tmp, format=fmt, **kw)
+        os.replace(tmp, path)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def recycle(paths: Iterable[Path]) -> None:
@@ -331,20 +352,61 @@ def plan_rename(infos: list[PhotoInfo], pattern: str, site: str = "", start: int
     return out
 
 
+class RenameError(OSError):
+    """이름 바꾸기 실패. left = 원래 이름으로 되돌리지 못한 (지금 파일, 원래 파일) 목록."""
+
+    def __init__(self, text: str, left: list[tuple[Path, Path]]):
+        super().__init__(text)
+        self.left = left
+
+    def __str__(self):
+        return self.args[0]
+
+
 def apply_rename(plan: list[tuple[Path, Path]]) -> int:
-    """두 단계(임시 이름 → 새 이름)로 바꿔 이름이 겹쳐도 안전하게."""
+    """두 단계(임시 이름 → 새 이름)로 바꿔 이름이 겹쳐도 안전하게. 중간에 실패하면 모두 되돌린다."""
     plan = [(a, b) for a, b in plan if a != b]
-    temps = []
-    for i, (a, b) in enumerate(plan):
-        t = a.with_name(f".~bview{i}{a.suffix}")
-        os.replace(a, t)
-        temps.append((t, b, a))
-    done = 0
-    for t, b, a in temps:
-        target = b if not b.exists() else _unique(b)
-        os.replace(t, target)
-        done += 1
-    return done
+    log: list[tuple[Path, Path]] = []  # 실제로 바꾼 순서 (전, 후)
+    name = ""
+
+    def move(a: Path, b: Path):
+        os.rename(a, b)  # os.replace와 달리 이미 있는 파일을 덮어쓰지 않는다
+        log.append((a, b))
+
+    try:
+        temps = []
+        for i, (a, b) in enumerate(plan):
+            name = a.name
+            t = _unique(a.with_name(f".~bview{i}{a.suffix}"))
+            move(a, t)
+            temps.append((t, b, a))
+        for t, b, a in temps:
+            name = a.name
+            move(t, _unique(b))
+    except OSError as e:
+        first: dict[Path, Path] = {}  # 지금 파일 → 맨 처음 이름
+        for a, b in log:
+            first[b] = first.pop(a, a)
+        for a, b in reversed(log):
+            try:
+                os.rename(b, a)
+                orig = first.pop(b)
+                if a != orig:
+                    first[a] = orig
+            except OSError:
+                pass
+        left = list(first.items())
+        why = "다른 프로그램이 이 파일을 쓰고 있습니다." if isinstance(e, PermissionError) else str(e)
+        text = f"{name}: {why}\n\n"
+        if left:
+            text += "아래 파일은 원래 이름으로 되돌리지 못했습니다. 사진 내용은 그대로입니다.\n"
+            text += "\n".join(f"{now.name}  (원래 이름: {orig.name})" for now, orig in left[:15])
+            if len(left) > 15:
+                text += f"\n… 외 {len(left) - 15}장"
+        else:
+            text += "사진 이름은 모두 원래대로 두었습니다. 그 프로그램을 닫고 다시 해 주세요."
+        raise RenameError(text, left) from e
+    return len(plan)
 
 
 # ------------------------------------------------------------------ 크기·형식 바꾸기

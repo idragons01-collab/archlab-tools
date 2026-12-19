@@ -22,7 +22,7 @@ import updater
 from iconbutton import IconButton, IconSet
 
 APP_NAME = "B급뷰"
-APP_VERSION = "1.1.2"
+APP_VERSION = "1.1.3"
 FONT_UI = ("Malgun Gothic", 10)
 BG = "#f4f5f7"
 VIEW_BG = "#e4e6ea"
@@ -816,6 +816,10 @@ class App(tk.Tk):
         f = self.files[self.cur]
         try:
             P.rotate_file(f, clockwise)
+        except P.MultiPageError as e:
+            messagebox.showinfo(APP_NAME, f"{f.name}\n\n{e}\n돌려서 저장하면 첫 장만 남고 나머지가 없어지므로 "
+                                "돌리지 않았습니다. 파일은 그대로입니다.", parent=self)
+            return
         except Exception as e:  # noqa: BLE001
             messagebox.showerror(APP_NAME, f"돌리지 못했습니다.\n{e}", parent=self)
             return
@@ -1192,7 +1196,11 @@ class App(tk.Tk):
             try:
                 n = P.apply_rename(plan)
             except Exception as e:  # noqa: BLE001
-                messagebox.showerror(APP_NAME, f"이름을 바꾸지 못했습니다.\n{e}", parent=d)
+                messagebox.showerror(APP_NAME, f"이름을 바꾸지 못했습니다.\n\n{e}", parent=d)
+                if getattr(e, "left", None):  # 이름이 달라진 파일이 있으면 목록을 다시 읽는다
+                    d.destroy()
+                    self._info_cache.clear()
+                    self.load_folder(self.folder)
                 return
             d.destroy()
             self._info_cache.clear()
