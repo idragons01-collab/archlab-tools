@@ -26,9 +26,10 @@ from iconbutton import IconButton, IconSet
 import editor as E
 import printing
 import updater
+import winpos
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.8.10"
+APP_VERSION = "1.8.11"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -251,8 +252,8 @@ class App(_BaseTk):
         super().__init__()
         self.title(f"{APP_NAME}  v{APP_VERSION}")
         appframe.color_title(self)
-        self.geometry("1280x800")
-        self.minsize(1000, 620)
+        w, h = winpos.place(self, 1280, 800)
+        self.minsize(min(1000, w), min(620, h))
         try:
             self.iconbitmap(resource_path("app.ico"))
         except Exception:

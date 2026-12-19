@@ -8,6 +8,7 @@ from tkinter import colorchooser, filedialog, messagebox, ttk
 from PIL import Image, ImageDraw, ImageTk
 
 import editor as E
+import winpos
 
 APP_NAME = "B급PDF"
 
@@ -27,7 +28,7 @@ class _Modal(tk.Toplevel):
         m = self.master
         x = m.winfo_rootx() + (m.winfo_width() - self.winfo_reqwidth()) // 2
         y = m.winfo_rooty() + (m.winfo_height() - self.winfo_reqheight()) // 3
-        self.geometry(f"+{max(0, x)}+{max(0, y)}")
+        winpos.move(self, x, y, (m.winfo_rootx() + m.winfo_width() // 2, m.winfo_rooty() + m.winfo_height() // 2))
         self.grab_set()
         self.focus_set()
         self.wait_window(self)
