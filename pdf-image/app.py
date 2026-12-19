@@ -28,7 +28,7 @@ import printing
 import updater
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.8.8"
+APP_VERSION = "1.8.9"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -250,6 +250,7 @@ class App(_BaseTk):
     def __init__(self):
         super().__init__()
         self.title(f"{APP_NAME}  v{APP_VERSION}")
+        appframe.color_title(self)
         self.geometry("1280x800")
         self.minsize(1000, 620)
         try:
@@ -305,8 +306,6 @@ class App(_BaseTk):
 
         self.icons = IconSet(self)
         self._bg = style.lookup("TFrame", "background") or self.cget("bg")
-        self.head = appframe.make_head(self, APP_NAME, APP_VERSION,
-                                       "파일을 창에 끌어다 놓아도 열립니다" if HAS_DND else "")
         self._build_toolbar()
         self._build_statusbar()
         self._build_body()
@@ -375,6 +374,8 @@ class App(_BaseTk):
         f, self.upd_btn = self._icon_cell(bar, "update", "업데이트", lambda: self.check_update(manual=True),
                                           kind="square")
         f.pack(side="right")
+        hint = "파일을 창에 끌어다 놓아도 열립니다" if HAS_DND else ""
+        ttk.Label(bar, text=hint, style="Sub.TLabel").pack(side="right", padx=10)
 
     def _build_body(self):
         pw = ttk.PanedWindow(self, orient="horizontal")
