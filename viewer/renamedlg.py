@@ -243,7 +243,6 @@ class Review(PhotoReview):
 
     def __init__(self, owner: RenameDialog, at: int):
         super().__init__(owner, [a for a, _b in owner.plan], at, "하나씩 확인하기", "새 이름")
-        self.app._btn(self.foot, "이 사진은 그대로 두기", self.skip)
         self.show()
 
     def _auto(self) -> Path:
@@ -265,6 +264,7 @@ class Review(PhotoReview):
         self.v.set(new.stem)
         self.ext.configure(text=new.suffix)
         self._clear_chips()
+        self._side_chip("그대로 두기 취소" if o.state.get(p) == "skip" else "이름 그대로 두기", self.skip)
         if o.classing:
             self._class_chip()
             before = o.contents.get(self.order[self.i - 1]) if self.i else None
@@ -284,12 +284,21 @@ class Review(PhotoReview):
             messagebox.showinfo(self.o.title, "새 이름을 써 주세요.", parent=self.w)
             return False
         self.o.manual[self.path] = P.safe_name(t)
+        if self.o.state.get(self.path) == "skip":  # 그대로 두기로 했다가 이름을 쓴 사진
+            del self.o.state[self.path]
         return True
 
     def skip(self):
-        self.o.state[self.path] = "skip"
-        self._next()
+        """이 사진의 이름은 바꾸지 않기로 하고 다음으로 간다. 다시 누르면 취소한다."""
+        o, p = self.o, self.path
+        if o.state.get(p) == "skip":
+            del o.state[p]
+        else:
+            o.state[p] = "skip"
+            self.i += not self.last
+        self.show()
 
-    def _finish(self):
-        self.w.destroy()
-        self.o.go()
+    def ok(self):
+        if self._confirm():
+            self.w.destroy()
+            self.o.go()

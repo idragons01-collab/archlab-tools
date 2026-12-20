@@ -303,7 +303,6 @@ class CaptionReview(PhotoReview):
 
     def __init__(self, owner: SheetDialog, at: int):
         super().__init__(owner, [r.path for r in owner.rows], at, "한 장씩 확인하기", "설명")
-        self.app._btn(self.foot, "설명 비우기", self.clear)
         self.show()
 
     @property
@@ -333,7 +332,7 @@ class CaptionReview(PhotoReview):
         self._shown()
 
     def say(self, text: str):
-        """칸에 글을 넣는다. 확인을 눌러야 정해진다."""
+        """칸에 글을 넣는다. [다음]이나 [확인]을 눌러야 정해진다."""
         self.v.set(text)
         self.e.focus_set()
         self.e.icursor("end")
@@ -346,18 +345,13 @@ class CaptionReview(PhotoReview):
         else:
             self.say(before.text.get())
 
-    def clear(self):
-        self.say("")
-
     def _keep_text(self) -> bool:
         t = self.v.get().strip()
         if t != self.first.strip():
             self.row.text.set(t)
         return True
 
-    def _next(self):
+    def _confirm(self) -> bool:
+        done = super()._confirm()
         self.o._mark(self.row)
-        super()._next()
-
-    def _finish(self):
-        self.w.destroy()
+        return done

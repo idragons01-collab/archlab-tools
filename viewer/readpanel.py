@@ -318,7 +318,10 @@ class PhotoReader:
 
 
 class PhotoReview:
-    """사진을 크게 보며 하나씩 확인하는 창의 바탕. 이어받는 쪽은 show, _keep_text, _finish 를 채운다."""
+    """사진을 크게 보며 하나씩 확인하는 창의 바탕. 이어받는 쪽은 show, _keep_text 를 채운다.
+
+    [다음]과 [확인(OK)]은 지금 사진을 확인한 것으로 적는다. [다음]은 다음 사진으로, [확인(OK)]은 창을 닫고 끝낸다.
+    """
 
     def __init__(self, owner: PhotoReader, order: list[Path], at: int, title: str, label: str):
         self.o, app, bg = owner, owner.app, owner.bg
@@ -346,19 +349,22 @@ class PhotoReview:
         self.e.pack(side="left", fill="x", expand=True)
         self.ext = tk.Label(r, bg=bg, fg="#555", font=F10)
         self.ext.pack(side="left", padx=(4, 0))
-        tk.Label(low, text="Enter: 확인하고 다음  ·  Page Up / Page Down: 앞뒤 사진 보기", bg=bg, fg="#888", font=F8).pack(anchor="w")
-        self.ok_btn = app._btn(foot, "확인하고 다음", self.ok, primary=True)
-        b = app._btn(foot, "◀ 이전", lambda: self.move(-1))
-        b.pack_configure(side="left")
-        b = app._btn(foot, "다음 ▶", lambda: self.move(1))
-        b.pack_configure(side="left")
-        self.w.bind("<Return>", lambda e: self.ok())
-        self.w.bind("<Prior>", lambda e: self.move(-1))
-        self.w.bind("<Next>", lambda e: self.move(1))
+        tk.Label(low, text="Enter: 다음 (마지막 사진에서는 확인)  ·  Page Up / Page Down: 이전 / 다음", bg=bg, fg="#888", font=F8).pack(anchor="w")
+        self.ok_btn = app._btn(foot, "확인(OK)", self.ok, primary=True)
+        self.prev_btn, self.next_btn = app._btn(foot, "◀ 이전", self.prev), app._btn(foot, "다음 ▶", self.next)
+        for b in (self.prev_btn, self.next_btn):
+            b.pack_configure(side="left")
+        self.w.bind("<Return>", lambda e: self.ok() if self.last else self.next())
+        self.w.bind("<Prior>", lambda e: self.prev())
+        self.w.bind("<Next>", lambda e: self.next())
 
     @property
     def path(self) -> Path:
         return self.order[self.i]
+
+    @property
+    def last(self) -> bool:
+        return self.i == len(self.order) - 1
 
     def _clear_chips(self):
         for c in [*self.chips.winfo_children(), *self.items.winfo_children()]:
@@ -406,7 +412,8 @@ class PhotoReview:
             tk.Label(self.chips, text=f"알아내지 못했습니다. {hint}", bg=o.bg, fg="#b35c00", font=F9).pack(side="left")
 
     def _shown(self):
-        self.ok_btn.configure(text="확인하고 마치기" if self.i == len(self.order) - 1 else "확인하고 다음")
+        self.prev_btn.configure(state="normal" if self.i else "disabled")
+        self.next_btn.configure(state="disabled" if self.last else "normal")
         self._src = None
         self._draw()
         self.e.focus_set()
@@ -433,6 +440,8 @@ class PhotoReview:
     def pick(self, c: str):
         """다른 후보를 누르면 그 말로 이름을 다시 짓는다."""
         self.o._set_name(self.path, c)
+        if self.o.state.get(self.path) == "skip":  # 그대로 두기로 했다가 이름을 고른 사진
+            del self.o.state[self.path]
         self.show()
 
     def pick_group(self, g: str):
@@ -444,32 +453,27 @@ class PhotoReview:
         self.o._pin(self.path, g, got)
         self.show()
 
-    def ok(self):
-        if self._keep_text():
+    def _confirm(self) -> bool:
+        """지금 사진을 확인한 것으로 적는다. 그대로 두기로 한 사진은 그대로 둔다."""
+        if not self._keep_text():
+            return False
+        if self.o.state.get(self.path) != "skip":
             self.o.state[self.path] = "ok"
-            self._next()
+        return True
 
-    def _next(self):
-        if self.i + 1 < len(self.order):
+    def prev(self):
+        if self.i and self._keep_text():
+            self.i -= 1
+            self.show()
+
+    def next(self):
+        if not self.last and self._confirm():
             self.i += 1
             self.show()
-            return
-        o = self.o
-        left = next((k for k, p in enumerate(self.order) if p not in o.state), None)
-        if left is not None:
-            n = sum(p not in o.state for p in self.order)
-            if messagebox.askyesno(o.title, f"아직 확인하지 않은 사진이 {n}장 있습니다. 이어서 볼까요?", parent=self.w):
-                self.i = left
-                self.show()
-                return
-            self.w.destroy()
-            return
-        self._finish()
 
-    def move(self, step: int):
-        if 0 <= self.i + step < len(self.order) and self._keep_text():
-            self.i += step
-            self.show()
+    def ok(self):
+        if self._confirm():
+            self.w.destroy()
 
     def _closed(self, e):
         if e.widget is self.w and self.o.d.winfo_exists():
