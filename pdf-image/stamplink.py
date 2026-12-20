@@ -16,6 +16,7 @@ APP_NAME = "B급stamp"
 EXE_NAME = "도장만들기.exe"
 INNO_APP_ID = "{4E8A2C71-9B3D-4F6A-A1E5-2D7C9B04F3A8}"
 TAG_PREFIX = "stamp-v"
+SETUP_NAME = "Bstamp-Setup-{}.exe"
 # 사람이 직접 받을 때 여는 주소 (지금은 GitHub 릴리스)
 DOWNLOAD_PAGE = f"https://github.com/{updater.OWNER_REPO}/releases?q={TAG_PREFIX}&expanded=true"
 
@@ -63,11 +64,11 @@ def launch(exe: Path) -> None:
 
 
 def latest_release() -> updater.Release | None:
-    return updater.pick_latest(updater.fetch_releases(), TAG_PREFIX)
+    return updater.find_latest(prefix=TAG_PREFIX, setup_name=SETUP_NAME)
 
 
 def download(rel: updater.Release, progress=None) -> Path:
-    return updater.download(rel, progress, filename=f"Bstamp-Setup-{rel.version}.exe")
+    return updater.download(rel, progress, filename=SETUP_NAME.format(rel.version))
 
 
 def run_setup(path: Path) -> None:

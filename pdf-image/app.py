@@ -30,7 +30,7 @@ import updater
 import winpos
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.8.13"
+APP_VERSION = "1.8.14"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 

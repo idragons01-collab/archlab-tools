@@ -18,6 +18,7 @@ TAG_PREFIX = "pdf-image-v"
 API_URL = f"https://api.github.com/repos/{OWNER_REPO}/releases?per_page=100"
 PAGE_URL = f"https://github.com/{OWNER_REPO}/releases"
 USER_AGENT = "PDF-Image-Converter-Updater"
+SETUP_NAME = "PDF-Image-Converter-Setup-{}.exe"
 
 
 class UpdateUnavailable(Exception):
@@ -55,9 +56,9 @@ def pick_latest(releases: list[dict], prefix: str = TAG_PREFIX) -> Release | Non
     return best
 
 
-def _open(url: str, timeout: float):
+def _open(url: str, timeout: float, method: str = "GET"):
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT,
-                                               "Accept": "application/vnd.github+json"})
+                                               "Accept": "application/vnd.github+json"}, method=method)
     return urllib.request.urlopen(req, timeout=timeout, context=ssl.create_default_context())
 
 
@@ -74,9 +75,43 @@ def fetch_releases(timeout: float = 8) -> list[dict]:
     return data if isinstance(data, list) else []
 
 
+def from_tags(current_version: str, timeout: float, prefix: str = TAG_PREFIX, setup_name: str = SETUP_NAME) -> Release | None:
+    """GitHub이 조회를 거절할 때 쓰는 다른 길. 버전 목록(태그)은 횟수 제한이 없고, 설치 파일이 실제로 있는지도 본다.
+
+    조회는 인터넷 주소 하나에 한 시간 60번까지라, 사무실에서 여러 대가 함께 쓰면 쉽게 찬다.
+    """
+    with _open(f"https://github.com/{OWNER_REPO}.git/info/refs?service=git-upload-pack", timeout) as resp:
+        text = resp.read().decode("utf-8", "replace")
+    vers = set(re.findall(rf"refs/tags/{re.escape(prefix)}(\d+(?:\.\d+)*)(?=\s|$)", text))
+    for ver in sorted(vers, key=parse_version, reverse=True):
+        if parse_version(ver) <= parse_version(current_version):
+            break
+        url = f"{PAGE_URL}/download/{prefix}{ver}/{setup_name.format(ver)}"
+        try:
+            with _open(url, timeout, "HEAD") as resp:
+                return Release(ver, url, int(resp.headers.get("Content-Length") or 0), "", f"{PAGE_URL}/tag/{prefix}{ver}")
+        except urllib.error.HTTPError as e:
+            if e.code != 404:  # 404: 아직 설치 파일을 만드는 중인 버전은 건너뛴다
+                raise
+    return None
+
+
+def find_latest(timeout: float = 8, prefix: str = TAG_PREFIX, setup_name: str = SETUP_NAME, newer_than: str = "0") -> Release | None:
+    """가장 새 버전. GitHub이 조회를 거절하면 다른 길로 찾는다."""
+    try:
+        return pick_latest(fetch_releases(timeout), prefix)
+    except UpdateUnavailable as e:
+        if isinstance(e.__cause__, urllib.error.HTTPError):
+            try:
+                return from_tags(newer_than, timeout, prefix, setup_name)
+            except Exception:  # noqa: BLE001  다른 길도 막혔으면 처음 오류를 알린다
+                pass
+        raise
+
+
 def check(current_version: str, timeout: float = 8) -> Release | None:
     """더 새 버전이 있으면 Release, 없으면 None. 확인할 수 없으면 UpdateUnavailable."""
-    latest = pick_latest(fetch_releases(timeout))
+    latest = find_latest(timeout, newer_than=current_version)
     if latest and parse_version(latest.version) > parse_version(current_version):
         return latest
     return None
@@ -86,7 +121,7 @@ def download(rel: Release, progress: Callable[[int, int], None] | None = None,
              filename: str | None = None) -> Path:
     folder = Path(tempfile.gettempdir()) / "PDF이미지변환기_업데이트"
     folder.mkdir(parents=True, exist_ok=True)
-    target = folder / (filename or f"PDF-Image-Converter-Setup-{rel.version}.exe")
+    target = folder / (filename or SETUP_NAME.format(rel.version))
     part = target.with_suffix(".part")
     req = urllib.request.Request(rel.url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=30, context=ssl.create_default_context()) as resp, \
@@ -101,7 +136,7 @@ def download(rel: Release, progress: Callable[[int, int], None] | None = None,
             done += len(chunk)
             if progress:
                 progress(done, total)
-    if rel.size and part.stat().st_size != rel.size:
+    if total and part.stat().st_size != total:
         part.unlink(missing_ok=True)
         raise IOError("다운로드한 파일 크기가 맞지 않습니다. 다시 시도해 주세요.")
     with open(part, "rb") as f:
