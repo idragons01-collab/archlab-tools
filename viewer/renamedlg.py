@@ -10,29 +10,36 @@ from tkinter import messagebox, ttk
 
 from PIL import ImageTk
 
+import bfclass as BF
 import photocore as P
 import photoname as N
 
 F8, F9, F9B, F10 = ("Malgun Gothic", 8), ("Malgun Gothic", 9), ("Malgun Gothic", 9, "bold"), ("Malgun Gothic", 10)
 PLAIN = "{현장}_{날짜}_{번호}"
 CONTENT = "{날짜}_{내용}_{번호}"
+CONTENT_BF = "{내용}_{번호}"
 ENGINES = ("PC", "온라인")
 ABOUT = {"PC": "사진이 이 PC 밖으로 나가지 않습니다. 건축 현장에서 자주 찍는 주제 {n}가지 중에서 고릅니다.",
          "온라인": "더 자세한 이름을 짓습니다. 고른 사진을 작게 줄여 구글로 보냅니다(촬영 위치·날짜 정보는 빼고)."}
+ABOUT_BF = {"PC": "사진이 이 PC 밖으로 나가지 않습니다. 사진 한 장만 보고 고르므로 틀릴 수 있습니다. ? 표시는 꼭 확인해 주세요.",
+            "온라인": "앞뒤 사진까지 이어서 보고 고릅니다. 고른 사진을 작게 줄여 구글로 보냅니다(촬영 위치·날짜 정보는 빼고)."}
 
 
 class RenameDialog:
     def __init__(self, app, files: list[Path], bg: str, name: str):
         self.app, self.bg, self.title = app, bg, name
         self.infos = [app._info(f) for f in files]
-        self.contents: dict[Path, N.Suggestion] = {}   # 사진 내용
+        self.contents: dict[Path, N.Suggestion] = {}   # 사진 내용 (지금 고른 이름 종류의 것)
+        self._other: dict[Path, N.Suggestion] = {}     # 다른 이름 종류로 읽어 둔 것
         self.manual: dict[Path, str] = {}              # 사용자가 직접 고친 이름
         self.state: dict[Path, str] = {}               # "ok" 확인함, "skip" 그대로 둠
         self.plan: list[tuple[Path, Path]] = []
         self.busy = False
         self._stop = False
         self.review: Review | None = None
-        self.d, body, foot = app._dialog("이름 일괄 바꾸기", 720, 690)
+        self.v_kind = tk.StringVar(value="일반" if app.v_work.get() != BF.WORK or app.cfg.get("name_kind") == "일반" else "BF")
+        self.v_num = tk.BooleanVar(value=bool(app.cfg.get("bf_number", True)))
+        self.d, body, foot = app._dialog("이름 일괄 바꾸기", 720, 720 if app.v_work.get() == BF.WORK else 690)
         self.d.bind("<Destroy>", lambda e: e.widget is self.d and setattr(self, "_stop", True), add="+")
         self._build(body, foot)
         self.refresh()
@@ -51,6 +58,13 @@ class RenameDialog:
 
         self.ai = tk.Frame(body, bg="#eaf1fa", padx=10, pady=8, highlightthickness=1, highlightbackground="#cfdcec")
         ai = self.ai
+        if app.v_work.get() == BF.WORK:
+            r = tk.Frame(ai, bg=ai["bg"])
+            r.pack(fill="x", pady=(0, 6))
+            tk.Label(r, text="이름 종류", bg=ai["bg"], fg="#333", font=F9B).pack(side="left", padx=(0, 32))
+            app._choices(r, self.v_kind, ("BF", "일반"), width=17, cols=2, labels=["BF 대분류·소분류", "일반 이름"], bg=ai["bg"]).pack(side="left")
+            self.num_btn = tk.Checkbutton(r, text="항목 번호도 (1.1)", variable=self.v_num, bg=ai["bg"], activebackground=ai["bg"], font=F9)
+            self.num_btn.pack(side="left", padx=8)
         r = tk.Frame(ai, bg=ai["bg"])
         r.pack(fill="x")
         tk.Label(r, text="알아보는 방법", bg=ai["bg"], fg="#333", font=F9B).pack(side="left", padx=(0, 8))
@@ -62,6 +76,7 @@ class RenameDialog:
         r.pack(fill="x")
         self.read_btn = ttk.Button(r, text="사진 내용 읽기", command=self.read)
         self.read_btn.pack(side="left")
+        self.set_btn = ttk.Button(r, text="고른 사진 분류 정하기 ▾", command=lambda: self._popup(self.set_btn, self.set_bf))
         self.prog = tk.Label(r, bg=ai["bg"], fg="#1f5aa6", font=F9, anchor="w")
         self.prog.pack(side="left", padx=10, fill="x", expand=True)
 
@@ -83,18 +98,22 @@ class RenameDialog:
         self.head.pack(fill="x", pady=(8, 2))
         box = tk.Frame(low, bg="white", highlightthickness=1, highlightbackground="#d5d8de")
         box.pack(fill="both", expand=True)
-        self.lb = tk.Listbox(box, font=F9, activestyle="none", highlightthickness=0, relief="flat")
+        self.lb = tk.Listbox(box, font=F9, activestyle="none", highlightthickness=0, relief="flat", selectmode="extended",
+                             exportselection=False)
         sb = ttk.Scrollbar(box, orient="vertical", command=self.lb.yview)
         self.lb.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y")
         self.lb.pack(side="left", fill="both", expand=True)
         self.lb.bind("<Double-Button-1>", lambda e: self.lb.curselection() and self.open_review(self.lb.curselection()[0]))
 
+        self.lb.bind("<Button-3>", self._list_menu)
+
         app._btn(foot, "이름 바꾸기", self.go, primary=True)
         app._btn(foot, "하나씩 확인하기", lambda: self.open_review())
         app._btn(foot, "닫기", self.d.destroy)
         watch = [(app.v_pattern, self.refresh), (app.v_site, self.refresh), (self.v_start, self.refresh), (self.v_dig, self.refresh),
-                 (self.v_time, self.refresh), (self.v_mode, self._mode_changed), (self.v_eng, self._engine_changed)]
+                 (self.v_time, self.refresh), (self.v_mode, self._mode_changed), (self.v_eng, self._engine_changed),
+                 (self.v_kind, self._kind_changed), (self.v_num, self._num_changed)]
         ids = [(v, v.trace_add("write", lambda *_a, f=f: self.d.winfo_exists() and f())) for v, f in watch]
 
         def forget(e):  # 창을 닫으면 프로그램이 계속 쓰는 값에서 떼어 낸다
@@ -112,18 +131,103 @@ class RenameDialog:
             self.ai.pack_forget()
         self.cb.configure(values=[p for p in P.PATTERNS if ("{내용}" in p) == on])
         eng = self.v_eng.get()
-        self.about.configure(text=ABOUT[eng].format(n=len(N.subjects()[0])))
+        self.about.configure(text=ABOUT_BF[eng] if self.bf else ABOUT[eng].format(n=len(N.subjects()[0])))
+        self.read_btn.configure(text="멈추기" if self.busy else "다시 읽기" if self.contents else "사진 내용 읽기")
+        if self.bf:
+            self.set_btn.pack(side="left", padx=(6, 0), after=self.read_btn)
+            self.num_btn.configure(state="normal")
+        else:
+            self.set_btn.pack_forget()
+            if hasattr(self, "num_btn"):
+                self.num_btn.configure(state="disabled")
         if eng == "온라인":
             self.key_btn.pack(side="left", padx=8)
             self.key_btn.configure(text="키 바꾸기" if N.find_key()[0] else "키 넣기")
         else:
             self.key_btn.pack_forget()
 
+    @property
+    def bf(self) -> bool:
+        return self.v_kind.get() == "BF"
+
+    @property
+    def classing(self) -> bool:
+        """BF 대분류·소분류로 이름을 짓는 중."""
+        return self.bf and "{내용}" in self.app.v_pattern.get()
+
+    def _word(self, s: N.Suggestion) -> str:
+        return BF.numbered(s.name) if self.bf and self.v_num.get() else s.name
+
+    def _kind_changed(self):
+        """BF 분류와 일반 이름은 따로 읽어 둔다."""
+        if self.busy:
+            self._stop = True
+        self.app.cfg["name_kind"] = self.v_kind.get()
+        self.contents, self._other = self._other, self.contents
+        self.state = {k: v for k, v in self.state.items() if v == "skip"}
+        pat = self.app.v_pattern.get()
+        if pat in (CONTENT, CONTENT_BF):
+            self.app.v_pattern.set(CONTENT_BF if self.bf else CONTENT)
+        self.prog.configure(text="")
+        self._show_ai()
+        self.refresh()
+
+    def _num_changed(self):
+        self.app.cfg["bf_number"] = bool(self.v_num.get())
+        self.refresh()
+
+    def _class_menu(self, parent, pick) -> tk.Menu:
+        """대분류를 펴면 소분류가 나오는 메뉴."""
+        m = tk.Menu(parent, tearoff=0, font=F9)
+        for g, (big, subs) in BF.TREE.items():
+            k = tk.Menu(m, tearoff=0, font=F9)
+            for i, small in enumerate(subs, 1):
+                k.add_command(label=f"{g}.{i} {small}", command=lambda c=f"{g}.{i}": pick(BF.NAMES[c]))
+            m.add_cascade(label=f"{g}. {big}", menu=k)
+        return m
+
+    def _popup(self, w, pick):
+        m = self._class_menu(w, pick)
+        try:
+            m.tk_popup(w.winfo_rootx(), w.winfo_rooty() + w.winfo_height())
+        finally:
+            m.grab_release()
+
+    def _list_menu(self, e):
+        if not self.classing:
+            return
+        i = self.lb.nearest(e.y)
+        if i >= 0 and i not in self.lb.curselection():
+            self.lb.selection_clear(0, "end")
+            self.lb.selection_set(i)
+        m = self._class_menu(self.lb, self.set_bf)
+        try:
+            m.tk_popup(e.x_root, e.y_root)
+        finally:
+            m.grab_release()
+
+    def set_bf(self, name: str):
+        """목록에서 고른 사진들의 분류를 한꺼번에 정한다. 사람이 정한 것이므로 확인한 것으로 본다."""
+        sel = [self.plan[i][0] for i in self.lb.curselection() if i < len(self.plan)]
+        if not sel:
+            messagebox.showinfo(self.title, "아래 목록에서 사진을 먼저 골라 주세요.\nShift나 Ctrl을 누르고 누르면 여러 장을 고를 수 있습니다.", parent=self.d)
+            return
+        for p in sel:
+            self._set_name(p, name)
+            self.state[p] = "ok"
+        self._show_ai()
+        self.refresh()
+
+    def _set_name(self, p: Path, name: str):
+        s = self.contents.get(p) or N.Suggestion("")
+        self.contents[p] = N.Suggestion(name, [x for x in [s.name, *s.others] if x and x != name][:4], True)
+        self.manual.pop(p, None)
+
     def _mode_changed(self):
         pat = self.app.v_pattern.get()
         if self.v_mode.get() == "내용" and "{내용}" not in pat:
             self._plain = pat
-            self.app.v_pattern.set(CONTENT)
+            self.app.v_pattern.set(CONTENT_BF if self.bf else CONTENT)
         elif self.v_mode.get() == "형식" and "{내용}" in pat:
             self.app.v_pattern.set(getattr(self, "_plain", PLAIN))
         self._show_ai()
@@ -136,27 +240,32 @@ class RenameDialog:
     def make_plan(self, only_ok=False):
         skip = {p.path for p in self.infos if self.state.get(p.path) == "skip" or (only_ok and self.state.get(p.path) != "ok")}
         # 아직 읽기 전이면 내용이 들어갈 자리만 보여 준다 (바꾸기 전에 _need_read 가 먼저 읽게 한다)
-        contents = {k: s.name for k, s in self.contents.items()} or {p.path: "(사진 내용)" for p in self.infos}
+        contents = {k: self._word(s) for k, s in self.contents.items()} or {p.path: "(사진 내용)" for p in self.infos}
+        if self.classing and self.contents:  # 분류하지 않은 사진은 이름을 그대로 둔다
+            skip |= {p.path for p in self.infos if not contents.get(p.path) and p.path not in self.manual}
         return P.plan_rename(self.infos, self.app.v_pattern.get(), self.app.v_site.get().strip(), int(self.v_start.get()),
                              int(self.v_dig.get()), bool(self.v_time.get()),
-                             contents=contents, names=self.manual, skip=skip)
+                             contents=contents, names=self.manual, skip=skip, by_content=self.classing)
 
     def refresh(self):
         try:
             self.plan = self.make_plan()
         except (tk.TclError, ValueError):
             return
-        top = self.lb.yview()[0]
+        top, sel = self.lb.yview()[0], self.lb.curselection()
         self.lb.delete(0, "end")
         for a, b in self.plan:
             st = self.state.get(a)
             s = self.contents.get(a)
             weak = self.v_mode.get() == "내용" and s is not None and not s.sure and st is None
             mark = "✓ " if st == "ok" else "–  " if st == "skip" else "?  " if weak else "    "
-            self.lb.insert("end", f"{mark}{a.name}   →   {'(그대로)' if st == 'skip' else b.name}")
+            none = self.classing and bool(self.contents) and a not in self.manual and not (s and s.name)
+            self.lb.insert("end", f"{mark}{a.name}   →   {'(그대로)' if st == 'skip' else '(분류 안 함 - 그대로)' if none else b.name}")
             if st or weak:
                 self.lb.itemconfigure("end", foreground="#1d7a3a" if st == "ok" else "#999" if st == "skip" else "#b35c00")
         self.lb.yview_moveto(top)
+        for i in sel:
+            self.lb.selection_set(i)
         n = sum(v == "ok" for v in self.state.values())
         text = f"미리보기  {len(self.plan)}장" + (f" · 확인함 {n}장" if n else "") + "   (줄을 두 번 누르면 사진을 보며 고칩니다)"
         self.head.configure(text=text)
@@ -171,8 +280,8 @@ class RenameDialog:
             self._stop = True
             self.prog.configure(text="멈추는 중…")
             return
-        eng = self.v_eng.get()
-        paths = [a for a, _b in self.plan if self.state.get(a) != "skip" and a not in self.manual]
+        eng, bf = self.v_eng.get(), self.bf
+        paths = [a for a, _b in self.plan if self.state.get(a) != "skip" and a not in self.manual and not (bf and self.state.get(a) == "ok")]
         if not paths:
             return
         if eng == "온라인":
@@ -192,6 +301,8 @@ class RenameDialog:
 
         def got(p, s):
             def show():
+                if bf != self.bf or (bf and self.state.get(p) == "ok"):  # 그사이 종류를 바꿨거나 직접 정한 사진
+                    return
                 self.contents[p] = s
                 self.done_n += 1
                 self.prog.configure(text=f"{self.done_n} / {len(paths)}장 읽음")
@@ -211,7 +322,7 @@ class RenameDialog:
                             self._call(lambda t=f"인식 파일 받는 중… {a / 1048576:.0f} / {b / 1048576:.0f}MB": self.prog.configure(text=t))
                     if not N.download_model(prog, lambda: self._stop):
                         return
-                (N.read_gemini if eng == "온라인" else N.read_local)(paths, got, lambda: self._stop)
+                (N.read_gemini if eng == "온라인" else N.read_local)(paths, got, lambda: self._stop, bf)
             except N.NamingError as e:
                 err = e
             except Exception as e:  # noqa: BLE001
@@ -321,7 +432,10 @@ class RenameDialog:
             return
         if not (ok and left):
             blank = sum(not s.name for s in self.contents.values()) if "{내용}" in self.app.v_pattern.get() else 0
-            more = f"\n내용을 알아내지 못한 {blank}장은 내용 없이 바뀝니다." if blank else ""
+            more = f"\n내용을 알아내지 못한 {blank}장은 내용 없이 바뀝니다." if blank and not self.classing else ""
+            rest = sum(a == b and self.state.get(a) != "skip" for a, b in plan) if self.classing else 0
+            if rest:
+                more = f"\n분류하지 않은 {rest}장은 이름을 그대로 둡니다."
             weak = sum(bool(s.name) and not s.sure and k not in self.state for k, s in self.contents.items()) if "{내용}" in self.app.v_pattern.get() else 0
             if weak:
                 more += f"\n? 표시가 있는 {weak}장은 이름이 맞지 않을 수 있습니다. [하나씩 확인하기]로 볼 수 있습니다."
@@ -409,13 +523,27 @@ class Review:
         self.ext.configure(text=new.suffix)
         for c in self.chips.winfo_children():
             c.destroy()
+        if o.classing:
+            b = tk.Menubutton(self.chips, text="모든 분류 ▾", font=F9, relief="flat", bd=0, padx=8, pady=3, cursor="hand2", bg="#d5e4f7", activebackground="#c3d8f2")
+            b["menu"] = o._class_menu(b, self.pick)
+            b.pack(side="right", padx=2)
+            before = o.contents.get(self.order[self.i - 1]) if self.i else None
+            if before and before.name:
+                tk.Button(self.chips, text="앞 사진과 같게", font=F9, relief="flat", bd=0, padx=8, pady=2, cursor="hand2", bg="#d5e4f7",
+                          command=lambda: self.pick(before.name)).pack(side="right", padx=2)
         s = o.contents.get(p)
         if s is not None and "{내용}" in o.app.v_pattern.get():
             tip = "사진 내용" if s.sure else "사진 내용 (확실하지 않음)"
             tk.Label(self.chips, text=tip, bg=o.bg, fg="#333" if s.sure else "#b35c00", font=F9B).pack(side="left", padx=(0, 8))
+            self.w.update_idletasks()
+            wide = self.chips.winfo_width() if self.chips.winfo_width() > 50 else 860
             for k, c in enumerate([x for x in [s.name, *s.others] if x]):
-                tk.Button(self.chips, text=c, font=F9, relief="flat", bd=0, padx=8, pady=2, cursor="hand2",
-                          bg="#ffd9bf" if k == 0 else "#e7e9ee", command=lambda c=c: self.pick(c)).pack(side="left", padx=2)
+                b = tk.Button(self.chips, text=BF.short(c) if o.bf else c, font=F9, relief="flat", bd=0, padx=8, pady=2, cursor="hand2",
+                          bg="#ffd9bf" if k == 0 else "#e7e9ee", command=lambda c=c: self.pick(c))
+                if o.bf and k and sum(x.winfo_reqwidth() + 8 for x in self.chips.winfo_children()) > wide:
+                    b.destroy()  # 자리가 모자라면 뒤 후보는 [모든 분류]에서 고른다
+                    break
+                b.pack(side="left", padx=2)
             if not s.name:
                 tk.Label(self.chips, text="알아내지 못했습니다. 아래에 직접 써 주세요.", bg=o.bg, fg="#b35c00", font=F9).pack(side="left")
         self.ok_btn.configure(text="확인하고 마치기" if self.i == len(self.order) - 1 else "확인하고 다음")
@@ -444,9 +572,7 @@ class Review:
 
     def pick(self, c: str):
         """다른 후보를 누르면 그 말로 이름을 다시 짓는다."""
-        s = self.o.contents[self.path]
-        self.o.contents[self.path] = N.Suggestion(c, [x for x in [s.name, *s.others] if x and x != c], True)
-        self.o.manual.pop(self.path, None)
+        self.o._set_name(self.path, c)
         self.show()
 
     def _keep_text(self) -> bool:

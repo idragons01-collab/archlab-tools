@@ -17,6 +17,7 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageTk
 
 import appframe
+import fileui
 import markdlg
 import photocore as P
 import photosheet
@@ -29,7 +30,7 @@ import works
 from iconbutton import INK, IconButton, IconSet
 
 APP_NAME = "B급뷰"
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.6.0"
 FONT_UI = ("Malgun Gothic", 10)
 BG = "#f4f5f7"
 VIEW_BG = "#e4e6ea"
@@ -78,7 +79,9 @@ def human_size(n: int) -> str:
     return ""
 
 
-class App(tk.Tk):
+class App(fileui.FileUI, tk.Tk):
+    cell_size = CELL_W, CELL_H
+
     def __init__(self, start: str | None = None):
         super().__init__()
         self.title(f"{APP_NAME}  v{APP_VERSION}")
@@ -280,7 +283,8 @@ class App(tk.Tk):
         self.tree = ttk.Treeview(tf, show="tree", selectmode="browse", style="Folder.Treeview")
         sb = ttk.Scrollbar(tf, orient="vertical", command=self.tree.yview)
         hsb = ttk.Scrollbar(tf, orient="horizontal", command=self.tree.xview)  # 긴 폴더 이름·깊은 폴더용
-        self.tree.configure(yscrollcommand=sb.set, xscrollcommand=hsb.set)
+        self.tree.configure(yscrollcommand=lambda *a: (sb.set(*a), self._edit_follow()),
+                            xscrollcommand=lambda *a: (hsb.set(*a), self._edit_follow()))
         self.tree.grid(row=0, column=0, sticky="nsew")
         sb.grid(row=0, column=1, sticky="ns")
         hsb.grid(row=1, column=0, sticky="ew")
@@ -288,6 +292,8 @@ class App(tk.Tk):
         tf.columnconfigure(0, weight=1)
         self.tree.column("#0", stretch=False, width=220, minwidth=220)
         self.tree.tag_configure("hint", foreground="#888")
+        self.tree.tag_configure("cut", foreground="#a3a8b0")   # 잘라낸 폴더
+        self.tree.tag_configure("menu", background="#e5f3ff")  # 오른쪽 단추로 누른 폴더
         self.tree.bind("<Configure>", lambda e: self._tree_width())
         self.tree.bind("<<TreeviewClose>>", lambda e: self.after(10, self._tree_width))
         self.tree.bind("<Shift-MouseWheel>", lambda e: self.tree.xview_scroll(int(-e.delta / 40), "units"))
@@ -360,20 +366,24 @@ class App(tk.Tk):
         kids = self.tree.get_children(node)
         if len(kids) == 1 and self.tree.item(kids[0], "text") == "…":
             self.tree.delete(kids[0])
-            subs = []
-            try:
-                with os.scandir(self._node_path(node)) as it:
-                    for d in it:
-                        try:
-                            hidden = getattr(d.stat(follow_symlinks=False), "st_file_attributes", 0) & 2
-                            if d.is_dir() and not hidden and not d.name.startswith((".", "$")):
-                                subs.append(Path(d.path))
-                        except OSError:
-                            continue
-            except OSError:
-                pass
-            for d in sorted(subs, key=lambda d: self._natural(d.name)):
+            for d in self._subfolders(self._node_path(node)):
                 self._tree_add(node, d.name, d)
+
+    def _subfolders(self, folder: Path) -> list[Path]:
+        """안쪽 폴더를 탐색기 순서로. 숨긴 폴더는 뺀다."""
+        subs = []
+        try:
+            with os.scandir(folder) as it:
+                for d in it:
+                    try:
+                        hidden = getattr(d.stat(follow_symlinks=False), "st_file_attributes", 0) & 2
+                        if d.is_dir() and not hidden and not d.name.startswith((".", "$")):
+                            subs.append(Path(d.path))
+                    except OSError:
+                        continue
+        except OSError:
+            pass
+        return sorted(subs, key=lambda d: self._natural(d.name))
 
     @staticmethod
     def _natural(name: str):
@@ -469,6 +479,9 @@ class App(tk.Tk):
             self._tree_fill(node)
         self.after(10, self._tree_width)
 
+    def _save_cfg(self):
+        save_settings(self.cfg)
+
     def _tree_press(self, e):
         """› 표시를 누르면 탐색기처럼 펼치고 접기만 한다 (그 폴더의 사진을 열지는 않는다)."""
         if not self.tree.identify_element(e.x, e.y).endswith("indicator"):
@@ -492,28 +505,6 @@ class App(tk.Tk):
                 self._recent_open(p)
             else:
                 self.load_folder(p)
-
-    def _tree_menu(self, e):
-        """폴더를 오른쪽 단추로 눌렀을 때."""
-        node = self.tree.identify_row(e.y)
-        p = self._node_path(node)
-        recent = bool(node) and self.tree.parent(node) == self._recent_node
-        m = tk.Menu(self, tearoff=0, font=("Malgun Gothic", 9))
-        if p:
-            m.add_command(label="즐겨찾기에서 빼기" if self._is_fav(p) else "즐겨찾기에 넣기", command=lambda: self.toggle_fav(p))
-            m.add_command(label="윈도우 탐색기에서 열기", command=lambda: self._open_explorer(p))
-            m.add_separator()
-            if recent:
-                m.add_command(label="최근 목록에서 지우기", command=lambda: self._recent_drop(p))
-            else:
-                m.add_command(label="새로 고침", command=lambda: self._tree_refresh(node))
-        if (recent or node == self._recent_node) and self._paths("recent"):
-            m.add_command(label="최근 목록 모두 지우기", command=self._recent_drop)
-        m.add_command(label="다른 폴더 모두 접기", command=self._tree_fold)
-        try:
-            m.tk_popup(e.x_root, e.y_root)
-        finally:
-            m.grab_release()
 
     def _open_explorer(self, p: Path):
         try:
@@ -677,6 +668,7 @@ class App(tk.Tk):
         self.view.bind("<ButtonPress-1>", self._drag_start)
         self.view.bind("<B1-Motion>", self._drag)
         self.view.bind("<Double-Button-1>", lambda e: self.toggle_full())
+        self.view.bind("<Button-3>", self._view_menu)
         self.view.bind("<MouseWheel>", self._wheel_view)
         self.view.bind("<Button-4>", self._wheel_view)
         self.view.bind("<Button-5>", self._wheel_view)
@@ -708,6 +700,7 @@ class App(tk.Tk):
         self.strip.bind("<Button-1>", lambda e: self._strip_click(e, "one"))
         self.strip.bind("<Control-Button-1>", lambda e: self._strip_click(e, "toggle"))
         self.strip.bind("<Shift-Button-1>", lambda e: self._strip_click(e, "range"))
+        self.strip.bind("<Button-3>", self._strip_menu)
         self.strip.bind("<MouseWheel>", lambda e: self.strip.xview_scroll(int(-e.delta / 40), "units"))
         self.strip.bind("<Button-4>", lambda e: self.strip.xview_scroll(-3, "units"))
         self.strip.bind("<Button-5>", lambda e: self.strip.xview_scroll(3, "units"))
@@ -807,15 +800,17 @@ class App(tk.Tk):
         b("<Key-1>", lambda e: self._k(lambda: self.zoom_set(1.0)))
         b("<F11>", lambda e: self.toggle_full())
         b("<Escape>", lambda e: self.exit_full())
-        b("<Delete>", lambda e: self._k(self.delete_current))
         b("<Control-a>", lambda e: self._k(self.select_all))
         b("<Control-o>", lambda e: self.ask_folder())
         b("<space>", lambda e: self._k(lambda: self._toggle_sel(self.cur)))
+        self._file_keys()
 
     def _k(self, fn):
         w = self.focus_get()
         if isinstance(w, (tk.Entry, ttk.Entry)):
             return None
+        if w is self.tree:  # 사진을 넘기기 시작했으면 Delete·Ctrl+C도 폴더가 아니라 사진에 하도록
+            self.view.focus_set()
         fn()
         return "break"
 
@@ -1020,6 +1015,10 @@ class App(tk.Tk):
     def _draw_strip_marks(self):
         s = self.strip
         s.delete("mark")
+        for i, f in enumerate(self.files if self._cut else ()):  # 잘라낸 사진은 흐리게
+            if fileui.F.key(f) in self._cut:
+                s.create_rectangle(i * CELL_W + 5, 5, (i + 1) * CELL_W - 5, CELL_H - 3, outline="", fill="white",
+                                   stipple="gray50", tags=("mark",))
         for k, i in enumerate(self.sel):
             x = i * CELL_W + 4
             s.create_rectangle(x, 4, x + CELL_W - 8, CELL_H - 2, outline=ORANGE, width=3, tags=("mark",))
@@ -1039,10 +1038,14 @@ class App(tk.Tk):
         if x < a * total or x + CELL_W > b * total:
             s.xview_moveto(max(0, (x - w / 2 + CELL_W / 2) / total))
 
+    def _strip_index(self, e) -> int | None:
+        i = int((self.strip.canvasx(e.x) - 4) // CELL_W)
+        return i if 0 <= i < len(self.files) else None
+
     def _strip_click(self, e, mode):
-        x = self.strip.canvasx(e.x)
-        i = int((x - 4) // CELL_W)
-        if not (0 <= i < len(self.files)):
+        self.view.focus_set()
+        i = self._strip_index(e)
+        if i is None:
             return "break"
         if mode == "toggle":
             self._toggle_sel(i, redraw=False)
@@ -1096,7 +1099,8 @@ class App(tk.Tk):
                 except Exception:  # noqa: BLE001
                     im = None
                 self.q.put(("thumb", gen, i, im))
-        threading.Thread(target=run, daemon=True).start()
+        self._thumb_job = threading.Thread(target=run, daemon=True)
+        self._thumb_job.start()
 
     def targets(self) -> list[Path]:
         """고른 사진(고른 순서) — 없으면 폴더 전체."""
@@ -2087,6 +2091,9 @@ class App(tk.Tk):
             pass
 
     def _close(self):
+        if self._files_busy:
+            messagebox.showinfo(APP_NAME, "파일을 옮기거나 복사하는 중입니다.\n끝난 뒤에 닫아 주세요.", parent=self)
+            return
         self.cfg.update(sheet_per=self.v_per.get(), sheet_land=bool(self.v_land.get()), sheet_date=bool(self.v_sdate.get()),
                         project=self.v_project.get(), long=self.v_long.get(), fmt=self.v_fmt.get(),
                         quality=int(self.v_quality.get()), radius=self.v_radius.get(), group=self.v_group.get(),
@@ -2161,7 +2168,8 @@ class App(tk.Tk):
                     messagebox.showerror(APP_NAME, msg[1], parent=self)
         except queue.Empty:
             pass
-        self.after(50, self._poll)
+        finally:  # 한 작업에서 오류가 나도 다음 소식은 계속 받는다
+            self.after(50, self._poll)
 
 
 # ---------------------------------------------------------------- 자체 점검 (빌드 확인용)

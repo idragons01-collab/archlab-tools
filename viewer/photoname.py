@@ -22,6 +22,7 @@ from typing import Callable
 
 from PIL import Image
 
+import bfclass as BF
 import photocore as P
 
 MAX_NAME = 40
@@ -62,7 +63,7 @@ MODEL_URL = ("https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONN
              "dedd1e35000301332db9d8d769b3c0f9d5af72ad/onnx/vision_model_int8.onnx")
 MODEL_SHA = "0dd31785a2713f1113ef2272472165c69d580473dae38d7b47568ac587795e70"
 MODEL_SIZE = 94553333
-_local = None  # (이름표, 벡터, 인식기)
+_local = None  # 인식기
 
 
 def model_path() -> Path:
@@ -109,26 +110,58 @@ def subjects() -> tuple[list[str], bytes]:
     return json.loads((d / "names.json").read_text(encoding="utf-8")), (d / "vectors.bin").read_bytes()
 
 
+def _pick_subject():
+    """사진 벡터 → Suggestion. 정해 둔 주제 중에서 고른다."""
+    import numpy as np
+    names, raw = subjects()
+    vec = np.frombuffer(raw, "<f2").reshape(len(names), -1).astype("f4")
+
+    def pick(e):
+        q = vec @ e
+        top = [int(i) for i in np.argsort(-q)[:5]]
+        sure = float(q[top[0]]) >= 0.095 and float(q[top[0]] - q[top[1]]) >= 0.004
+        return Suggestion(names[top[0]], [names[i] for i in top[1:]], sure)
+    return pick
+
+
+def _pick_bf():
+    """사진 벡터 → BF 평가표 분류. 분류마다 설명이 여러 줄이라 가장 비슷한 줄의 점수를 쓴다."""
+    import numpy as np
+    d = P.resource_dir() / "assets" / "subjects"
+    t = json.loads((d / "bf.json").read_text(encoding="utf-8"))
+    vec, less = np.frombuffer((d / "bf.bin").read_bytes(), "<f2").reshape(len(t["code"]), -1).astype("f4"), np.array(t["less"], "f4")
+    code = np.array(t["code"])
+    rows = [np.flatnonzero(code == c) for c in BF.NAMES]
+    names = list(BF.NAMES.values())
+
+    def pick(e):
+        q = vec @ e - less
+        s = np.array([q[r].max() for r in rows])
+        top = [int(i) for i in np.argsort(-s)[:5]]
+        # 실제 현장사진으로 잰 기준: 이만큼 차이 나면 넷에 셋은 맞는다
+        return Suggestion(names[top[0]], [names[i] for i in top[1:]], float(s[top[0]] - s[top[1]]) >= 0.0238)
+    return pick
+
+
 def _load_local():
     global _local
     if _local is None:
         try:
-            import numpy as np
+            import numpy  # noqa: F401
             import onnxruntime as ort
         except Exception as e:  # noqa: BLE001
             raise NamingError(f"이 PC에서 사진 인식 기능을 켤 수 없습니다.\n{e}") from e
-        names, raw = subjects()
-        vec = np.frombuffer(raw, "<f2").reshape(len(names), -1).astype("f4")
         opt = ort.SessionOptions()
         opt.intra_op_num_threads = max(1, (os.cpu_count() or 2) // 2)  # 인식하는 동안에도 PC를 쓸 수 있게
         opt.log_severity_level = 3
-        _local = names, vec, ort.InferenceSession(str(model_path()), opt, providers=["CPUExecutionProvider"])
+        _local = ort.InferenceSession(str(model_path()), opt, providers=["CPUExecutionProvider"])
     return _local
 
 
-def read_local(paths: list[Path], got: Got, stop: Stop = lambda: False) -> None:
+def read_local(paths: list[Path], got: Got, stop: Stop = lambda: False, bf: bool = False) -> None:
+    net = _load_local()
     import numpy as np
-    names, vec, net = _load_local()
+    pick = _pick_bf() if bf else _pick_subject()
     for p in paths:
         if stop():
             return
@@ -139,10 +172,7 @@ def read_local(paths: list[Path], got: Got, stop: Stop = lambda: False) -> None:
             continue
         x = (np.asarray(im, "f4") / 127.5 - 1).transpose(2, 0, 1)[None]
         e = net.run(["pooler_output"], {"pixel_values": x})[0][0]
-        q = vec @ (e / np.linalg.norm(e))
-        top = [int(i) for i in np.argsort(-q)[:5]]
-        sure = float(q[top[0]]) >= 0.095 and float(q[top[0]] - q[top[1]]) >= 0.004
-        got(p, Suggestion(names[top[0]], [names[i] for i in top[1:]], sure))
+        got(p, pick(e / np.linalg.norm(e)))
 
 
 # ------------------------------------------------------------------ 온라인 AI (Gemini)
@@ -247,7 +277,7 @@ def _ask(key: str, parts: list[dict], models: list[str]) -> str:
                               "Gemini에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.") from e
 
 
-def read_gemini(paths: list[Path], got: Got, stop: Stop = lambda: False) -> None:
+def read_gemini(paths: list[Path], got: Got, stop: Stop = lambda: False, bf: bool = False) -> None:
     key, _where = find_key()
     if not key:
         raise NeedKey("Gemini 키가 없습니다. [키 넣기]에서 먼저 넣어 주세요.")
@@ -255,7 +285,7 @@ def read_gemini(paths: list[Path], got: Got, stop: Stop = lambda: False) -> None
     for s in range(0, len(paths), BATCH):
         if stop():
             return
-        group, parts = [], [{"text": PROMPT}]
+        group, parts = [], [{"text": BF.prompt() if bf else PROMPT}]
         for p in paths[s:s + BATCH]:
             try:
                 buf = io.BytesIO()
@@ -269,14 +299,14 @@ def read_gemini(paths: list[Path], got: Got, stop: Stop = lambda: False) -> None
         if not group:
             continue
         left = dict(enumerate(group, 1))
-        for no, sug in parse_answer(_ask(key, parts, models)).items():
+        for no, sug in parse_answer(_ask(key, parts, models), BF.find if bf else clean).items():
             if no in left:
                 got(left.pop(no), sug)
         for p in left.values():  # 답이 빠진 사진
             got(p, Suggestion("", sure=False))
 
 
-def parse_answer(text: str) -> dict[int, Suggestion]:
+def parse_answer(text: str, clean: Callable[[str], str] = clean) -> dict[int, Suggestion]:
     try:
         rows = json.loads(text)
     except ValueError as e:

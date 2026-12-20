@@ -351,13 +351,19 @@ PATTERNS = ("{현장}_{날짜}_{번호}", "{날짜}_{현장}_{번호}", "{현장
 
 def plan_rename(infos: list[PhotoInfo], pattern: str, site: str = "", start: int = 1,
                 digits: int = 3, sort_by_time: bool = True, contents: dict[Path, str] | None = None,
-                names: dict[Path, str] | None = None, skip: set[Path] | None = None) -> list[tuple[Path, Path]]:
-    """contents: 사진 내용, names: 직접 정한 이름(확장자 빼고), skip: 이름을 그대로 둘 사진."""
+                names: dict[Path, str] | None = None, skip: set[Path] | None = None,
+                by_content: bool = False) -> list[tuple[Path, Path]]:
+    """contents: 사진 내용, names: 직접 정한 이름(확장자 빼고), skip: 이름을 그대로 둘 사진, by_content: 내용마다 번호를 새로."""
     contents, names, skip = contents or {}, names or {}, skip or set()
     items = sorted(infos, key=lambda x: x.when) if sort_by_time else list(infos)
     out: list[tuple[Path, Path]] = []
     used: set[str] = {p.path.name.lower() for p in items if p.path in skip}
+    count: dict[str, int] = {}
     for i, p in enumerate(items):
+        if by_content:
+            key = contents.get(p.path, "")
+            i = count.get(key, 0)
+            count[key] = i + 1
         if p.path in skip:
             out.append((p.path, p.path))
             continue
