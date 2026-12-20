@@ -25,7 +25,7 @@ import winpos
 from iconbutton import INK, IconButton, IconSet
 
 APP_NAME = "B급뷰"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 FONT_UI = ("Malgun Gothic", 10)
 BG = "#f4f5f7"
 VIEW_BG = "#e4e6ea"
@@ -47,6 +47,9 @@ SLIDE_SECS = (2, 3, 5, 8)
 
 def settings_path() -> Path:
     return P.app_data_dir() / "설정.json"
+
+
+RECENT_MAX = 8  # 최근에 연 폴더를 몇 개까지 보여 줄지
 
 
 def load_settings() -> dict:
@@ -249,6 +252,9 @@ class App(tk.Tk):
         self.fav_btn = tk.Label(hd, bg=BG, fg="#222", font=("Malgun Gothic", 8, "bold"), cursor="hand2")
         self.fav_btn.pack(side="right")
         self.fav_btn.bind("<Button-1>", lambda e: self.folder and self.toggle_fav(self.folder))
+        self.recent_btn = tk.Label(hd, text="최근 ▾", bg=BG, fg="#222", font=("Malgun Gothic", 8, "bold"), cursor="hand2")
+        self.recent_btn.pack(side="right", padx=(0, 10))
+        self.recent_btn.bind("<Button-1>", self._recent_menu)
         self.v_path = tk.StringVar()
         e = ttk.Entry(f, textvariable=self.v_path, font=("Malgun Gothic", 9))
         e.pack(fill="x", pady=(2, 4))
@@ -284,6 +290,7 @@ class App(tk.Tk):
         self._tree_px = n = int(16 * k)
         ph = lambda im: ImageTk.PhotoImage(im, master=self)  # noqa: E731
         self._tree_img = {"folder": ph(shellicon.folder_icon(n)), "star": ph(shellicon.star_icon(n)),
+                          "clock": ph(shellicon.clock_icon(n)),
                           "pc": ph(shellicon.pc_icon(n)), "closed": ph(shellicon.chevron(n, False)),
                           "opened": ph(shellicon.chevron(n, True)), "leaf": ph(shellicon.chevron(n, None))}
         st, im = ttk.Style(self), self._tree_img
@@ -295,11 +302,11 @@ class App(tk.Tk):
         st.configure("Folder.Treeview", indent=n, background="white", fieldbackground="white", foreground="#111")
         st.map("Folder.Treeview", background=[("selected", "#cce8ff")], foreground=[("selected", "#000")])
 
-    def _tree_add(self, parent, text, path: Path | None, img=None, **kw):
-        """폴더 한 줄. 안쪽 폴더는 펼칠 때 읽는다."""
+    def _tree_add(self, parent, text, path: Path | None, img=None, inside=True, **kw):
+        """폴더 한 줄. 안쪽 폴더는 펼칠 때 읽는다. inside=False면 펼칠 수 없는 바로가기."""
         node = self.tree.insert(parent, "end", text=f" {text}", values=[str(path) if path else ""],
                                 image=img or self._tree_img["folder"], **kw)
-        if path:
+        if path and inside:
             self.tree.insert(node, "end", text="…")
         return node
 
@@ -313,6 +320,9 @@ class App(tk.Tk):
             return im
         self._fav_node = self._tree_add("", "즐겨찾기", None, self._tree_img["star"], open=True)
         self._fav_fill()
+        self._recent_node = self._tree_add("", "최근에 연 폴더", None, self._tree_img["clock"],
+                                           open=bool(self.cfg.get("recent_open", True)))
+        self._recent_fill()
         for nm, p in shellicon.known_folders():
             self._tree_add("", nm, p, own(p))
         self._pc_node = self._tree_add("", "내 PC", None, self._tree_img["pc"], open=True)
@@ -460,20 +470,30 @@ class App(tk.Tk):
     def _tree_select(self, _e=None):
         if getattr(self, "_tree_lock", False):
             return
-        p = self._node_path(self.tree.focus())
+        node = self.tree.focus()
+        p = self._node_path(node)
         if p and p != self.folder:
-            self.load_folder(p)
+            if self.tree.parent(node) == self._recent_node:
+                self._recent_open(p)
+            else:
+                self.load_folder(p)
 
     def _tree_menu(self, e):
         """폴더를 오른쪽 단추로 눌렀을 때."""
         node = self.tree.identify_row(e.y)
         p = self._node_path(node)
+        recent = bool(node) and self.tree.parent(node) == self._recent_node
         m = tk.Menu(self, tearoff=0, font=("Malgun Gothic", 9))
         if p:
             m.add_command(label="즐겨찾기에서 빼기" if self._is_fav(p) else "즐겨찾기에 넣기", command=lambda: self.toggle_fav(p))
             m.add_command(label="윈도우 탐색기에서 열기", command=lambda: self._open_explorer(p))
             m.add_separator()
-            m.add_command(label="새로 고침", command=lambda: self._tree_refresh(node))
+            if recent:
+                m.add_command(label="최근 목록에서 지우기", command=lambda: self._recent_drop(p))
+            else:
+                m.add_command(label="새로 고침", command=lambda: self._tree_refresh(node))
+        if (recent or node == self._recent_node) and self._paths("recent"):
+            m.add_command(label="최근 목록 모두 지우기", command=self._recent_drop)
         m.add_command(label="다른 폴더 모두 접기", command=self._tree_fold)
         try:
             m.tk_popup(e.x_root, e.y_root)
@@ -503,7 +523,8 @@ class App(tk.Tk):
                 fold(c)
             self.tree.item(n, open=n in (self._fav_node, self._pc_node))
         for n in self.tree.get_children(""):
-            fold(n)
+            if n != self._recent_node:  # 최근 목록은 한 단계뿐이라 그대로 둔다
+                fold(n)
         self._tree_again()
 
     def _tree_again(self):
@@ -517,9 +538,19 @@ class App(tk.Tk):
             self.after(50, lambda: setattr(self, "_tree_lock", False))
 
     # ---- 즐겨찾기 ----
-    def _favs(self) -> list[str]:
-        v = self.cfg.get("favs")
+    def _paths(self, key: str) -> list[str]:
+        """설정에 저장해 둔 폴더 목록 (favs: 즐겨찾기, recent: 최근에 연 폴더)."""
+        v = self.cfg.get(key)
         return [x for x in v if isinstance(x, str) and x] if isinstance(v, list) else []
+
+    def _favs(self) -> list[str]:
+        return self._paths("favs")
+
+    @staticmethod
+    def _short_names(paths: list[Path]) -> list[str]:
+        """목록에 보일 이름. 이름이 같은 폴더는 위 폴더 이름을 함께 보여 준다."""
+        names = [p.name or str(p) for p in paths]
+        return [f"{nm} ({p.parent.name})" if names.count(nm) > 1 else nm for p, nm in zip(paths, names)]
 
     def _is_fav(self, p: Path) -> bool:
         return os.path.normcase(str(p)) in (os.path.normcase(x) for x in self._favs())
@@ -541,9 +572,8 @@ class App(tk.Tk):
     def _fav_fill(self):
         self.tree.delete(*self.tree.get_children(self._fav_node))
         favs = [Path(x) for x in self._favs()]
-        names = [p.name or str(p) for p in favs]
-        for p, nm in zip(favs, names):  # 이름이 같은 폴더는 위 폴더 이름을 함께 보여 준다
-            self._tree_add(self._fav_node, f"{nm} ({p.parent.name})" if names.count(nm) > 1 else nm, p)
+        for p, nm in zip(favs, self._short_names(favs)):
+            self._tree_add(self._fav_node, nm, p)
         if not favs:
             self.tree.insert(self._fav_node, "end", text="(자주 쓰는 폴더를 넣으세요)", values=[""],
                              image=self._tree_img["leaf"], tags=("hint",))
@@ -551,6 +581,71 @@ class App(tk.Tk):
     def _fav_mark(self):
         on = bool(self.folder) and self._is_fav(self.folder)
         self.fav_btn.configure(text="★ 즐겨찾기" if on else "☆ 즐겨찾기", fg="#c98a00" if on else "#222")
+
+    # ---- 최근에 연 폴더 ----
+    def _recent_add(self, p: Path):
+        """사진이 있는 폴더를 열 때마다 맨 앞에 적어 둔다."""
+        key, old = os.path.normcase(str(p)), self._paths("recent")
+        new = ([str(p)] + [x for x in old if os.path.normcase(x) != key])[:RECENT_MAX]
+        if new != old:
+            self.cfg["recent"] = new
+            save_settings(self.cfg)
+            if getattr(self, "_recent_job", None):
+                self.after_cancel(self._recent_job)
+            self._recent_job = self.after(700, self._recent_fill)  # 두 번 누르는 사이에 줄이 밀리지 않게 조금 뒤에
+
+    def _recent_fill(self):
+        self._recent_job = None
+        t, top = self.tree, self._recent_node
+        if any(t.parent(n) == top for n in t.selection()):
+            return  # 이 목록에서 고른 동안에는 순서를 바꾸지 않는다 (누른 줄이 도망가지 않게)
+        old, ps = t.get_children(top), [Path(x) for x in self._paths("recent")]
+        first = round(t.yview()[0] * self._tree_rows())  # 맨 위에 보이는 줄 번호
+        for p, nm in zip(ps, self._short_names(ps)):
+            self._tree_add(top, nm, p, inside=False)
+        if not ps:
+            t.insert(top, "end", text="(사진 폴더를 열면 여기에 쌓입니다)", values=[""], image=self._tree_img["leaf"],
+                     tags=("hint",))
+        t.delete(*old)
+        more = len(t.get_children(top)) - len(old)
+        if first and more and t.item(top, "open"):  # 아래를 보고 있었으면 보던 자리를 지킨다
+            t.update_idletasks()
+            t.yview_moveto((first + more) / max(1, self._tree_rows()))
+        if hasattr(self, "_tree_font"):
+            self._tree_width()
+
+    def _recent_open(self, p: Path):
+        if p.is_dir():
+            self.load_folder(p)
+        else:
+            self._msg(f"폴더를 찾을 수 없습니다 (옮겼거나 이름이 바뀜): {p}")
+
+    def _recent_menu(self, _e=None):
+        """[최근 ▾]: 폴더 목록을 어디까지 내려 보고 있든 바로 고를 수 있게."""
+        m, ps = tk.Menu(self, tearoff=0, font=("Malgun Gothic", 9)), [Path(x) for x in self._paths("recent")]
+        for p, nm in zip(ps, self._short_names(ps)):
+            m.add_command(label=nm, command=lambda p=p: self._recent_open(p))
+        if not ps:
+            m.add_command(label="(사진 폴더를 열면 여기에 쌓입니다)", state="disabled")
+        b = self.recent_btn
+        try:
+            m.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
+        finally:
+            m.grab_release()
+
+    def _tree_rows(self, node="") -> int:
+        """펼쳐져 있는 줄 수."""
+        return sum(1 + (self._tree_rows(c) if self.tree.item(c, "open") else 0) for c in self.tree.get_children(node))
+
+    def _recent_drop(self, p: Path | None = None):
+        """최근 목록에서 한 줄 또는 모두 지운다 (폴더와 사진은 그대로)."""
+        key = os.path.normcase(str(p)) if p else None
+        self.cfg["recent"] = [x for x in self._paths("recent") if key and os.path.normcase(x) != key]
+        save_settings(self.cfg)
+        self._tree_lock = True
+        self.tree.selection_set(())
+        self._recent_fill()
+        self._tree_again()
 
     # ---- 가운데: 사진 + 아래 작은 사진 줄 ----
     def _build_mid(self, pw):
@@ -705,6 +800,8 @@ class App(tk.Tk):
         self.v_path.set(str(self.folder))
         self.cfg["folder"] = str(self.folder)
         self.files = self._sorted(P.list_images(self.folder))
+        if self.files:
+            self._recent_add(self.folder)
         self._tree_reveal(self.folder)
         self._fav_mark()
         self.sel = []
@@ -1953,6 +2050,7 @@ class App(tk.Tk):
                         quality=int(self.v_quality.get()), radius=self.v_radius.get(), group=self.v_group.get(),
                         pattern=self.v_pattern.get(), site=self.v_site.get(), slide=self.v_slide.get(),
                         sort=self.v_sort.get())
+        self.cfg["recent_open"] = bool(self.tree.item(self._recent_node, "open"))
         save_settings(self.cfg)
         self.destroy()
 

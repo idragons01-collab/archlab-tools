@@ -76,6 +76,16 @@ def star_icon(size: int, color: str = "#f5b301") -> Image.Image:
     return im.resize((size, size), Image.Resampling.LANCZOS)
 
 
+def clock_icon(size: int, color: str = "#3b78c4") -> Image.Image:
+    """최근에 연 폴더 표시: 시계."""
+    n = size * 8
+    im = Image.new("RGBA", (n, n))
+    d = ImageDraw.Draw(im)
+    d.ellipse((n * .08, n * .08, n * .92, n * .92), fill="white", outline=color, width=int(n * .1))
+    d.line([(n * .5, n * .26), (n * .5, n * .53), (n * .68, n * .64)], fill=color, width=int(n * .09), joint="curve")
+    return im.resize((size, size), Image.Resampling.LANCZOS)
+
+
 def chevron(size: int, opened: bool | None) -> Image.Image:
     """탐색기처럼 › (접힘), ⌄ (펼침). None이면 빈 그림."""
     n = size * 8

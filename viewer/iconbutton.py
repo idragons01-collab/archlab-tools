@@ -1,4 +1,7 @@
-"""둥근 입체 단추 아이콘 (assets/icons 의 스프라이트를 잘라 쓴다). B급PDF·B급stamp·B급뷰가 똑같은 파일을 쓴다."""
+"""둥근 입체 단추 아이콘 (assets/icons 의 스프라이트를 잘라 쓴다). B급PDF·B급stamp·B급뷰가 똑같은 파일을 쓴다.
+
+(2026-12-20: 얇은 선 아이콘 lineicon.py 는 B급뷰에서 먼저 시험하는 중)
+"""
 from __future__ import annotations
 
 import json
@@ -8,7 +11,10 @@ import tkinter as tk
 
 from PIL import Image, ImageTk
 
+import lineicon
+
 INK = "#111111"  # 맨 윗줄 아이콘과 글씨 색
+LINE_COLORS = {"active": "#F26A1B", "disabled": "#BFC3C9"}  # 얇은 선 아이콘: 누를 때, 못 쓸 때
 
 
 def _asset_dir() -> str:
@@ -43,9 +49,23 @@ class IconSet:
         """kind: round(둥근), small(작은 둥근), square(모서리 둥근 사각)"""
         key = (kind, name, variant)
         if key not in self._cache:
-            im = self._black(name, variant) if variant.startswith("black") else self._crop(self.sheets[kind], kind, name, variant)
+            if kind == "square" and lineicon.has(name):
+                im = self._line(name, variant)
+            elif variant.startswith("black"):
+                im = self._black(name, variant)
+            else:
+                im = self._crop(self.sheets[kind], kind, name, variant)
             self._cache[key] = ImageTk.PhotoImage(im)
         return self._cache[key]
+
+    def _line(self, name: str, variant: str) -> Image.Image:
+        """맨 윗줄용 얇은 선 아이콘. 마우스를 올리거나 누르면 옅은 바탕을 깐다."""
+        n = self.cells["square"]
+        im = Image.new("RGBA", (n, n), LINE_COLORS.get(variant, INK))
+        im.putalpha(lineicon.mask(name, n, self.scale))
+        if variant == "active" or variant.endswith("_hover"):
+            im = Image.alpha_composite(self._crop(self.sheets["square"], "square", "blank", "gray_hover"), im)
+        return im
 
     def _black(self, name: str, variant: str) -> Image.Image:
         """맨 윗줄용 검정 아이콘: 회색 그림의 선만 검정으로 바꾼다. 가장자리도 조금 진하게 해 또렷하게 보인다."""
