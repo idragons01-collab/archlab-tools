@@ -124,6 +124,197 @@ def folder_icons() -> None:
             assert m.size == (n, n) and m.getextrema()[1] > 200 and min(box[:2]) >= 8 and max(box[2:]) <= n - 8, (name, k, box)
 
 
+def content_names(d: Path) -> None:
+    """사진 내용으로 짓는 이름: 내용 넣기, 직접 정한 이름, 그대로 두기, 모르는 사진, 이상한 답."""
+    import photoname as N
+    d.mkdir()
+    fs = []
+    for n in "abcd":
+        (d / f"{n}.jpg").write_bytes(b"x")
+        fs.append(d / f"{n}.jpg")
+    infos = [P.read_info(f) for f in fs]
+    got = dict(P.plan_rename(infos, "{현장}_{내용}_{번호}", "현장", contents={fs[0]: "철근 배근", fs[1]: ""},
+                             names={fs[2]: "직접 쓴 이름"}, skip={fs[3]}))
+    assert [got[f].name for f in fs] == ["현장_철근 배근_001.jpg", "현장_002.jpg", "직접 쓴 이름.jpg", "d.jpg"], got
+    got = P.plan_rename(infos, "{내용}", contents={f: "계단" for f in fs})
+    assert len({b.name.lower() for _a, b in got}) == 4, got          # 내용이 같아도 이름이 겹치지 않는다
+    got = dict(P.plan_rename(infos, "{내용}", contents={f: "d" for f in fs}, skip={fs[3]}))
+    assert len({b.name.lower() for b in got.values()}) == 4 and got[fs[3]] == fs[3], got
+    a = N.parse_answer('[{"no":1,"name":"2층: 배근/상태.jpg","others":["벽","벽",3],"sure":true},{"no":"x"},7,{"no":2,"name":"","others":null}]')
+    assert set(a) == {1, 2} and not set('\\/:*?"<>|') & set(a[1].name) and a[1].others == ["벽"] and not a[2].sure, a
+    for bad in ("", "{", "x"):
+        try:
+            N.parse_answer(bad)
+        except N.NamingError:
+            continue
+        raise AssertionError(bad)
+    names, raw = N.subjects()
+    assert len(names) == len(set(names)) and len(raw) == len(names) * 768 * 2 and all(N.clean(n) == n for n in names)
+
+
+def busy_model_is_skipped() -> None:
+    """붐비는 모델은 건너뛰고, 다음 묶음부터도 되는 모델을 쓴다. 키가 틀리면 바로 알린다."""
+    import io
+    import urllib.error
+    import photoname as N
+    real, used = N.urllib.request.urlopen, []
+
+    def reply(codes):
+        def f(req, **_k):
+            used.append(req.full_url)
+            c = codes[min(len(used), len(codes)) - 1]
+            if c == "late":
+                raise TimeoutError
+            if c != 200:
+                raise urllib.error.HTTPError(req.full_url, c, "", {}, io.BytesIO(b"{}"))
+            return io.BytesIO(b'{"candidates":[{"content":{"parts":[{"text":"[]"}]}}]}')
+        used.clear()
+        N.urllib.request.urlopen = f
+    try:
+        for first in (503, 429, 404, "late"):
+            models = ["a", "b"]
+            reply([first, 200])
+            assert N._ask("k", [], models) == "[]" and models == ["b"] and len(used) == 2 and "k" not in used[0].split("?")[1:], first
+        for codes, kind in (([403], N.NeedKey), ([503, 503], N.NamingError), ([400], N.NamingError), (["late", "late"], N.NamingError)):
+            reply(codes)
+            try:
+                N._ask("k", [], ["a", "b"])
+            except kind:
+                assert len(used) == len(codes), codes
+            else:
+                raise AssertionError(codes)
+    finally:
+        N.urllib.request.urlopen = real
+
+
+def marks_and_crop(d: Path) -> None:
+    """표시·자르기: 보이는 대로 저장, 원본 그대로, 날짜·위치 유지, 가린 곳은 되살릴 수 없다."""
+    import io
+
+    from PIL import Image, ImageChops
+
+    import photomark as M
+    from samples import make_samples
+    d.mkdir()
+    make_samples(d)
+    src = P.list_images(d)[0]
+    before, info = src.read_bytes(), P.read_info(src)
+    W, H = M.load(src).size
+    ms = [M.Mark("mosaic", [(200, 200), (500, 380)], unit=W), M.Mark("arrow", [(900, 900), (700, 500)], unit=W),
+          M.Mark("oval", [(60, 60), (300, 160)], unit=W, color="#ffd60a"), M.Mark("box", [(900, 60), (1200, 300)], unit=W),
+          M.Mark("text", [(100, 700)], unit=W, text="단차 확인 2"), M.Mark("num", [(1300, 600)], unit=W), M.Mark("num", [(1400, 600)], unit=W)]
+    out = M.save_copy(src, ms, None)
+    assert out.name == src.stem + "_표시.jpg" and src.read_bytes() == before and not list(d.glob("*.~part*"))
+    got = P.read_info(out)
+    assert got.taken == info.taken and got.has_gps == info.has_gps and (got.width, got.height) == (W, H)
+    a, b = M.load(src), M.load(out)
+    for m in ms:  # 표시한 자리는 달라지고, 표시가 없는 곳은 그대로
+        x0, y0, x1, y1 = map(int, M.box_of(m))
+        diff = ImageChops.difference(a.crop((x0, y0, x1, y1)), b.crop((x0, y0, x1, y1))).convert("L")
+        assert diff.getextrema()[1] > 60 or m.kind == "mosaic", m.kind
+        assert M.hit(m, (x0 + x1) / 2, y0, 8) if m.kind in ("box", "oval") else True
+    assert ImageChops.difference(a.crop((1300, 900, 1500, 1100)), b.crop((1300, 900, 1500, 1100))).convert("L").getextrema()[1] < 12
+    # 화면 배율로 그린 것과 저장한 것이 같은 자리 (작은 글씨는 다듬는 방식이 달라 1픽셀쯤 차이 난다)
+    s = .4
+    small = M.render(a.resize((round(W * s), round(H * s))), ms, s)
+    assert sum(ImageChops.difference(small, b.resize(small.size)).convert("L").histogram()[60:]) < small.width * small.height * .008
+    cut = M.save_copy(out, [], (100, 50, 900, 650))
+    assert cut.name == src.stem + "_자름.jpg" and M.load(cut).size == (800, 600)
+    assert M.save_copy(out, ms[:1], None).name == src.stem + "_표시 (2).jpg"
+    # 촬영 정보 속 작은 사진과 제조사 칸은 남지 않는다
+    im = Image.new("RGB", (400, 300), "white")
+    ex = im.getexif()
+    ex[0x010F], ex[0x0112] = "Maker", 6
+    ex.get_ifd(0x8769)[0x927C] = b"SECRETPREVIEW" * 20
+    ex.get_ifd(0x8769)[0x9003] = "2026:12:01 10:00:00"
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", exif=ex.tobytes())
+    (d / "세로.jpg").write_bytes(buf.getvalue())
+    assert b"SECRETPREVIEW" in buf.getvalue()
+    out = M.save_copy(d / "세로.jpg", [M.Mark("mosaic", [(50, 50), (150, 150)], unit=400)], None)
+    assert b"SECRETPREVIEW" not in out.read_bytes() and M.load(out).size == (300, 400)
+    assert P.read_info(out).taken is not None and Image.open(out).getexif().get(0x0112) == 1
+    # 차 번호처럼 잔 무늬는 뭉개져 사라진다
+    im = Image.new("RGB", (300, 60), "white")
+    for x in range(0, 300, 8):
+        im.paste("black", (x, 0, x + 4, 60))
+    lo, hi = M.render(im, [M.Mark("mosaic", [(0, 0), (300, 60)], unit=1600)]).convert("L").getextrema()
+    assert hi - lo < 90, (lo, hi)
+    for mode, name in (("RGBA", "투명.png"), ("P", "색표.gif"), ("CMYK", "인쇄.jpg"), ("L", "흑백.jpg"), ("RGB", "그림.tif"), ("RGB", "그림.webp")):
+        Image.new(mode, (200, 150)).save(d / name)
+        o = M.save_copy(d / name, [M.Mark("num", [(80, 80)], unit=200)], (10, 10, 110, 110))
+        assert M.load(o).size == (100, 100) and o.suffix == (".png" if name.endswith("png") else ".jpg"), name
+    # 자를 네모
+    assert M.drag_rect((100, 100), (900, 300), (400, 300), 1.0) == (100, 100, 300, 300)
+    assert M.drag_rect((100, 100), (-50, -50), (400, 300)) == (0, 0, 100, 100)
+    assert M.to_crop((0, 0, 400, 300), (400, 300)) is None and M.ratio_rect((400, 300), 1.0) == (50, 0, 350, 300)
+
+
+def works_are_complete() -> None:
+    import works
+    assert works.pick({}) == "일반" and works.pick({"folder": "x"}) == "건축사사무소" and works.pick({"work": "BF 컨설팅"}) == "BF 컨설팅"
+    assert works.pick({"work": "없는 것"}) == "일반" and works.spaced("공사명") == "공 사 명"
+    for n, w in works.WORKS.items():
+        assert w.title and w.project and len(set(w.captions)) == len(w.captions) >= 5 and len(set(w.marks)) == len(w.marks) >= 5, n
+
+
+def no_silent_delete(d: Path) -> None:
+    """휴지통이 없는 곳의 사진을 휴지통 기능이 말없이 지우지 않는다."""
+    d.mkdir()
+    f = d / "a.jpg"
+    f.write_bytes(b"x")
+    real = P.has_recycle_bin
+    assert not P.has_recycle_bin(Path(r"\\없는서버\없는폴더\a.jpg"))
+    P.has_recycle_bin = lambda p: False
+    try:
+        P.recycle([f])
+    except OSError:
+        assert f.exists()
+    else:
+        raise AssertionError("지워짐")
+    finally:
+        P.has_recycle_bin = real
+
+
+def key_is_locked(d: Path) -> None:
+    """Gemini 키는 그대로 적지 않고 윈도우 계정으로 잠가서 저장한다."""
+    import photoname as N
+    if os.name != "nt":
+        return
+    old, N._key_file = N._key_file, lambda: d / "k.key"
+    try:
+        N.save_key(" test-key-123 ")
+        assert b"test-key" not in (d / "k.key").read_bytes() and N.find_key() == ("test-key-123", "app")
+        N.save_key("")
+        assert not (d / "k.key").exists()
+    finally:
+        N._key_file = old
+
+
+def sheet_files(d: Path) -> None:
+    """엑셀·한글 사진대지: 열리는 압축이고 XML이 바르며 쪽 수와 사진 수가 맞는다. 깨진 사진이 있어도 만든다."""
+    import zipfile
+    from xml.dom import minidom
+    import photosheet as S
+    d.mkdir()
+    from samples import make_samples
+    make_samples(d)
+    fs = P.list_images(d)
+    (d / "깨짐.jpg").write_bytes(b"not a photo")
+    its = [P.SheetItem(f, '설명 <1> & "2"', "2026.12.01") for f in [*fs, d / "깨짐.jpg"]]
+    for ext in (".xlsx", ".hwpx"):
+        for per, land, date in ((2, False, True), (6, True, False)):
+            out = d / f"대지{ext}"
+            assert S.make(its, out, "사 진 대 지", "공사 & 이름", per, land, date) == -(-len(its) // per)
+            with zipfile.ZipFile(out) as z:
+                assert z.testzip() is None
+                for n in z.namelist():
+                    if n.endswith((".xml", ".rels", ".hpf")):
+                        minidom.parseString(z.read(n))
+                assert sum(n.endswith((".jpeg", ".jpg")) for n in z.namelist()) == len(fs)
+    assert not list(d.glob("*.part"))
+
+
 def run() -> str:
     tmp = Path(tempfile.mkdtemp(prefix="bview_"))
     src = tmp / "원본"
@@ -157,6 +348,13 @@ def run() -> str:
     assert pdf[:5] == b"%PDF-" and len(pdf) > 5000
     safe_rotate(tmp / "회전")
     safe_rename(tmp / "이름")
+    content_names(tmp / "내용")
+    key_is_locked(tmp)
+    busy_model_is_skipped()
+    marks_and_crop(tmp / "표시")
+    works_are_complete()
+    no_silent_delete(tmp / "지우기")
+    sheet_files(tmp / "대지들")
     window_fits()
     folder_icons()
     return f"core=ok sites={len(sites)} sheet_pages={pages}"
