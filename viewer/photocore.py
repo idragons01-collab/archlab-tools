@@ -206,11 +206,25 @@ def rotate_file(path: Path, clockwise: bool) -> None:
         raise
 
 
-def recycle(paths: Iterable[Path]) -> None:
-    """휴지통으로 보내기 (윈도우). 다른 OS에서는 지운다."""
-    paths = [str(Path(p).resolve()) for p in paths]
+def has_recycle_bin(path: Path) -> bool:
+    """지운 파일이 윈도우 휴지통에 남는 곳인지. NAS·네트워크 드라이브와 USB 메모리는 남지 않는다. 모르면 False."""
+    if os.name != "nt":
+        return False
+    import ctypes
+    k = ctypes.windll.kernel32
+    root = ctypes.create_unicode_buffer(1024)
+    if not k.GetVolumePathNameW(ctypes.c_wchar_p(os.path.abspath(path)), root, 1024):
+        return False
+    return k.GetDriveTypeW(root) == 3  # DRIVE_FIXED: PC 안의 디스크
+
+
+def recycle(paths: Iterable[Path]) -> bool:
+    """휴지통으로 보낸다. 휴지통이 없는 곳이면 지우지 않고 오류를 낸다. 사용자가 윈도우 물음에서 그만두면 False."""
+    paths = [os.path.abspath(p) for p in paths]
     if not paths:
-        return
+        return False
+    if not all(map(has_recycle_bin, paths)):
+        raise OSError("이 위치에는 휴지통이 없습니다.")
     if os.name == "nt":
         import ctypes
         from ctypes import wintypes
@@ -222,13 +236,14 @@ def recycle(paths: Iterable[Path]) -> None:
         op = SHFILEOPSTRUCTW()
         op.wFunc = 3  # FO_DELETE
         op.pFrom = "\0".join(paths) + "\0\0"
-        op.fFlags = 0x0040 | 0x0010 | 0x0004 | 0x0400  # ALLOWUNDO | NOCONFIRMATION | SILENT | NOERRORUI
+        # ALLOWUNDO | NOCONFIRMATION | SILENT | NOERRORUI | WANTNUKEWARNING(휴지통이 꺼져 있거나 파일이 너무 커 바로 지워질 때는 윈도우가 묻는다)
+        op.fFlags = 0x0040 | 0x0010 | 0x0004 | 0x0400 | 0x4000
         r = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+        if op.fAnyOperationsAborted or r == 1223:
+            return False
         if r:
             raise OSError(f"휴지통으로 보내지 못했습니다 (코드 {r})")
-    else:
-        for p in paths:
-            os.remove(p)
+    return True
 
 
 # ------------------------------------------------------------------ 현장별·날짜별 정리
@@ -329,20 +344,35 @@ def organize(sites: list[Site], dest: Path, by_site: bool = True, by_date: bool 
 
 
 # ------------------------------------------------------------------ 이름 일괄 바꾸기
-RENAME_TOKENS = "{현장} {날짜} {시각} {번호} {원래이름}"
+RENAME_TOKENS = "{현장} {날짜} {시각} {번호} {원래이름} {내용}"
+PATTERNS = ("{현장}_{날짜}_{번호}", "{날짜}_{현장}_{번호}", "{현장}_{번호}", "{날짜}_{시각}", "{원래이름}_{날짜}",
+            "{날짜}_{내용}_{번호}", "{현장}_{내용}_{번호}", "{내용}_{번호}")  # {내용} = 사진에 찍힌 것
 
 
 def plan_rename(infos: list[PhotoInfo], pattern: str, site: str = "", start: int = 1,
-                digits: int = 3, sort_by_time: bool = True) -> list[tuple[Path, Path]]:
+                digits: int = 3, sort_by_time: bool = True, contents: dict[Path, str] | None = None,
+                names: dict[Path, str] | None = None, skip: set[Path] | None = None) -> list[tuple[Path, Path]]:
+    """contents: 사진 내용, names: 직접 정한 이름(확장자 빼고), skip: 이름을 그대로 둘 사진."""
+    contents, names, skip = contents or {}, names or {}, skip or set()
     items = sorted(infos, key=lambda x: x.when) if sort_by_time else list(infos)
     out: list[tuple[Path, Path]] = []
-    used: set[str] = set()
+    used: set[str] = {p.path.name.lower() for p in items if p.path in skip}
     for i, p in enumerate(items):
+        if p.path in skip:
+            out.append((p.path, p.path))
+            continue
         w = p.when
         name = (pattern.replace("{현장}", site).replace("{날짜}", w.strftime("%Y%m%d"))
                 .replace("{시각}", w.strftime("%H%M%S")).replace("{번호}", str(start + i).zfill(digits))
                 .replace("{원래이름}", p.path.stem))
-        name = safe_name(name)
+        if "{내용}" in name:
+            c = contents.get(p.path, "")
+            name = name.replace("{내용}", c)
+            if not c:  # 내용을 모르면 빈자리의 줄표까지 지운다
+                while "__" in name:
+                    name = name.replace("__", "_")
+                name = name.strip("_")
+        name = safe_name(names.get(p.path) or name)
         cand, k = name, 2
         while (cand + p.path.suffix.lower()).lower() in used:
             cand = f"{name}_{k}"
@@ -476,7 +506,7 @@ def _pdf_font() -> str:
 
 def make_photo_sheet(items: list[SheetItem], out: Path, title: str = "사 진 대 지", project: str = "",
                      per_page: int = 2, landscape: bool = False, show_date: bool = True,
-                     max_px: int = 2000, progress: Progress = None) -> int:
+                     max_px: int = 2000, progress: Progress = None, label: str = "공 사 명") -> int:
     """사진대지 PDF 만들기. 만든 쪽 수를 돌려준다."""
     import io
 
@@ -505,7 +535,7 @@ def make_photo_sheet(items: list[SheetItem], out: Path, title: str = "사 진 �
         c.drawCentredString(pw / 2, ph - 15 * mm, title)
         c.setFont(font, 9.5)
         if project:
-            c.drawString(mx, ph - 23 * mm, f"공 사 명 :  {project}")
+            c.drawString(mx, ph - 23 * mm, f"{label} :  {project}")
         c.drawRightString(pw - mx, ph - 23 * mm, f"{pg + 1} / {pages}")
         c.setLineWidth(0.8)
         c.line(mx, ph - 25 * mm, pw - mx, ph - 25 * mm)

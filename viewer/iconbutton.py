@@ -1,7 +1,4 @@
-"""둥근 입체 단추 아이콘 (assets/icons 의 스프라이트를 잘라 쓴다). B급PDF·B급stamp·B급뷰가 똑같은 파일을 쓴다.
-
-(2026-12-20: 얇은 선 아이콘 lineicon.py 는 B급뷰에서 먼저 시험하는 중)
-"""
+"""둥근 입체 단추 아이콘 (assets/icons 의 스프라이트를 잘라 쓴다). B급PDF·B급stamp·B급뷰가 똑같은 파일을 쓴다."""
 from __future__ import annotations
 
 import json
@@ -51,6 +48,8 @@ class IconSet:
         if key not in self._cache:
             if kind == "square" and lineicon.has(name):
                 im = self._line(name, variant)
+            elif name not in self.names and lineicon.has(name):
+                im = self._line_round(name, variant, kind)
             elif variant.startswith("black"):
                 im = self._black(name, variant)
             else:
@@ -66,6 +65,15 @@ class IconSet:
         if variant == "active" or variant.endswith("_hover"):
             im = Image.alpha_composite(self._crop(self.sheets["square"], "square", "blank", "gray_hover"), im)
         return im
+
+    def _line_round(self, name: str, variant: str, kind: str) -> Image.Image:
+        """그림 파일에 없는 아이콘: 빈 둥근 단추 위에 선 아이콘을 작게 얹는다."""
+        n = self.cells[kind]
+        on = variant.startswith("orange") or variant == "active"
+        im = Image.new("RGBA", (n, n), "#F5762A" if on else "#8E9198")
+        a = lineicon.mask(name, n, self.scale * (0.8 if kind == "small" else 1))
+        im.putalpha(a.point(lambda p: p // 2) if variant == "disabled" else a)
+        return Image.alpha_composite(self._crop(self.sheets[kind], kind, "blank", variant), im)
 
     def _black(self, name: str, variant: str) -> Image.Image:
         """맨 윗줄용 검정 아이콘: 회색 그림의 선만 검정으로 바꾼다. 가장자리도 조금 진하게 해 또렷하게 보인다."""
