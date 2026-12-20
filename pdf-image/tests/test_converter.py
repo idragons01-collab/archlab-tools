@@ -217,3 +217,12 @@ assert dialogs.scope_pages(("all", ""), 3, 1) == [1, 0, 2]
 assert dialogs.scope_pages(("sel", ""), 5, 0, {3, 1}) == [1, 3]
 assert dialogs.scope_pages(("range", "2-3,5"), 5, 0) == [1, 2, 4]
 print("여러 페이지 도장 테스트 통과")
+
+# 맨 윗줄의 얇은 선 아이콘: 화면 배율마다 칸 안에 제대로 그려지는지
+import lineicon as L  # noqa: E402
+for k, n in ((1, 46), (1.25, 57), (1.5, 69), (2, 92)):
+    for name in L._ICONS:
+        m = L.mask(name, n, k)
+        box = m.getbbox()
+        assert m.size == (n, n) and m.getextrema()[1] > 200 and min(box[:2]) >= 8 and max(box[2:]) <= n - 8, (name, k, box)
+print("얇은 아이콘 테스트 통과")
