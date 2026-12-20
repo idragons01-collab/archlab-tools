@@ -22,6 +22,7 @@ import markdlg
 import photocore as P
 import photosheet
 import renamedlg
+import sheetdlg
 import shellicon
 import videocore as V
 import updater
@@ -30,7 +31,7 @@ import works
 from iconbutton import INK, IconButton, IconSet
 
 APP_NAME = "B급뷰"
-APP_VERSION = "1.6.0"
+APP_VERSION = "1.7.0"
 FONT_UI = ("Malgun Gothic", 10)
 BG = "#f4f5f7"
 VIEW_BG = "#e4e6ea"
@@ -41,11 +42,11 @@ LONG_PRESS_MS = 500
 THUMB = 92
 CELL_W, CELL_H = 112, 124
 
-SHEET_PER = (1, 2, 3, 4, 6, 8)
+SHEET_PER = sheetdlg.PER
 LONG_SIDES = (0, 3840, 2560, 1920, 1280, 1024, 800)
 FORMATS = ("원래대로", "JPG", "PNG")
 RADII = (100, 300, 500, 1000, 3000)
-SHEET_FORMATS = tuple(photosheet.FORMATS)  # PDF, 엑셀, 한글
+SHEET_FORMATS = sheetdlg.FORMATS  # PDF, 엑셀, 한글
 GROUP_MODES = ("현장+날짜", "현장만", "날짜만")
 SLIDE_SECS = (2, 3, 5, 8)
 
@@ -1515,113 +1516,8 @@ class App(fileui.FileUI, tk.Tk):
     # ------------------------------------------------------------ 3. 사진대지 만들기
     def dlg_sheet(self):
         files = self._need_files()
-        if not files:
-            return
-        w, wname = self.work, self.v_work.get()
-        noun = w.sheet
-        d, body, foot = self._dialog(f"{noun} 만들기", 720, 640)
-        titles = self.cfg.setdefault("sheet_titles", {})  # 업종마다 마지막에 쓴 제목
-        old = self.cfg.get("sheet_title") if wname == "건축사사무소" else None
-        v_title = tk.StringVar(value=titles.get(wname) or old or w.title)
-        self._field(body, "제목", v_title)
-        self._field(body, w.project, self.v_project)
-        r = self._label_row(body, "저장 형식")
-        self._choices(r, self.v_sfmt, SHEET_FORMATS, width=9, cols=3, bg=BG).pack(side="left")
-        fmt_tip = tk.Label(r, bg=BG, fg="#888", font=("Malgun Gothic", 8))
-        fmt_tip.pack(side="left", padx=8)
-        r = self._label_row(body, "한 쪽 사진")
-        self._choices(r, self.v_per, SHEET_PER, width=5, cols=6, labels=[f"{n}장" for n in SHEET_PER], bg=BG).pack(side="left")
-        r = self._label_row(body, "용지")
-        self._choices(r, self.v_land, (False, True), width=9, cols=2, labels=["A4 세로", "A4 가로"], bg=BG).pack(side="left")
-        tk.Checkbutton(r, text="촬영일 넣기", variable=self.v_sdate, bg=BG, activebackground=BG,
-                       font=("Malgun Gothic", 9)).pack(side="left", padx=12)
-        r = self._label_row(body, "같은 설명")
-        v_all = tk.StringVar()
-        ttk.Combobox(r, textvariable=v_all, values=w.captions, height=14, font=("Malgun Gothic", 9)).pack(
-            side="left", fill="x", expand=True)
-        all_row = r
-        tk.Label(body, text=f"사진마다 설명을 쓰거나 ▾에서 고르세요 (예: {w.example}). 순서는 고른 순서입니다.",
-                 bg=BG, fg="#888", font=("Malgun Gothic", 8)).pack(anchor="w", pady=(6, 2))
-        holder = tk.Frame(body, bg="white", highlightthickness=1, highlightbackground="#d5d8de")
-        holder.pack(fill="both", expand=True)
-        cv = tk.Canvas(holder, bg="white", highlightthickness=0)
-        sb = ttk.Scrollbar(holder, orient="vertical", command=cv.yview)
-        cv.configure(yscrollcommand=sb.set)
-        sb.pack(side="right", fill="y")
-        cv.pack(side="left", fill="both", expand=True)
-        inner = tk.Frame(cv, bg="white")
-        win = cv.create_window(0, 0, window=inner, anchor="nw")
-        inner.bind("<Configure>", lambda e: cv.configure(scrollregion=cv.bbox("all")))
-        cv.bind("<Configure>", lambda e: cv.itemconfigure(win, width=e.width))
-        cv.bind_all("<MouseWheel>", lambda e: cv.yview_scroll(int(-e.delta / 120), "units") if cv.winfo_exists() else None)
-        rows: list[tuple[Path, tk.StringVar, tk.StringVar]] = []
-        thumbs = []
-        for k, f in enumerate(files):
-            row = tk.Frame(inner, bg="white")
-            row.pack(fill="x", pady=1, padx=4)
-            tk.Label(row, text=f"No.{k + 1}", bg="white", fg="#555", width=6, font=("Malgun Gothic", 9)).pack(side="left")
-            i = self.files.index(f) if f in self.files else -1
-            if i in self._thumbs:
-                try:
-                    t = P.thumbnail(f, 40)
-                    ph = ImageTk.PhotoImage(t)
-                    thumbs.append(ph)
-                    tk.Label(row, image=ph, bg="white", width=44).pack(side="left")
-                except Exception:  # noqa: BLE001
-                    pass
-            vc = tk.StringVar()
-            cb = ttk.Combobox(row, textvariable=vc, values=w.captions, height=14, font=("Malgun Gothic", 9))
-            cb.pack(side="left", fill="x", expand=True, padx=4)
-            # 휠로 목록을 넘길 때 칸의 글이 바뀌지 않게 하고, 목록만 움직인다
-            cb.bind("<MouseWheel>", lambda e: cv.yview_scroll(int(-e.delta / 120), "units") or "break")
-            vd = tk.StringVar(value=self._info(f).when.strftime("%Y.%m.%d"))
-            ttk.Entry(row, textvariable=vd, width=11, font=("Malgun Gothic", 9)).pack(side="left", padx=2)
-            rows.append((f, vc, vd))
-        d._thumbs = thumbs
-
-        def put_all():
-            for _f, vc, _d in rows:
-                vc.set(v_all.get())
-        ttk.Button(all_row, text="모든 사진에 넣기", command=put_all).pack(side="left", padx=(4, 0))
-
-        def go():
-            items = [P.SheetItem(f, vc.get().strip(), vd.get().strip()) for f, vc, vd in rows]
-            proj = self.v_project.get().strip()
-            name = f"{noun.replace(' ', '')}_{proj or (self.folder.name if self.folder else '')}".rstrip("_")
-            fmt = self.v_sfmt.get()
-            ext = photosheet.FORMATS[fmt]
-            out = filedialog.asksaveasfilename(parent=d, title=f"{noun} 저장", defaultextension=ext,
-                                               initialdir=str(self.folder or Path.home()),
-                                               initialfile=P.safe_name(name) + ext, filetypes=[(fmt, f"*{ext}")])
-            if not out:
-                return
-            if not out.lower().endswith(ext):  # 고른 형식과 파일 이름이 어긋나지 않게
-                out += ext
-            titles[wname] = v_title.get()
-            title, per, land, sd = v_title.get(), self.v_per.get(), self.v_land.get(), self.v_sdate.get()
-            d.destroy()
-
-            def done(pages):
-                self.configure(cursor="")
-                self._msg(f"{noun} {pages}쪽을 만들었습니다: {out}")
-                if messagebox.askyesno(APP_NAME, f"{noun} {pages}쪽을 만들었습니다.\n\n{out}\n\n지금 열어 볼까요?",
-                                       parent=self):
-                    self._open_file(out)
-            self._run_bg(lambda prog: photosheet.make(items, Path(out), title, proj, per, land, sd, prog,
-                                                       works.spaced(w.project)),
-                         done, f"{noun} 만드는 중…")
-        make = self._btn(foot, "", go, primary=True)
-
-        def fmt_changed(*_a):
-            if d.winfo_exists():
-                fmt = self.v_sfmt.get()
-                make.configure(text=f"{fmt} 만들기" if fmt == "PDF" else f"{fmt} 파일 만들기")
-                fmt_tip.configure(text={"PDF": "인쇄·제출용", "엑셀": "엑셀에서 설명을 고칠 수 있습니다",
-                                        "한글": "한글에서 설명을 고칠 수 있습니다 (hwpx)"}[fmt])
-        tr = self.v_sfmt.trace_add("write", fmt_changed)
-        d.bind("<Destroy>", lambda e: e.widget is d and self.v_sfmt.trace_remove("write", tr), add="+")
-        fmt_changed()
-        self._btn(foot, "닫기", d.destroy)
+        if files:
+            return sheetdlg.SheetDialog(self, files, BG, APP_NAME)
 
     # ------------------------------------------------------------ 크기·형식 바꾸기
     def dlg_resize(self):

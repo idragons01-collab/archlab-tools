@@ -41,6 +41,13 @@ class Suggestion:
     name: str
     others: list[str] = field(default_factory=list)  # 다른 후보
     sure: bool = True
+    within: dict[str, list[str]] = field(default_factory=dict)  # BF: 평가범주마다 그 안에서 맞는 순서대로 늘어놓은 평가항목
+
+    def inside(self, group: str) -> "Suggestion | None":
+        """평가범주를 사람이 정했을 때, 그 안에서 가장 맞는 평가항목. 고를 근거가 없으면 None."""
+        names = self.within.get(group) or [n for n in [self.name, *self.others] if n in BF.CODES and BF.group(BF.CODES[n]) == group]
+        rest = [n for n in [self.name, *self.others] if n and n != (names or [""])[0]]
+        return Suggestion(names[0], rest[:4], len(BF.group_items(group)) == 1, self.within) if names else None
 
 
 Got = Callable[[Path, Suggestion], None]
@@ -124,22 +131,30 @@ def _pick_subject():
     return pick
 
 
+BF_SURE = 0.02  # 실제 현장사진으로 잰 기준: 첫째와 둘째 범주가 이만큼 차이 나면 넷에 셋은 맞는다
+
+
 def _pick_bf():
-    """사진 벡터 → BF 평가표 분류. 분류마다 설명이 여러 줄이라 가장 비슷한 줄의 점수를 쓴다."""
+    """사진 벡터 → BF 평가항목. 먼저 평가범주를 고르고(가장 비슷한 설명 둘의 평균), 그 안에서 항목을 고른다."""
     import numpy as np
     d = P.resource_dir() / "assets" / "subjects"
     t = json.loads((d / "bf.json").read_text(encoding="utf-8"))
     vec, less = np.frombuffer((d / "bf.bin").read_bytes(), "<f2").reshape(len(t["code"]), -1).astype("f4"), np.array(t["less"], "f4")
     code = np.array(t["code"])
-    rows = [np.flatnonzero(code == c) for c in BF.NAMES]
-    names = list(BF.NAMES.values())
+    groups = list(BF.GROUPS)
+    rows = {g: {c: np.flatnonzero(code == c) for c in BF.group_items(g)} for g in groups}
 
     def pick(e):
         q = vec @ e - less
-        s = np.array([q[r].max() for r in rows])
-        top = [int(i) for i in np.argsort(-s)[:5]]
-        # 실제 현장사진으로 잰 기준: 이만큼 차이 나면 넷에 셋은 맞는다
-        return Suggestion(names[top[0]], [names[i] for i in top[1:]], float(s[top[0]] - s[top[1]]) >= 0.0238)
+        s, within = [], {}
+        for g in groups:
+            best = {c: float(q[r].max()) for c, r in rows[g].items()}
+            two = np.sort(np.concatenate([q[r] for r in rows[g].values()]))[-2:]
+            s.append(float(two.mean()) if len(two) > 1 else float(two[0]) - 0.01)
+            within[g] = [BF.NAMES[c] for c in sorted(best, key=best.get, reverse=True)]
+        top = [int(i) for i in np.argsort(-np.array(s))[:5]]
+        names = [within[groups[i]][0] for i in top]
+        return Suggestion(names[0], names[1:], s[top[0]] - s[top[1]] >= BF_SURE, within)
     return pick
 
 

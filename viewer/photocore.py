@@ -510,6 +510,24 @@ def _pdf_font() -> str:
     return "HYGothic-Medium"
 
 
+def fit_caption(text: str, avail: float, width: Callable[[str, float], float]) -> tuple[float, list[str]]:
+    """설명을 칸에 맞춘다: 한 줄(9~7.5pt) → 두 줄(7.5~5pt). 그래도 길면 끝을 줄인다. (글자 크기, 줄들)"""
+    for size in (9.0, 8.5, 8.0, 7.5):
+        if width(text, size) <= avail:
+            return size, [text]
+    cuts = sorted((k for k, ch in enumerate(text) if ch == " "), key=lambda k: abs(k - len(text) / 2)) or [len(text) // 2]
+    for size in (7.5, 7.0, 6.5, 6.0, 5.5, 5.0):
+        for k in cuts:
+            two = [text[:k].strip(), text[k:].strip()]
+            if max(width(t, size) for t in two) <= avail:
+                return size, two
+    k = next((k for k in range(len(text), 0, -1) if width(text[:k], 5.0) <= avail), 0)
+    rest = text[k:].strip()
+    while rest and width(rest, 5.0) > avail:
+        rest = rest[:-1]
+    return 5.0, [text[:k], rest]
+
+
 def make_photo_sheet(items: list[SheetItem], out: Path, title: str = "사 진 대 지", project: str = "",
                      per_page: int = 2, landscape: bool = False, show_date: bool = True,
                      max_px: int = 2000, progress: Progress = None, label: str = "공 사 명") -> int:
@@ -583,13 +601,10 @@ def make_photo_sheet(items: list[SheetItem], out: Path, title: str = "사 진 �
                 c.drawCentredString(x + cw - dw / 2, y + cap_h / 2 - 3, it.date)
             text = it.caption
             avail = cw - nw - dw - 4 * mm
-            size = 9.0
-            while size > 6 and c.stringWidth(text, font, size) > avail:
-                size -= 0.5
-            while text and c.stringWidth(text, font, size) > avail:
-                text = text[:-1]
+            size, lines = fit_caption(text, avail, lambda t, s: c.stringWidth(t, font, s))
             c.setFont(font, size)
-            c.drawString(x + nw + 2 * mm, y + cap_h / 2 - 3, text)
+            for n, line in enumerate(lines):
+                c.drawString(x + nw + 2 * mm, y + cap_h / 2 - size / 3 + (len(lines) - 1 - 2 * n) * size * 0.6, line)
             if progress:
                 progress(idx + 1, len(items))
         c.showPage()
