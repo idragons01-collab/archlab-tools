@@ -1,4 +1,4 @@
-"""둥근 입체 단추 아이콘 (assets/icons 의 스프라이트를 잘라 쓴다)."""
+"""둥근 입체 단추 아이콘 (assets/icons 의 스프라이트를 잘라 쓴다). B급PDF·B급stamp·B급뷰가 똑같은 파일을 쓴다."""
 from __future__ import annotations
 
 import json
@@ -7,6 +7,8 @@ import sys
 import tkinter as tk
 
 from PIL import Image, ImageTk
+
+INK = "#111111"  # 맨 윗줄 아이콘과 글씨 색
 
 
 def _asset_dir() -> str:
@@ -41,12 +43,18 @@ class IconSet:
         """kind: round(둥근), small(작은 둥근), square(모서리 둥근 사각)"""
         key = (kind, name, variant)
         if key not in self._cache:
-            r = self.names.index(name)
-            c = self.idx["variants"].index(variant)
-            n = self.cells[kind]
-            sheet = self.sheets[kind]
-            self._cache[key] = ImageTk.PhotoImage(sheet.crop((c * n, r * n, (c + 1) * n, (r + 1) * n)))
+            im = self._black(name, variant) if variant.startswith("black") else self._crop(self.sheets[kind], kind, name, variant)
+            self._cache[key] = ImageTk.PhotoImage(im)
         return self._cache[key]
+
+    def _black(self, name: str, variant: str) -> Image.Image:
+        """맨 윗줄용 검정 아이콘: 회색 그림의 선만 검정으로 바꾼다. 가장자리도 조금 진하게 해 또렷하게 보인다."""
+        sheet = self.sheets["square"]
+        im = Image.new("RGBA", (self.cells["square"],) * 2, INK)
+        im.putalpha(self._crop(sheet, "square", name, "gray").getchannel("A").point(lambda v: min(255, v * 14 // 10)))
+        if variant == "black_hover":
+            im = Image.alpha_composite(self._crop(sheet, "square", "blank", "gray_hover"), im)
+        return im
 
     def _crop(self, sheet, kind, name, variant):
         r = self.names.index(name)
@@ -88,7 +96,7 @@ class IconSet:
 
 
 class IconButton(tk.Label):
-    """둥근 입체 단추. color: 'gray'(보조) 또는 'orange'(주요). set_active(True)면 눌린 주황 모양."""
+    """둥근 입체 단추. color: 'gray'(보조), 'orange'(주요), 'black'(맨 윗줄, square만). set_active(True)면 눌린 주황 모양."""
 
     def __init__(self, master, icons: IconSet, name: str, command=None, color: str = "gray",
                  bg: str | None = None, tooltip: str | None = None, kind: str = "round",

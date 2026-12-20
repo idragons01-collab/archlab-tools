@@ -18,10 +18,10 @@ import fontscan
 import stampcore as S
 import updater
 import winpos
-from iconbutton import IconButton, IconSet
+from iconbutton import INK, IconButton, IconSet
 
 APP_NAME = "B급stamp"
-APP_VERSION = "1.5.4"
+APP_VERSION = "1.5.5"
 FONT_UI = ("Malgun Gothic", 10)
 PREVIEW = 360
 BG = "#f4f5f7"
@@ -93,13 +93,13 @@ class App(tk.Tk):
         st.configure("Sub.TLabel", font=("Malgun Gothic", 9), foreground="#666", background=BG)
         st.configure("Head.TLabel", font=("Malgun Gothic", 10, "bold"), foreground=ACCENT, background=BG)
 
-    def _icon_cell(self, parent, name, label, command, color="gray", kind="square", long_press=None):
+    def _icon_cell(self, parent, name, label, command, color="black", kind="square", long_press=None):
         """아이콘 단추 + 아래 이름 (B급PDF 맨 윗줄과 같은 모양)."""
         f = tk.Frame(parent, bg=BG)
         b = IconButton(f, self.icons, name, command, color=color, bg=BG, kind=kind,
                        long_press=long_press, long_ms=LONG_PRESS_MS, long_runs=False)
         b.pack()
-        tk.Label(f, text=label, bg=BG, fg="#333", font=("Malgun Gothic", 8, "bold")).pack()
+        tk.Label(f, text=label, bg=BG, fg=INK, font=("Malgun Gothic", 8, "bold")).pack()
         return f, b
 
     def _vsep(self, parent):
@@ -152,7 +152,7 @@ class App(tk.Tk):
         for icon, label, cmd, long in (("png", "PNG 저장", self.save_png, self.pop_png),
                                        ("pdf", "PDF 저장", self.save_pdf, self.pop_pdf),
                                        ("to_bpdf", "B급PDF 보관함", self.to_bpdf, None)):
-            f, _b = self._icon_cell(bar, icon, label, cmd, "orange", long_press=long)
+            f, _b = self._icon_cell(bar, icon, label, cmd, long_press=long)
             f.pack(side="left", padx=3)
         self._vsep(bar)
         f, _b = self._icon_cell(bar, "font_add", "글꼴 추가", self.add_font)
@@ -161,7 +161,7 @@ class App(tk.Tk):
         f.pack(side="left", padx=3)
         f, self.upd_btn = self._icon_cell(bar, "update", "업데이트", lambda: self.check_update(True))
         f.pack(side="right")
-        tk.Label(bar, text="단추를 길게 누르면 설정 창이 열립니다", bg=BG, fg="#999",
+        tk.Label(bar, text="단추를 길게 누르면 설정 창이 열립니다", bg=BG, fg=INK,
                  font=("Malgun Gothic", 8)).pack(side="right", padx=10)
         tk.Frame(self, bg="#c9ccd3", height=1).pack(fill="x")
 
