@@ -1,131 +1,193 @@
-1.1|tactile paving blocks on an outdoor sidewalk leading to a building
-1.1|outdoor paved walkway approaching a building
-1.1|stone block pavement of a plaza in front of a building
-1.1|drain grating or manhole cover in outdoor pavement
-1.1|sidewalk next to a road with curb
-1.1|outdoor path through a lawn beside a building
-1.1|outdoor ramp with metal railings beside a building
-1.2|accessible parking space painted blue with a wheelchair symbol on the ground
-1.2|blue disabled parking sign with a wheelchair symbol
-1.2|parking lot with a blue painted parking space
-1.3|main entrance glass doors of a building seen from outside
-1.3|automatic sliding glass entrance door of a building
-1.3|tactile paving in front of a glass entrance door
-1.3|tape measure across a door threshold with yellow tactile blocks
-1.3|metal drain grating and tactile paving at a building entrance
-1.3|entrance vestibule with two sets of glass doors
-2.1|wooden interior door of a room
-2.1|door lever handle with a tape measure
-2.1|room name plate on a wall beside a door
-2.1|interior door threshold on the floor with a tape measure
-2.1|blue steel interior door covered with protective film
-2.2|long corridor hallway inside a building
-2.2|indoor hall with a wooden floor and windows
-2.2|wide empty interior lobby floor of a building
-2.3|staircase with handrails
-2.3|stair steps with a tape measure measuring the riser height
-2.3|stainless steel stair handrail close up with a tape measure
-2.3|yellow non-slip strips on stair treads
-2.3|tactile paving at the top of a staircase
-2.4|wheelchair ramp with handrails
-2.4|yellow digital level measuring the slope of a floor
-2.4|sloped concrete ramp surface at a building
-2.5|elevator doors
-2.5|elevator call button panel on a wall
-2.5|inside of an elevator car with buttons and handrail
-3.1|restroom sign with man, woman and wheelchair symbols on a wall
-3.1|accessible restroom entrance door with a wheelchair sign
-3.1|public restroom building exterior
-3.2|automatic door push button with a wheelchair symbol on a wall
-3.2|frosted glass sliding door of a restroom
-3.2|restroom entrance seen from a corridor
-3.2|tape measure across a restroom doorway on a tiled floor
-3.3|toilet with grab bars in an accessible restroom
-3.3|toilet bowl close up
-3.3|emergency call button beside a toilet
-3.3|grab bar on a tiled wall beside a toilet with a tape measure
-3.3|toilet backrest and folding grab bar
-3.4|urinal with grab bars
-3.4|urinals in a men's restroom
-3.5|wash basin with grab bars
-3.5|bathroom sink faucet close up
-3.5|wash basin counter with a mirror in a restroom
-3.5|tape measure measuring the height of a sink
-3.6|bathtub in a bathroom
-3.6|accessible bathtub with grab bars
-3.7|shower room with a shower head and grab bars
-3.7|folding shower seat on a tiled wall
-3.7|changing room with lockers
-3.7|locker room bench
-4.1|braille and tactile guide map sign of a building
-4.1|building directory sign board
-4.1|yellow tactile guiding path on an indoor floor
-4.1|braille label on a handrail or wall
-4.1|voice guidance device for blind people at an entrance
-4.2|green emergency exit sign on a ceiling
-4.2|fire alarm strobe light and bell on a wall
-4.2|small white alarm device high on a wall
-4.2|exit sign above a door
-4.2|red fire alarm box on a wall
-5.1|hotel or dormitory bedroom with a bed
-5.1|accessible guest room
-5.2|auditorium seats in rows
-5.2|wheelchair space in an audience seating area
-5.2|library reading room with desks and chairs
-5.3|reception desk or information counter
-5.3|lowered service counter for wheelchair users
-5.4|drinking water fountain
-5.4|ticket office window
-5.4|vending machine or ticket machine
-5.5|emergency escape exit door leading outside
-5.5|evacuation slide or escape ramp
-5.6|nursing room with a sofa and baby changing table
-5.6|baby changing station
-6.1|wheelchair parked indoors for visitors
-6.1|magnifying glass and reading glasses provided at a counter
-1.1|yellow tactile paving line on gray block pavement outdoors
-1.1|square manhole or catch basin cover in gray paving blocks
-1.1|downspout and drain at the base of an exterior wall
-1.3|looking down at a doorway floor with tactile paving inside a glass door
-1.3|tape measure between tactile paving and a door frame
-1.3|glass door handle with a tape measure
-2.1|stainless door lever and lock close up
-2.1|small sign plate on a wall with a tape measure
-2.2|narrow hallway with doors on the side
-2.2|lounge area with sofas and bookshelves in a school
-2.2|indoor column in an empty hall
-2.3|tape measure standing vertically against a granite stair step
-2.3|close up of stone stair riser and tread
-2.3|tape measure on a stainless steel handrail pipe
-2.3|person holding a tape measure on a staircase landing
-2.3|tactile paving and stair nosing on a stone floor with a tape measure
-2.4|digital spirit level on a concrete or stone surface
-2.4|outdoor ramp with red and green mats
-2.5|elevator door covered with protective film and a call button
-2.5|black elevator button panel with a tape measure
-3.1|toilet pictogram sign plate on a wall
-3.1|men and women restroom entrances of a public toilet
-3.2|blue square push button plate for an automatic restroom door
-3.2|white handle of a sliding door with a tape measure
-3.2|green glass sliding door in a wall
-3.3|accessible toilet room with toilet, sink and grab bars
-3.3|toilet with a do not use sticker
-3.3|blue emergency bell plate on a tiled wall
-3.3|stainless grab bar on a wall with a tape measure in a restroom
-3.4|white urinal close up with a stainless grab bar
-3.4|urinal with a sticker
-3.5|chrome faucet lever on a white sink
-3.5|white sink seen from the side with pipes below and a tape measure
-3.5|mirror above a sink
-3.7|shower faucet and hose on a wall
-3.7|empty tiled shower booth
-3.7|horizontal grab bar on an empty tiled wall
-3.7|lockers and a bench
-4.1|tactile paving tiles on an indoor concrete floor with a tape measure
-4.1|yellow tactile blocks in front of a staircase
-4.1|black or metal information board with a floor map and braille
-4.2|emergency exit light above a glass door
-4.2|round white speaker or siren on a white wall
-4.2|white ceiling corner with a small device
-4.2|fire extinguisher and alarm in a corridor
-5.1|bathroom of an accessible guest room
+1.1.1|outdoor paved walkway approaching a building
+1.1.1|tactile paving blocks on an outdoor sidewalk leading to a building
+1.1.1|yellow tactile paving line on gray block pavement outdoors
+1.1.1|outdoor path through a lawn beside a building
+1.1.1|sidewalk next to a road with curb
+1.1.2|tape measure laid across an outdoor paved walkway
+1.1.2|tape measure on gray paving blocks next to grass
+1.1.3|curb or small level difference in an outdoor pavement
+1.1.3|tape measure standing against a low curb outdoors
+1.1.4|digital spirit level on outdoor paving blocks
+1.1.4|yellow level tool lying on a sidewalk
+1.1.5|stone block pavement of a plaza in front of a building
+1.1.5|close up of outdoor paving stones
+1.1.6|bollard, pole or tree standing on a walkway
+1.1.6|downspout at the base of an exterior wall beside a walkway
+1.1.7|drain grating or manhole cover in outdoor pavement
+1.1.7|square manhole or catch basin cover in gray paving blocks
+1.2.1|route from a parking lot to a building entrance
+1.2.1|paved path beside a parking lot with a long drain grating
+1.2.2|accessible parking space painted blue with a wheelchair symbol on the ground
+1.2.2|parking lot with a blue painted parking space
+1.2.3|tape measure on blue and white painted parking blocks
+1.2.3|tape measure across a parking space line
+1.2.4|diagonal striped safety aisle beside an accessible parking space
+1.2.5|blue disabled parking sign with a wheelchair symbol
+1.2.5|white wheelchair symbol painted on a blue parking floor
+1.3.1|steps or ramp in front of a building entrance
+1.3.1|main entrance of a building with a level floor seen from outside
+1.3.2|main entrance glass doors of a building seen from outside
+1.3.2|automatic sliding glass entrance door of a building
+1.3.2|entrance vestibule with two sets of glass doors
+1.3.3|tape measure across the opening of a glass entrance door
+1.3.3|tape measure between a door frame and a glass door
+1.3.4|metal door threshold of an entrance seen from above
+1.3.4|tape measure across a door threshold with yellow tactile blocks
+1.3.5|tape measure on the floor in front of an entrance door
+1.3.5|metal drain grating and tactile paving at a building entrance
+1.3.6|glass door handle with a tape measure
+1.3.6|long vertical handle of a glass entrance door
+1.3.7|tactile paving in front of a glass entrance door
+1.3.7|looking down at a doorway floor with tactile paving inside a glass door
+1.3.7|tape measure between tactile paving and a door frame
+2.1.1|interior door threshold on the floor with a tape measure
+2.1.1|floor joint under an interior door
+2.1.2|tape measure across an interior doorway
+2.1.2|tape measure beside the edge of an open wooden door
+2.1.3|tape measure on the wall or floor beside an interior door
+2.1.3|blue steel interior door covered with protective film
+2.1.4|wooden interior door of a room
+2.1.4|door lever handle with a tape measure
+2.1.4|stainless door lever and lock close up
+2.1.4|room name plate on a wall beside a door
+2.1.4|small sign plate on a wall with a tape measure
+2.2.1|long corridor hallway inside a building
+2.2.1|tape measure across a corridor floor
+2.2.1|narrow hallway with doors on the side
+2.2.2|small level difference on a corridor floor
+2.2.3|indoor hall with a wooden floor and windows
+2.2.3|wide empty interior lobby floor of a building
+2.2.4|indoor column in an empty hall
+2.2.4|furniture or objects standing in a corridor
+2.2.4|lounge area with sofas and bookshelves in a school
+2.2.5|continuous handrail on a corridor wall
+2.3.1|staircase with handrails
+2.3.1|wide view of a staircase from below
+2.3.1|tape measure between stair handrails above the steps
+2.3.2|stair steps with a tape measure measuring the riser height
+2.3.2|tape measure standing vertically against a granite stair step
+2.3.2|close up of stone stair riser and tread
+2.3.3|yellow non-slip strips on stair treads
+2.3.3|stair nosing close up
+2.3.4|stainless steel stair handrail close up with a tape measure
+2.3.4|tape measure on a stainless steel handrail pipe
+2.3.4|braille label on a stair handrail
+2.3.5|tactile paving at the top of a staircase
+2.3.5|tactile paving and stair nosing on a stone floor with a tape measure
+2.3.5|yellow tactile blocks in front of a staircase
+2.4.1|tape measure across a ramp between two handrails
+2.4.1|wheelchair ramp with handrails
+2.4.2|yellow digital level measuring the slope of a floor
+2.4.2|digital spirit level on a concrete or stone surface
+2.4.3|sloped concrete ramp surface at a building
+2.4.3|outdoor ramp with red and green mats
+2.4.4|flat landing area at the end of a ramp with railings
+2.4.5|stainless handrail of an outdoor ramp with a tape measure
+2.4.5|end of a ramp handrail close up with a green braille sticker
+2.5.1|floor in front of an elevator
+2.5.1|elevator doors
+2.5.2|tape measure across an elevator door opening
+2.5.2|elevator door covered with protective film and a call button
+2.5.3|inside of an elevator car floor
+2.5.4|elevator call button panel on a wall
+2.5.4|black elevator button panel with a tape measure
+2.5.5|floor indicator display above an elevator door
+2.5.6|horizontal handrail inside an elevator car
+2.5.7|tactile paving below an elevator button
+2.5.7|tactile paving on a floor in front of an elevator with a tape measure
+3.1.1|accessible restroom entrance door with a wheelchair sign
+3.1.1|men and women restroom entrances of a public toilet
+3.1.1|public restroom building exterior
+3.1.2|restroom sign with man, woman and wheelchair symbols on a wall
+3.1.2|toilet pictogram sign plate on a wall
+3.1.2|restroom sign plate with a tape measure
+3.2.1|tape measure across a restroom doorway on a tiled floor
+3.2.1|threshold between a corridor floor and a restroom tile floor
+3.2.2|dark gray tiled floor of a restroom
+3.2.3|frosted glass sliding door of a restroom
+3.2.3|green glass sliding door in a wall
+3.2.3|restroom entrance seen from a corridor
+3.2.3|automatic door push button with a wheelchair symbol on a wall
+3.2.3|blue square push button plate for an automatic restroom door
+3.2.3|white handle of a sliding door with a tape measure
+3.3.1|sliding door of a toilet booth with a tape measure on the floor
+3.3.1|toilet stall door
+3.3.2|accessible toilet room with toilet, sink and grab bars
+3.3.2|tape measure on a tiled floor beside a toilet
+3.3.3|toilet bowl close up
+3.3.3|toilet with a do not use sticker
+3.3.3|tape measure measuring the height of a toilet seat
+3.3.4|toilet with grab bars in an accessible restroom
+3.3.4|grab bar on a tiled wall beside a toilet with a tape measure
+3.3.4|stainless grab bar on a wall with a tape measure in a restroom
+3.3.5|emergency call button beside a toilet
+3.3.5|blue emergency bell plate on a tiled wall
+3.3.5|toilet backrest and folding grab bar
+3.3.5|toilet paper holder and bidet control panel beside a toilet
+3.4.1|urinal with grab bars
+3.4.1|urinals in a men's restroom
+3.4.1|white urinal close up with a stainless grab bar
+3.4.1|urinal with a sticker
+3.5.1|wash basin with grab bars
+3.5.1|tape measure measuring the height of a sink
+3.5.1|white sink seen from the side with pipes below and a tape measure
+3.5.2|mirror above a sink
+3.5.2|wash basin counter with a mirror in a restroom
+3.5.3|bathroom sink faucet close up
+3.5.3|chrome faucet lever on a white sink
+3.6.1|bathtub in a bathroom
+3.6.2|accessible bathtub with grab bars
+3.7.1|empty tiled shower booth
+3.7.1|changing room with lockers
+3.7.1|locker room bench
+3.7.1|lockers and a bench
+3.7.2|shower room with a shower head and grab bars
+3.7.2|folding shower seat on a tiled wall
+3.7.2|shower faucet and hose on a wall
+3.7.2|horizontal grab bar on an empty tiled wall
+4.1.1|building directory sign board
+4.1.1|braille and tactile guide map sign of a building
+4.1.1|black or metal information board with a floor map and braille
+4.1.2|yellow tactile guiding path on an indoor floor
+4.1.2|tactile paving tiles on an indoor concrete floor with a tape measure
+4.1.3|voice guidance device for blind people at an entrance
+4.1.3|braille label on a handrail or wall
+4.1.4|electronic text display board in a lobby
+4.2.1|green emergency exit sign on a ceiling
+4.2.1|emergency exit light above a glass door
+4.2.1|exit sign above a door
+4.2.1|fire alarm strobe light and bell on a wall
+4.2.1|red fire alarm box on a wall
+4.2.1|small white alarm device high on a wall
+4.2.1|round white speaker or siren on a white wall
+4.2.1|white ceiling corner with a small device
+4.2.1|fire extinguisher and alarm in a corridor
+5.1.1|accessible guest room
+5.1.2|hotel corridor with guest room doors
+5.1.3|door of a guest room with a tape measure
+5.1.4|empty guest room with floor space beside a bed
+5.1.5|hotel or dormitory bedroom with a bed
+5.1.6|floor of a bedroom
+5.1.7|doorway of a bathroom inside a guest room
+5.1.8|bathroom of an accessible guest room
+5.1.9|grab bar in a guest room bathroom
+5.1.10|guest room number plate with braille
+5.1.11|light switch and electrical outlet on a wall with a tape measure
+5.1.12|doorbell light in a guest room
+5.2.1|wheelchair space in an audience seating area
+5.2.2|seats near the entrance of an auditorium
+5.2.3|auditorium seats in rows
+5.2.3|stage of an auditorium
+5.2.4|library reading room with desks and chairs
+5.3.1|reception desk or information counter
+5.3.2|lowered service counter for wheelchair users
+5.4.1|ticket office window
+5.4.2|vending machine or ticket machine
+5.4.3|drinking water fountain
+5.5.1|emergency escape exit door leading outside
+5.5.2|evacuation slide or escape ramp
+5.6.1|door of a nursing room
+5.6.2|nursing room with a sofa and baby changing table
+5.6.2|baby changing station
+6.1.1|wheelchair parked indoors for visitors
+6.1.1|magnifying glass and reading glasses provided at a counter
