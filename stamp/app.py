@@ -21,7 +21,7 @@ import winpos
 from iconbutton import INK, IconButton, IconSet
 
 APP_NAME = "B급stamp"
-APP_VERSION = "1.5.6"
+APP_VERSION = "1.5.7"
 FONT_UI = ("Malgun Gothic", 10)
 PREVIEW = 360
 BG = "#f4f5f7"
