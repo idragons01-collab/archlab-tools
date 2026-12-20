@@ -84,8 +84,10 @@ class SheetDialog(PhotoReader):
         ttk.Combobox(r, textvariable=self.v_all, values=w.captions, height=14, font=F9).pack(side="left", fill="x", expand=True)
         self.all_btn = ttk.Button(r, text="모든 사진에 넣기", command=self.put_all)
         self.all_btn.pack(side="left", padx=(4, 0))
-        tk.Label(body, text=f"설명은 직접 쓰거나 ▾에서 고릅니다 (예: {w.example}). 번호나 사진을 누르면 여러 장을 고를 수 있고, 두 번 누르면 크게 보며 고칩니다.",
-                 bg=bg, fg="#888", font=F8).pack(anchor="w", pady=(6, 2))
+        self.name_btn = ttk.Button(r, text="파일명(설명)", command=self.put_names)
+        self.name_btn.pack(side="left", padx=(4, 0))
+        tk.Label(body, text=f"[파일명(설명)]은 사진 파일 이름을 그대로 설명으로 넣습니다. 설명은 직접 쓰거나 ▾에서 골라도 됩니다 (예: {w.example}).\n번호나 사진을 누르면 여러 장을 고를 수 있고, 두 번 누르면 크게 보며 고칩니다.",
+                 bg=bg, fg="#888", font=F8, justify="left").pack(anchor="w", pady=(6, 2))
         holder = tk.Frame(body, bg="white", highlightthickness=1, highlightbackground="#d5d8de")
         holder.pack(fill="both", expand=True)
         cv = self.cv = tk.Canvas(holder, bg="white", highlightthickness=0, height=120)
@@ -176,6 +178,20 @@ class SheetDialog(PhotoReader):
         for k, row in enumerate(self.rows):
             if not self.sel or k in self.sel:
                 row.text.set(self.v_all.get())
+
+    def put_names(self):
+        """사진 파일 이름(확장자 빼고)을 그대로 설명으로. 사진을 골라 두었으면 고른 사진에만."""
+        rows = [r for k, r in enumerate(self.rows) if (not self.sel or k in self.sel) and r.text.get() != r.path.stem]
+        kept = [r for r in rows if r.text.get().strip() and (not r.mine or self.state.get(r.path) == "ok")]
+        if kept:
+            ans = messagebox.askyesnocancel(self.title, f"직접 쓰거나 확인한 설명이 {len(kept)}장 있습니다. 이것도 파일명으로 바꿀까요?\n\n"
+                                            "[예] 모두 파일명으로 바꿉니다\n[아니요] 그 설명은 두고 나머지만 바꿉니다", parent=self.d)
+            if ans is None:
+                return
+            if not ans:
+                rows = [r for r in rows if r not in kept]
+        for r in rows:
+            r.text.set(r.path.stem)
 
     # ---------------------------------------------------------------- 설명
     def word(self, name: str) -> str:
@@ -288,14 +304,15 @@ class SheetDialog(PhotoReader):
             out += ext
         title = self.titles[self.wname] = self.v_title.get()
         per, land, sd, label = app.v_per.get(), app.v_land.get(), app.v_sdate.get(), works.spaced(self.work.project)
-        d.destroy()
 
-        def done(pages):
-            app.configure(cursor="")
+        def done(pages):  # 그만두거나 실패하면 쓰던 설명이 남도록 이 창은 다 만든 뒤에 닫는다
+            if d.winfo_exists():
+                d.destroy()
             app._msg(f"{noun} {pages}쪽을 만들었습니다: {out}")
             if messagebox.askyesno(self.title, f"{noun} {pages}쪽을 만들었습니다.\n\n{out}\n\n지금 열어 볼까요?", parent=app):
                 app._open_file(out)
-        app._run_bg(lambda prog: photosheet.make(items, Path(out), title, proj, per, land, sd, prog, label), done, f"{noun} 만드는 중…")
+        self.making = app._run_window(lambda prog: photosheet.make(items, Path(out), title, proj, per, land, sd, prog, label), done,
+                                      f"{noun} {fmt} 파일 만들기", len(items), d)
 
 
 class CaptionReview(PhotoReview):
@@ -303,6 +320,7 @@ class CaptionReview(PhotoReview):
 
     def __init__(self, owner: SheetDialog, at: int):
         super().__init__(owner, [r.path for r in owner.rows], at, "한 장씩 확인하기", "설명")
+        ttk.Button(self.ext.master, text="파일명(설명)", command=lambda: self.say(self.path.stem)).pack(side="left", padx=(4, 0))
         self.show()
 
     @property

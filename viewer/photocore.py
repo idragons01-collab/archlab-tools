@@ -515,7 +515,8 @@ def fit_caption(text: str, avail: float, width: Callable[[str, float], float]) -
     for size in (9.0, 8.5, 8.0, 7.5):
         if width(text, size) <= avail:
             return size, [text]
-    cuts = sorted((k for k, ch in enumerate(text) if ch == " "), key=lambda k: abs(k - len(text) / 2)) or [len(text) // 2]
+    # 띄어쓰기나 밑줄(파일 이름) 자리에서 나눈다
+    cuts = sorted((k + (ch == "_") for k, ch in enumerate(text) if ch in " _"), key=lambda k: abs(k - len(text) / 2)) or [len(text) // 2]
     for size in (7.5, 7.0, 6.5, 6.0, 5.5, 5.0):
         for k in cuts:
             two = [text[:k].strip(), text[k:].strip()]

@@ -224,6 +224,7 @@ _NS = " ".join(f'xmlns:{k}="{v}"' for k, v in (
     ("hpf", "http://www.hancom.co.kr/schema/2011/hpf"), ("opf", "http://www.idpf.org/2007/opf/"),
     ("hwpunitchar", "http://www.hancom.co.kr/hwpml/2016/HwpUnitChar")))
 _CHARS = ((1800, 1), (1000, 0), (900, 0), (100, 0), (700, 0), (500, 0))  # 제목, 공사명, 표 글, 아주 작은 빈 줄, 긴 설명 둘
+_TABLE = 0.95  # 쪽에 꽉 차 보이지 않게 표를 가로세로로 이만큼 줄인다
 _PARAS = (("CENTER", 130), ("LEFT", 130), ("RIGHT", 130), ("CENTER", 100))
 
 
@@ -266,8 +267,8 @@ def _hwpx_header() -> str:
         f'value="{ls}" unit="HWPUNIT"/><hh:border borderFillIDRef="1" offsetLeft="0" offsetRight="0" offsetTop="0" offsetBottom="0" '
         'connect="0" ignoreMargin="0"/></hh:paraPr>' for i, (a, ls) in enumerate(_PARAS))
     return (XH + f'<hh:head {_NS} version="1.4" secCnt="1"><hh:beginNum page="1" footnote="1" endnote="1" pic="1" tbl="1" equation="1"/>'
-            f'<hh:refList><hh:fontfaces itemCnt="7">{fonts}</hh:fontfaces><hh:borderFills itemCnt="3">{fill(1, {})}{fill(2, thin)}'
-            f'{fill(3, {"bottom": "0.4 mm"})}</hh:borderFills><hh:charProperties itemCnt="{len(_CHARS)}">{chars}</hh:charProperties>'
+            f'<hh:refList><hh:fontfaces itemCnt="7">{fonts}</hh:fontfaces><hh:borderFills itemCnt="2">{fill(1, {})}{fill(2, thin)}'
+            f'</hh:borderFills><hh:charProperties itemCnt="{len(_CHARS)}">{chars}</hh:charProperties>'
             '<hh:tabProperties itemCnt="1"><hh:tabPr id="0" autoTabLeft="0" autoTabRight="0"/></hh:tabProperties>'
             f'<hh:paraProperties itemCnt="{len(_PARAS)}">{paras}</hh:paraProperties><hh:styles itemCnt="1"><hh:style id="0" type="PARA" '
             'name="바탕글" engName="Normal" paraPrIDRef="1" charPrIDRef="1" nextStyleIDRef="0" langID="1042" lockForm="0"/></hh:styles>'
@@ -278,8 +279,9 @@ def _hwpx_header() -> str:
 def _hwpx(z, items, title, project, cols, rows, landscape, show_date, progress, label) -> int:
     pw, ph = (297, 210) if landscape else (210, 297)
     side, edge, title_h, info_h, cap_h = 15, 12, 13, 8, 8
-    w, h = pw - 2 * side, ph - 2 * edge
-    cw, photo_h = w / cols, (h - title_h - info_h - 8) / rows - cap_h
+    w, h = (pw - 2 * side) * _TABLE, ph - 2 * edge
+    cw, photo_h = w / cols, (h - title_h - info_h - 8) / rows * _TABLE - cap_h
+    low, foot = 8, 8                                       # 종이 아래 여백과 쪽 번호 자리
     no_w, date_w = 13, 24 if show_date else 0
     span = 3 if show_date else 2
     z.writestr("mimetype", "application/hwp+zip", zipfile.ZIP_STORED)
@@ -291,13 +293,22 @@ def _hwpx(z, items, title, project, cols, rows, landscape, show_date, progress, 
            'hideFirstMasterPage="0" border="SHOW_ALL" fill="SHOW_ALL" hideFirstPageNum="0" hideFirstEmptyLine="0" showLineNumber="0"/>'
            # 한글은 가로 용지도 종이 크기는 세로 기준으로 적고 방향만 바꾼다
            f'<hp:pagePr landscape="{"NARROWLY" if landscape else "WIDELY"}" width="{_u(210)}" height="{_u(297)}" gutterType="LEFT_ONLY">'
-           f'<hp:margin header="0" footer="0" gutter="0" left="{_u(side)}" right="{_u(side)}" top="{_u(edge)}" bottom="{_u(edge)}"/>'
+           f'<hp:margin header="0" footer="{_u(foot)}" gutter="0" left="{_u(side)}" right="{_u(side)}" top="{_u(edge)}" bottom="{_u(low)}"/>'
            '</hp:pagePr></hp:secPr><hp:ctrl><hp:colPr id="" type="NEWSPAPER" layout="LEFT" colCount="1" sameSz="1" sameGap="0"/></hp:ctrl>')
 
     def para(align, char, inner="", new_page=False, text=None):
         body = inner + (f"<hp:t>{_t(text)}</hp:t>" if text else "")
         return (f'<hp:p id="{next(pid)}" paraPrIDRef="{align}" styleIDRef="0" pageBreak="{int(new_page)}" columnBreak="0" merged="0">'
                 f'<hp:run charPrIDRef="{char}">{body}</hp:run></hp:p>')
+
+    def footer():
+        """문서 아래쪽 가운데의 '1 / 52'. 한글이 세는 번호라 쪽을 더하거나 지워도 맞는다."""
+        num = lambda kind, n: (f'<hp:ctrl><hp:autoNum num="{n}" numType="{kind}"><hp:autoNumFormat type="DIGIT" userChar="" prefixChar="" '
+                               'suffixChar="" supscript="0"/></hp:autoNum></hp:ctrl>')
+        return ('<hp:ctrl><hp:footer id="1" applyPageType="BOTH"><hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" '
+                f'vertAlign="BOTTOM" linkListIDRef="0" linkListNextIDRef="0" textWidth="{_u(pw - 2 * side)}" textHeight="{_u(foot)}" '
+                f'hasTextRef="0" hasNumRef="0">{para(0, 1, num("PAGE", 1) + "<hp:t> / </hp:t>" + num("TOTAL_PAGE", pages))}</hp:subList>'
+                '</hp:footer></hp:ctrl>')
 
     def cell(c, r, wide, high, inner, colspan=1, border=2):
         return (f'<hp:tc name="" header="0" hasMargin="0" protect="0" editable="0" dirty="0" borderFillIDRef="{border}"><hp:subList id="" '
@@ -340,9 +351,8 @@ def _hwpx(z, items, title, project, cols, rows, landscape, show_date, progress, 
     body = []
     pages = max(1, math.ceil(len(items) / (cols * rows)))
     for pg in range(pages):
-        body.append(para(0, 0, sec if pg == 0 else "", pg > 0, title))
-        body.append(table([cell(0, 0, w - 30, info_h, para(1, 1, text=f"{label} :  {project}" if project else None), border=3)
-                           + cell(1, 0, 30, info_h, para(2, 1, text=f"{pg + 1} / {pages}"), border=3)], 2, info_h))
+        body.append(para(0, 0, sec + footer() if pg == 0 else "", pg > 0, title))
+        body.append(table([cell(0, 0, w, info_h, para(1, 1, text=f"{label} :  {project}" if project else None), border=1)], 1, info_h))
         body.append(para(3, 3))
         trs = []
         for r in range(rows):

@@ -21,6 +21,7 @@ import fileui
 import markdlg
 import photocore as P
 import photosheet
+import progressdlg
 import renamedlg
 import sheetdlg
 import shellicon
@@ -31,7 +32,7 @@ import works
 from iconbutton import INK, IconButton, IconSet
 
 APP_NAME = "B급뷰"
-APP_VERSION = "1.7.1"
+APP_VERSION = "1.7.2"
 FONT_UI = ("Malgun Gothic", 10)
 BG = "#f4f5f7"
 VIEW_BG = "#e4e6ea"
@@ -1404,6 +1405,26 @@ class App(fileui.FileUI, tk.Tk):
                 tb = traceback.format_exc()
                 self.q.put(("call", lambda: self._bg_error(e, tb)))
         threading.Thread(target=run, daemon=True).start()
+
+    def _run_window(self, work, done, title, total, parent=None):
+        """_run_bg 와 같지만 진행 정도를 창으로 보여 주고 도중에 그만둘 수 있다."""
+        win = progressdlg.ProgressWindow(self, title, total, parent or self, BG)
+        self._msg(f"{title} 중…")
+
+        def end(fn):
+            self.q.put(("call", lambda: win.close(fn)))
+
+        def run():
+            try:
+                r = work(win.step)
+                end(lambda: done(r))
+            except progressdlg.Stopped:
+                end(lambda: self._msg("그만두었습니다. 만들던 파일은 남기지 않았습니다."))
+            except Exception as e:  # noqa: BLE001
+                tb = traceback.format_exc()
+                end(lambda e=e: self._bg_error(e, tb))
+        threading.Thread(target=run, daemon=True).start()
+        return win
 
     def _bg_error(self, e, tb):
         self.configure(cursor="")
