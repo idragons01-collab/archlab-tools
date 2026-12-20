@@ -112,10 +112,16 @@ def folder_icons() -> None:
     """폴더 목록의 아이콘이 크기에 맞게 나오고 비어 있지 않은지."""
     import shellicon as I
     for n in (16, 20, 32):
-        ims = [I.folder_icon(n), I.path_icon(Path.home(), n), I.pc_icon(n), I.star_icon(n), I.chevron(n, True), I.chevron(n, False)]
+        ims = [I.folder_icon(n), I.path_icon(Path.home(), n), I.pc_icon(n), I.star_icon(n), I.clock_icon(n), I.chevron(n, True), I.chevron(n, False)]
         assert all(i.size == (n, n) and i.mode == "RGBA" and i.getchannel("A").getextrema()[1] > 100 for i in ims), n
         assert I.chevron(n, None).getchannel("A").getextrema()[1] == 0
     assert I.drive_label("C")
+    import lineicon as L
+    for k, n in ((1, 46), (1.25, 57), (1.5, 69), (2, 92)):
+        for name in L._ICONS:
+            m = L.mask(name, n, k)
+            box = m.getbbox()
+            assert m.size == (n, n) and m.getextrema()[1] > 200 and min(box[:2]) >= 8 and max(box[2:]) <= n - 8, (name, k, box)
 
 
 def run() -> str:
