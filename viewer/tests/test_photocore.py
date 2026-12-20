@@ -152,6 +152,31 @@ def content_names(d: Path) -> None:
     assert len(names) == len(set(names)) and len(raw) == len(names) * 768 * 2 and all(N.clean(n) == n for n in names)
 
 
+def bf_names(d: Path) -> None:
+    """BF 평가표 분류: 표와 이름표 파일이 맞는지, 답 읽기, 분류마다 새 번호."""
+    import json
+    import bfclass as BF
+    import photoname as N
+    sub = P.resource_dir() / "assets" / "subjects"
+    t = json.loads((sub / "bf.json").read_text(encoding="utf-8"))
+    assert set(t["code"]) == set(BF.NAMES) and len(t["code"]) == len(t["less"]) == (sub / "bf.bin").stat().st_size // (768 * 2)
+    assert len(BF.CODES) == len(BF.NAMES) == 24 and all(N.clean(BF.numbered(n)) == BF.numbered(n) for n in BF.CODES)
+    assert BF.NAMES["1.1"] == "매개시설_접근로" and BF.numbered("계단") == "계단" and BF.short("위생시설_대변기") == "대변기"
+    for text, want in (("1.1", "매개시설_접근로"), ("3.3 대변기", "위생시설_대변기"), ("4.2.", "안내시설_경보 및 피난설비"), ("대변기", "위생시설_대변기"),
+                       ("9.9", ""), ("", ""), ("일반 출입문", "내부시설_일반출입문"), ("1", ""), ("지시를 따르시오", "")):
+        assert BF.find(text) == want, (text, BF.find(text))
+    assert all(c in BF.prompt() for c in BF.NAMES)
+    a = N.parse_answer('[{"no":1,"name":"3.3","others":["3.2","없음"],"sure":true},{"no":2,"name":"모름","others":[],"sure":true}]', BF.find)
+    assert a[1].name == "위생시설_대변기" and a[1].others == ["위생시설_화장실의 접근"] and a[1].sure and not a[2].name and not a[2].sure, a
+    d.mkdir()
+    fs = [d / f"{n}.jpg" for n in "abcde"]
+    for f in fs:
+        f.write_bytes(b"x")
+    infos = [P.read_info(f) for f in fs]
+    got = dict(P.plan_rename(infos, "{내용}_{번호}", contents=dict(zip(fs, "가나가가나")), skip={fs[2]}, by_content=True, sort_by_time=False))
+    assert [got[f].stem for f in fs] == ["가_001", "나_001", "c", "가_003", "나_002"], got   # 건너뛴 사진이 있어도 미리 본 번호 그대로
+
+
 def busy_model_is_skipped() -> None:
     """붐비는 모델은 건너뛰고, 다음 묶음부터도 되는 모델을 쓴다. 키가 틀리면 바로 알린다."""
     import io
@@ -276,6 +301,37 @@ def no_silent_delete(d: Path) -> None:
         P.has_recycle_bin = real
 
 
+def file_moves(d: Path) -> None:
+    """탐색기 기능: 복사, 옮기기, 이름, 막아야 할 자리."""
+    import fileops as F
+    d.mkdir()
+    a, b = d / "가", d / "나"
+    (a / "안").mkdir(parents=True)
+    b.mkdir()
+    (a / "사진.jpg").write_bytes(b"1")
+    (a / "안" / "속.txt").write_bytes(b"2")
+    assert F.transfer([a], b, False, quiet=True) and (b / "가" / "안" / "속.txt").read_bytes() == b"2" and a.is_dir()
+    assert F.transfer([a / "사진.jpg"], a, False, quiet=True) and (a / "사진 - 복사본.jpg").exists()
+    assert F.transfer([a / "사진.jpg"], a, False, quiet=True) and (a / "사진 - 복사본 (2).jpg").exists()
+    assert F.transfer([a, b], d, False, quiet=True) and (d / "가 - 복사본" / "안" / "속.txt").exists() and (d / "나 - 복사본" / "가").is_dir()
+    assert F.transfer([a / "사진.jpg", a / "안"], b, True, quiet=True) and not (a / "안").exists() and (b / "안" / "속.txt").exists()
+    assert F.new_folder(d).name == "새 폴더" and F.new_folder(d).name == "새 폴더 (2)"
+    assert F.rename(d / "새 폴더", "ABC").name == "ABC" and F.rename(d / "ABC", "abc").name == "abc"
+    try:
+        F.rename(d / "abc", "나")
+        raise AssertionError("덮어씀")
+    except FileExistsError:
+        assert (d / "abc").is_dir()
+    assert F.remove([d / "abc"], False, quiet=True) and not (d / "abc").exists()
+    for bad in ("", "a/b", "a:b", "con", "Com1.txt", "끝.", "x" * 201):
+        assert F.name_error(bad), bad
+    assert not F.name_error("1층 (남측) 2026.12.20")
+    for p in (Path.home(), Path.home().parent, Path(d.anchor), Path(os.environ["SystemRoot"]) / "System32", Path.home() / "Desktop"):
+        assert F.protected(p) or not p.exists(), p
+    assert not F.protected(b)
+    assert F.moved_path(d / "가" / "안", d / "가", d / "다") == d / "다" / "안" and F.moved_path(d / "가나", d / "가", d / "다") is None
+
+
 def key_is_locked(d: Path) -> None:
     """Gemini 키는 그대로 적지 않고 윈도우 계정으로 잠가서 저장한다."""
     import photoname as N
@@ -349,11 +405,13 @@ def run() -> str:
     safe_rotate(tmp / "회전")
     safe_rename(tmp / "이름")
     content_names(tmp / "내용")
+    bf_names(tmp / "분류")
     key_is_locked(tmp)
     busy_model_is_skipped()
     marks_and_crop(tmp / "표시")
     works_are_complete()
     no_silent_delete(tmp / "지우기")
+    file_moves(tmp / "탐색기")
     sheet_files(tmp / "대지들")
     window_fits()
     folder_icons()
