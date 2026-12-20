@@ -48,6 +48,14 @@ def main():
     assert abs(im.width / 20 - 51.6) < 0.2 and abs(im.height / 20 - 11.6) < 0.2, im.size
     assert S.round_grid(S.StampSpec(kind=S.KIND_ROUND, name="김철수")) == [["김", "철"], ["수", "인"]]
     assert S.round_grid(S.StampSpec(kind=S.KIND_ROUND, name="金惠元")) == [["元", "金"], ["印", "惠"]]
+    # 맨 윗줄의 얇은 선 아이콘: 화면 배율마다 칸 안에 제대로 그려지는지
+    import lineicon as L  # noqa: E402
+    for k, n in ((1, 46), (1.25, 57), (1.5, 69), (2, 92)):
+        for name in L._ICONS:
+            m = L.mask(name, n, k)
+            box = m.getbbox()
+            assert m.size == (n, n) and m.getextrema()[1] > 200 and min(box[:2]) >= 8 and max(box[2:]) <= n - 8, (name, k, box)
+    print("얇은 아이콘 테스트 통과")
     print("stampcore ok:", ", ".join(S.STYLES))
 
 
