@@ -46,6 +46,18 @@ def main():
         assert im.getchannel("A").getbbox()
     im = S.render(S.StampSpec(kind=S.KIND_COPY), 20)
     assert abs(im.width / 20 - 51.6) < 0.2 and abs(im.height / 20 - 11.6) < 0.2, im.size
+    # 이면지 재활용: 크기·각도를 바꿔도 잘리지 않고 치수가 맞는지
+    for style in S.STYLES:
+        for w in (20, 60, 180):
+            for a in (-90, -45, 0, 15, 90):
+                sp = S.StampSpec(kind=S.KIND_REUSE, style=style, reuse_w=w, angle=a)
+                al = S.render(sp, 8).getchannel("A")
+                x0, y0, x1, y1 = al.point(lambda v: 255 if v > 90 else 0).getbbox()
+                bw, bh = S.reuse_box(sp)
+                assert x0 >= 1 and y0 >= 1 and x1 <= al.width - 1 and y1 <= al.height - 1, (w, a)
+                # 둥근 모서리라서 기울이면 계산한 네모보다 조금 작다
+                assert bw - w * 0.05 - 0.4 < (x1 - x0) / 8 < bw + 0.4, (w, a, (x1 - x0) / 8, bw)
+                assert bh - w * 0.05 - 0.4 < (y1 - y0) / 8 < bh + 0.4, (w, a, (y1 - y0) / 8, bh)
     assert S.round_grid(S.StampSpec(kind=S.KIND_ROUND, name="김철수")) == [["김", "철"], ["수", "인"]]
     assert S.round_grid(S.StampSpec(kind=S.KIND_ROUND, name="金惠元")) == [["元", "金"], ["印", "惠"]]
     # 맨 윗줄의 얇은 선 아이콘: 화면 배율마다 칸 안에 제대로 그려지는지
