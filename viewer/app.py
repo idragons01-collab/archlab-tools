@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import re
 import string
 import sys
 import threading
@@ -17,13 +18,14 @@ from PIL import Image, ImageTk
 
 import appframe
 import photocore as P
+import shellicon
 import videocore as V
 import updater
 import winpos
-from iconbutton import IconButton, IconSet
+from iconbutton import INK, IconButton, IconSet
 
 APP_NAME = "B급뷰"
-APP_VERSION = "1.1.5"
+APP_VERSION = "1.2.0"
 FONT_UI = ("Malgun Gothic", 10)
 BG = "#f4f5f7"
 VIEW_BG = "#e4e6ea"
@@ -147,13 +149,13 @@ class App(tk.Tk):
                   self.v_group, self.v_pattern, self.v_slide):
             v.trace_add("write", lambda *a: self._refresh_descs())
 
-    def _icon_cell(self, parent, name, label, command, color="gray", long_press=None):
+    def _icon_cell(self, parent, name, label, command, color="black", long_press=None):
         """맨 윗줄: 외곽 없는 아이콘 + 아래 이름 (B급PDF와 같은 모양)."""
         f = tk.Frame(parent, bg=BG)
         b = IconButton(f, self.icons, name, command, color=color, bg=BG, kind="square",
                        long_press=long_press, long_ms=LONG_PRESS_MS, long_runs=False)
         b.pack()
-        tk.Label(f, text=label, bg=BG, fg="#333", font=("Malgun Gothic", 8, "bold")).pack()
+        tk.Label(f, text=label, bg=BG, fg=INK, font=("Malgun Gothic", 8, "bold")).pack()
         f.pack(side="left", padx=2)
         return b
 
@@ -211,15 +213,16 @@ class App(tk.Tk):
         self._vsep(bar)
         self._icon_cell(bar, "fullscreen", "전체 화면", self.toggle_full)
         self._icon_cell(bar, "slideshow", "슬라이드쇼", self.slideshow, long_press=self.pop_slide)
-        self._icon_cell(bar, "video", "동영상", self.dlg_video, color="orange")
+        self._icon_cell(bar, "video", "동영상", self.dlg_video)
         self._vsep(bar)
         self._icon_cell(bar, "trash", "휴지통", self.delete_current)
         f = tk.Frame(bar, bg=BG)
         f.pack(side="right")
-        self.upd_btn = IconButton(f, self.icons, "update", lambda: self.check_update(True), bg=BG, kind="square")
+        self.upd_btn = IconButton(f, self.icons, "update", lambda: self.check_update(True), color="black", bg=BG,
+                                  kind="square")
         self.upd_btn.pack()
-        tk.Label(f, text="업데이트", bg=BG, fg="#333", font=("Malgun Gothic", 8, "bold")).pack()
-        tk.Label(bar, text="단추를 길게 누르면 설정 창이 열립니다", bg=BG, fg="#999",
+        tk.Label(f, text="업데이트", bg=BG, fg=INK, font=("Malgun Gothic", 8, "bold")).pack()
+        tk.Label(bar, text="단추를 길게 누르면 설정 창이 열립니다", bg=BG, fg=INK,
                  font=("Malgun Gothic", 8)).pack(side="right", padx=10)
         self.bar_line = tk.Frame(self, bg=LINE, height=1)
         self.bar_line.pack(fill="x")
@@ -237,17 +240,23 @@ class App(tk.Tk):
         pw.add(self.right, minsize=230, width=262)
         self._refresh_descs()
 
-    # ---- 왼쪽: 폴더 나무 ----
+    # ---- 왼쪽: 폴더 나무 (윈도우 탐색기처럼) ----
     def _build_left(self, pw):
         f = tk.Frame(pw, bg=BG, padx=8, pady=6)
-        ttk.Label(f, text="폴더", style="Head.TLabel").pack(anchor="w")
+        hd = tk.Frame(f, bg=BG)
+        hd.pack(fill="x")
+        ttk.Label(hd, text="폴더", style="Head.TLabel").pack(side="left")
+        self.fav_btn = tk.Label(hd, bg=BG, fg="#222", font=("Malgun Gothic", 8, "bold"), cursor="hand2")
+        self.fav_btn.pack(side="right")
+        self.fav_btn.bind("<Button-1>", lambda e: self.folder and self.toggle_fav(self.folder))
         self.v_path = tk.StringVar()
         e = ttk.Entry(f, textvariable=self.v_path, font=("Malgun Gothic", 9))
         e.pack(fill="x", pady=(2, 4))
         e.bind("<Return>", lambda _e: self.open_path(Path(self.v_path.get().strip().strip('"'))))
         tf = tk.Frame(f, bg=BG)
         tf.pack(fill="both", expand=True)
-        self.tree = ttk.Treeview(tf, show="tree", selectmode="browse")
+        self._tree_style()
+        self.tree = ttk.Treeview(tf, show="tree", selectmode="browse", style="Folder.Treeview")
         sb = ttk.Scrollbar(tf, orient="vertical", command=self.tree.yview)
         hsb = ttk.Scrollbar(tf, orient="horizontal", command=self.tree.xview)  # 긴 폴더 이름·깊은 폴더용
         self.tree.configure(yscrollcommand=sb.set, xscrollcommand=hsb.set)
@@ -257,60 +266,116 @@ class App(tk.Tk):
         tf.rowconfigure(0, weight=1)
         tf.columnconfigure(0, weight=1)
         self.tree.column("#0", stretch=False, width=220, minwidth=220)
+        self.tree.tag_configure("hint", foreground="#888")
         self.tree.bind("<Configure>", lambda e: self._tree_width())
         self.tree.bind("<<TreeviewClose>>", lambda e: self.after(10, self._tree_width))
         self.tree.bind("<Shift-MouseWheel>", lambda e: self.tree.xview_scroll(int(-e.delta / 40), "units"))
         self.tree.bind("<<TreeviewOpen>>", self._tree_open)
         self.tree.bind("<<TreeviewSelect>>", self._tree_select)
+        self.tree.bind("<ButtonPress-1>", self._tree_press)
+        self.tree.bind("<Button-3>", self._tree_menu)
         self._tree_roots()
+        self._fav_mark()
         return f
 
+    def _tree_style(self):
+        """탐색기 모양: › 펼침 표시, 폴더 아이콘, 연한 파랑 선택 줄."""
+        k = max(1.0, self.winfo_fpixels("1i") / 96)
+        self._tree_px = n = int(16 * k)
+        ph = lambda im: ImageTk.PhotoImage(im, master=self)  # noqa: E731
+        self._tree_img = {"folder": ph(shellicon.folder_icon(n)), "star": ph(shellicon.star_icon(n)),
+                          "pc": ph(shellicon.pc_icon(n)), "closed": ph(shellicon.chevron(n, False)),
+                          "opened": ph(shellicon.chevron(n, True)), "leaf": ph(shellicon.chevron(n, None))}
+        st, im = ttk.Style(self), self._tree_img
+        # user2=안에 폴더 없음, user1=펼침. Tk 8.6은 "user1" 조건을 못 알아봐서 "!user1"(접힘)로 나눈다
+        st.element_create("Folder.indicator", "image", im["opened"], ("user2", im["leaf"]), ("!user1", im["closed"]))
+        st.layout("Folder.Treeview.Item", [("Treeitem.padding", {"sticky": "nswe", "children": [
+            ("Folder.indicator", {"side": "left", "sticky": ""}), ("Treeitem.image", {"side": "left", "sticky": ""}),
+            ("Treeitem.text", {"side": "left", "sticky": ""})]})])
+        st.configure("Folder.Treeview", indent=n, background="white", fieldbackground="white", foreground="#111")
+        st.map("Folder.Treeview", background=[("selected", "#cce8ff")], foreground=[("selected", "#000")])
+
+    def _tree_add(self, parent, text, path: Path | None, img=None, **kw):
+        """폴더 한 줄. 안쪽 폴더는 펼칠 때 읽는다."""
+        node = self.tree.insert(parent, "end", text=f" {text}", values=[str(path) if path else ""],
+                                image=img or self._tree_img["folder"], **kw)
+        if path:
+            self.tree.insert(node, "end", text="…")
+        return node
+
+    def _node_path(self, node) -> Path | None:
+        vals = self.tree.item(node, "values") if node else ()
+        return Path(str(vals[0])) if vals and vals[0] else None
+
     def _tree_roots(self):
-        home = Path.home()
-        roots = []
-        for nm, p in (("바탕 화면", home / "Desktop"), ("사진", home / "Pictures"), ("다운로드", home / "Downloads"),
-                      ("문서", home / "Documents")):
-            if p.is_dir():
-                roots.append((nm, p))
+        def own(p):  # 그 폴더·드라이브의 실제 아이콘
+            im = self._tree_img[str(p)] = ImageTk.PhotoImage(shellicon.path_icon(p, self._tree_px), master=self)
+            return im
+        self._fav_node = self._tree_add("", "즐겨찾기", None, self._tree_img["star"], open=True)
+        self._fav_fill()
+        for nm, p in shellicon.known_folders():
+            self._tree_add("", nm, p, own(p))
+        self._pc_node = self._tree_add("", "내 PC", None, self._tree_img["pc"], open=True)
         if os.name == "nt":
             for ch in string.ascii_uppercase:
                 d = Path(f"{ch}:\\")
                 if os.path.exists(str(d)):
-                    roots.append((f"{ch}: 드라이브", d))
+                    self._tree_add(self._pc_node, shellicon.drive_label(ch), d, own(d))
         else:
-            roots.append(("/", Path("/")))
-        for nm, p in roots:
-            node = self.tree.insert("", "end", text=f"  {nm}", values=[str(p)], open=False)
-            self.tree.insert(node, "end", text="…")
+            self._tree_add(self._pc_node, "/", Path("/"))
+
+    def _root_nodes(self):
+        """지금 폴더를 찾기 시작할 줄: 즐겨찾기 폴더, 바탕 화면 등, 드라이브."""
+        out = []
+        for n in self.tree.get_children(""):
+            out += self.tree.get_children(n) if n in (self._fav_node, self._pc_node) else (n,)
+        return [n for n in out if self._node_path(n)]
 
     def _tree_fill(self, node):
         kids = self.tree.get_children(node)
         if len(kids) == 1 and self.tree.item(kids[0], "text") == "…":
             self.tree.delete(kids[0])
-            p = Path(self.tree.item(node, "values")[0])
+            subs = []
             try:
-                subs = sorted((d for d in p.iterdir() if d.is_dir() and not d.name.startswith((".", "$"))),
-                              key=lambda d: d.name.lower())
+                with os.scandir(self._node_path(node)) as it:
+                    for d in it:
+                        try:
+                            hidden = getattr(d.stat(follow_symlinks=False), "st_file_attributes", 0) & 2
+                            if d.is_dir() and not hidden and not d.name.startswith((".", "$")):
+                                subs.append(Path(d.path))
+                        except OSError:
+                            continue
             except OSError:
-                subs = []
-            for d in subs:
-                n = self.tree.insert(node, "end", text=f"  {d.name}", values=[str(d)])
-                self.tree.insert(n, "end", text="…")
+                pass
+            for d in sorted(subs, key=lambda d: self._natural(d.name)):
+                self._tree_add(node, d.name, d)
+
+    @staticmethod
+    def _natural(name: str):
+        """탐색기처럼 숫자를 크기대로: 2층이 10층보다 앞."""
+        return [(0, int(x), "") if x.isdecimal() else (1, 0, x) for x in re.split(r"(\d+)", name.lower()) if x]
+
+    def _tree_span(self, node, depth=None):
+        """그 줄의 아이콘이 시작하는 자리와 글씨가 끝나는 자리 (px)."""
+        if depth is None:
+            depth, p = 0, self.tree.parent(node)
+            while p:
+                depth, p = depth + 1, self.tree.parent(p)
+        n = self._tree_px
+        x = depth * n + n + 4
+        return x, x + n + self._tree_font.measure(self.tree.item(node, "text")) + 12
 
     def _tree_width(self):
         """펼쳐진 폴더 중 가장 긴 줄에 맞춰 칸 폭을 늘린다 (좌우 이동 바가 생김)."""
         import tkinter.font as tkfont
-        try:
-            fnt = tkfont.Font(font=ttk.Style(self).lookup("Treeview", "font") or ("Malgun Gothic", 9))
-        except tk.TclError:
-            fnt = tkfont.nametofont("TkDefaultFont")
-        indent = int(20 * max(1.0, self.winfo_fpixels("1i") / 96))
+        if not hasattr(self, "_tree_font"):
+            self._tree_font = tkfont.Font(root=self, font=ttk.Style(self).lookup("Treeview", "font") or ("Malgun Gothic", 9))
         need = 0
 
         def walk(node, depth):
             nonlocal need
             for c in self.tree.get_children(node):
-                need = max(need, (depth + 1) * indent + fnt.measure(self.tree.item(c, "text")) + 16)
+                need = max(need, self._tree_span(c, depth)[1])
                 if self.tree.item(c, "open"):
                     walk(c, depth + 1)
         walk("", 0)
@@ -319,31 +384,12 @@ class App(tk.Tk):
 
     def _tree_reveal(self, folder: Path):
         """폴더 나무에서 지금 폴더를 펼쳐 보여 준다."""
-        try:
-            target = folder.resolve()
-        except OSError:
-            return
-        best, blen = None, -1
-        for node in self.tree.get_children(""):
-            rp = Path(self.tree.item(node, "values")[0])
-            try:
-                target.relative_to(rp.resolve())
-            except (ValueError, OSError):
-                continue
-            if len(str(rp)) > blen:
-                best, blen = node, len(str(rp))
-        if best is None:
-            return
-        node = best
-        rp = Path(self.tree.item(node, "values")[0]).resolve()
-        for part in target.relative_to(rp).parts:
-            self._tree_fill(node)
-            self.tree.item(node, open=True)
-            nxt = next((c for c in self.tree.get_children(node)
-                        if Path(self.tree.item(c, "values")[0]).name == part), None)
-            if nxt is None:
-                break
-            node = nxt
+        node = self.tree.focus()
+        clicked = bool(node) and self.tree.selection() == (node,) and self._node_path(node) == folder
+        if not clicked:  # 이미 그 줄을 눌러 고른 것이면 다른 자리로 옮기지 않는다
+            node = self._tree_find(folder)
+            if not node:
+                return
         self._tree_lock = True
         try:
             self.tree.selection_set(node)
@@ -351,8 +397,46 @@ class App(tk.Tk):
             self.tree.see(node)
             self._tree_width()
             self.update_idletasks()
+            h, box = self.tree.winfo_height(), self.tree.bbox(node)
+            if not clicked and box and box[1] > h * 2 / 3:  # 맨 아래에 걸리면 아래 폴더도 보이게 조금 올린다
+                self.tree.yview_scroll(int(h / 3 / max(1, box[3])), "units")
+            x0, x1 = self._tree_span(node)
+            total, width = self.tree.column("#0", "width"), self.tree.winfo_width()
+            left = self.tree.xview()[0] * total
+            if x1 > left + width or x0 < left:  # 이름이 안 보일 때만 옆으로 옮긴다
+                self.tree.xview_moveto(max(0, min(x0 - self._tree_px * 2, x1 - width)) / total if x1 > width else 0)
         finally:
             self.after(50, lambda: setattr(self, "_tree_lock", False))
+
+    def _tree_find(self, folder: Path):
+        """폴더에 해당하는 줄을 찾는다. 가장 가까운 즐겨찾기·드라이브에서 시작해 펼쳐 내려간다."""
+        try:
+            target = folder.resolve()
+        except OSError:
+            return None
+        best, broot, blen = None, None, -1
+        for node in self._root_nodes():
+            try:
+                rp = self._node_path(node).resolve()
+                target.relative_to(rp)
+            except (ValueError, OSError):
+                continue
+            if len(rp.parts) > blen:
+                best, broot, blen = node, rp, len(rp.parts)
+        if best is None:
+            return None
+        node = best
+        if self.tree.parent(node):
+            self.tree.item(self.tree.parent(node), open=True)
+        for part in target.relative_to(broot).parts:
+            self._tree_fill(node)
+            self.tree.item(node, open=True)
+            nxt = next((c for c in self.tree.get_children(node)
+                        if self._node_path(c) and self._node_path(c).name.lower() == part.lower()), None)
+            if nxt is None:  # 숨김 폴더이거나 방금 생긴 폴더
+                nxt = self._tree_add(node, part, self._node_path(node) / part)
+            node = nxt
+        return node
 
     def _tree_open(self, _e=None):
         node = self.tree.focus()
@@ -360,14 +444,113 @@ class App(tk.Tk):
             self._tree_fill(node)
         self.after(10, self._tree_width)
 
+    def _tree_press(self, e):
+        """› 표시를 누르면 탐색기처럼 펼치고 접기만 한다 (그 폴더의 사진을 열지는 않는다)."""
+        if not self.tree.identify_element(e.x, e.y).endswith("indicator"):
+            return None
+        node = self.tree.identify_row(e.y)
+        if self.tree.get_children(node):
+            opened = bool(self.tree.item(node, "open"))
+            if not opened:
+                self._tree_fill(node)
+            self.tree.item(node, open=not opened)
+            self.after(10, self._tree_width)
+        return "break"
+
     def _tree_select(self, _e=None):
         if getattr(self, "_tree_lock", False):
             return
-        node = self.tree.focus()
-        if node:
-            p = Path(self.tree.item(node, "values")[0])
-            if p != self.folder:
-                self.load_folder(p)
+        p = self._node_path(self.tree.focus())
+        if p and p != self.folder:
+            self.load_folder(p)
+
+    def _tree_menu(self, e):
+        """폴더를 오른쪽 단추로 눌렀을 때."""
+        node = self.tree.identify_row(e.y)
+        p = self._node_path(node)
+        m = tk.Menu(self, tearoff=0, font=("Malgun Gothic", 9))
+        if p:
+            m.add_command(label="즐겨찾기에서 빼기" if self._is_fav(p) else "즐겨찾기에 넣기", command=lambda: self.toggle_fav(p))
+            m.add_command(label="윈도우 탐색기에서 열기", command=lambda: self._open_explorer(p))
+            m.add_separator()
+            m.add_command(label="새로 고침", command=lambda: self._tree_refresh(node))
+        m.add_command(label="다른 폴더 모두 접기", command=self._tree_fold)
+        try:
+            m.tk_popup(e.x_root, e.y_root)
+        finally:
+            m.grab_release()
+
+    def _open_explorer(self, p: Path):
+        try:
+            os.startfile(str(p))  # noqa: S606
+        except OSError:
+            self._msg("그 위치를 찾을 수 없습니다.")
+
+    def _tree_refresh(self, node):
+        """그 폴더 안을 다시 읽는다."""
+        opened = self.tree.item(node, "open")
+        self._tree_lock = True  # 고른 줄이 잠깐 지워져도 다른 폴더를 열지 않게
+        self.tree.delete(*self.tree.get_children(node))
+        self.tree.insert(node, "end", text="…")
+        if opened:
+            self._tree_fill(node)
+        self._tree_again()
+
+    def _tree_fold(self):
+        """지금 폴더로 가는 길만 남기고 모두 접는다."""
+        def fold(n):
+            for c in self.tree.get_children(n):
+                fold(c)
+            self.tree.item(n, open=n in (self._fav_node, self._pc_node))
+        for n in self.tree.get_children(""):
+            fold(n)
+        self._tree_again()
+
+    def _tree_again(self):
+        """고른 줄을 지우거나 접은 뒤 지금 폴더를 다시 찾아 보여 준다."""
+        self._tree_lock = True
+        self.tree.selection_set(())
+        if self.folder and self.folder.is_dir():
+            self._tree_reveal(self.folder)
+        else:
+            self._tree_width()
+            self.after(50, lambda: setattr(self, "_tree_lock", False))
+
+    # ---- 즐겨찾기 ----
+    def _favs(self) -> list[str]:
+        v = self.cfg.get("favs")
+        return [x for x in v if isinstance(x, str) and x] if isinstance(v, list) else []
+
+    def _is_fav(self, p: Path) -> bool:
+        return os.path.normcase(str(p)) in (os.path.normcase(x) for x in self._favs())
+
+    def toggle_fav(self, p: Path):
+        key = os.path.normcase(str(p))
+        if self._is_fav(p):
+            self.cfg["favs"] = [x for x in self._favs() if os.path.normcase(x) != key]
+            self._msg(f"즐겨찾기에서 뺐습니다: {p.name or p}")
+        else:
+            self.cfg["favs"] = self._favs() + [str(p)]
+            self._msg(f"즐겨찾기에 넣었습니다: {p.name or p}")
+        save_settings(self.cfg)
+        self._tree_lock = True
+        self._fav_fill()
+        self._tree_again()
+        self._fav_mark()
+
+    def _fav_fill(self):
+        self.tree.delete(*self.tree.get_children(self._fav_node))
+        favs = [Path(x) for x in self._favs()]
+        names = [p.name or str(p) for p in favs]
+        for p, nm in zip(favs, names):  # 이름이 같은 폴더는 위 폴더 이름을 함께 보여 준다
+            self._tree_add(self._fav_node, f"{nm} ({p.parent.name})" if names.count(nm) > 1 else nm, p)
+        if not favs:
+            self.tree.insert(self._fav_node, "end", text="(자주 쓰는 폴더를 넣으세요)", values=[""],
+                             image=self._tree_img["leaf"], tags=("hint",))
+
+    def _fav_mark(self):
+        on = bool(self.folder) and self._is_fav(self.folder)
+        self.fav_btn.configure(text="★ 즐겨찾기" if on else "☆ 즐겨찾기", fg="#c98a00" if on else "#222")
 
     # ---- 가운데: 사진 + 아래 작은 사진 줄 ----
     def _build_mid(self, pw):
@@ -523,6 +706,7 @@ class App(tk.Tk):
         self.cfg["folder"] = str(self.folder)
         self.files = self._sorted(P.list_images(self.folder))
         self._tree_reveal(self.folder)
+        self._fav_mark()
         self.sel = []
         self._thumbs.clear()
         self._gen += 1
