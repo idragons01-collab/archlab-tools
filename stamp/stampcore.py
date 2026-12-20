@@ -63,9 +63,13 @@ PLATE_DEFAULT = [
 PLATE_SIZE_MM = (65.0, 30.0)
 
 KIND_COPY = "원본대조필"
-KINDS = (KIND_NAME, KIND_ROUND, KIND_OFFICE, KIND_COPY, KIND_PLATE)
+KIND_REUSE = "이면지 재활용"
+KINDS = (KIND_NAME, KIND_ROUND, KIND_OFFICE, KIND_COPY, KIND_PLATE, KIND_REUSE)
 COPY_TEXT = "원본대조필"
 COPY_SIZE_MM = (51.0, 11.0)  # 가로, 세로
+REUSE_TEXT = "이면지 재활용"
+REUSE_RATIO = 0.22           # 세로/가로
+REUSE_W_MM = (20.0, 180.0)   # 가로 크기 범위
 
 ORDER_AUTO = "자동 (한글 가로, 한자 세로)"
 ORDER_ROW = "가로로 읽기 (김철/수인)"
@@ -111,6 +115,8 @@ class StampSpec:
     plate_w: float = PLATE_SIZE_MM[0]
     plate_h: float = PLATE_SIZE_MM[1]
     plate_border: bool = False
+    reuse_w: float = 60.0                # 이면지 재활용 도장 가로
+    angle: float = 15.0                  # 이면지 재활용 도장 기울기(도). +는 오른쪽 위로
     add_in: bool = True                  # 원형 도장 끝에 '인' 붙이기
     order: str = ORDER_AUTO              # 원형 도장 글자 읽는 순서
     fill_border: bool = True             # 막도장 글자를 테두리 모양에 맞춰 꽉 채우기
@@ -317,6 +323,8 @@ def render_mask(spec: StampSpec, ppm: float = 40.0) -> Image.Image:
         return _render_copy(spec, ppm)
     if spec.kind == KIND_PLATE:
         return _render_plate(spec, ppm)
+    if spec.kind == KIND_REUSE:
+        return _render_reuse(spec, ppm)
     return _render_name(spec, ppm)
 
 
@@ -535,6 +543,43 @@ def _render_copy(spec: StampSpec, ppm: float) -> Image.Image:
         cx = left + step * (i + 0.5)
         im.paste(255, (int(cx - gw / 2), int(cy - gh / 2)), g)
     return im
+
+
+def reuse_box(spec: StampSpec) -> tuple[float, float]:
+    """이면지 재활용 도장을 기울였을 때 차지하는 가로, 세로 (mm)."""
+    w, h, t = spec.reuse_w, spec.reuse_w * REUSE_RATIO, math.radians(spec.angle)
+    return (w * abs(math.cos(t)) + h * abs(math.sin(t)), w * abs(math.sin(t)) + h * abs(math.cos(t)))
+
+
+def _render_reuse(spec: StampSpec, ppm: float) -> Image.Image:
+    """이면지 재활용 스탬프: 모서리가 둥근 네모 안에 글자 한 줄. 크기를 바꾸면 전체가 같은 비율로, 각도만큼 기울인다."""
+    k = 3 if ppm < 15 else 1  # 화면용 작은 그림은 크게 그렸다 줄여 매끈하게
+    p = ppm * k
+    W, H = mm_to_px(spec.reuse_w, p), mm_to_px(spec.reuse_w * REUSE_RATIO, p)
+    pad = max(2, int(p * 0.3))
+    im = Image.new("L", (W + 2 * pad, H + 2 * pad), 0)
+    bw = max(1, round((spec.border_mm or max(0.4, spec.reuse_w * 0.012)) * p))
+    ImageDraw.Draw(im).rounded_rectangle([pad, pad, pad + W - 1, pad + H - 1], radius=H * 0.18, outline=255, width=bw)
+    # 글자: 글꼴 본래 비율로 한 줄. 남는 폭은 글자 사이에 고르게 나눈다
+    want = max(6, int(H * 0.56))
+    z = max(1.0, want / 400)  # 아주 큰 글자는 작게 그려 키운다 (초서체 획 굵게 하기가 크기에 따라 몹시 느려진다)
+    tiles = [_char_tile(ch, spec, int(want / z)) for ch in REUSE_TEXT]
+    avail = (W - 2 * bw - H * 0.5) / z
+    gap = max(0.0, (avail - sum(t[1] for t in tiles)) / len(tiles))
+    ox, base = max(t[2] for t in tiles), max(t[3] for t in tiles)
+    row = Image.new("L", (int(sum(t[1] + gap for t in tiles)) + 3 * ox, max(t[0].height for t in tiles)), 0)
+    x = float(ox)
+    for g, adv, tp, tb, _asc in tiles:
+        row.paste(255, (int(x - tp), int(base - tb)), g)
+        x += adv + gap
+    row = row.crop(row.getbbox() or (0, 0, 1, 1))
+    f = min(1.0, avail / row.width, H * 0.72 / z / row.height) * z
+    if f != 1:
+        row = row.resize((max(1, int(row.width * f)), max(1, int(row.height * f))), Image.LANCZOS)
+    im.paste(255, ((im.width - row.width) // 2, (im.height - row.height) // 2), row)
+    if spec.angle % 360:
+        im = im.rotate(spec.angle, resample=Image.BICUBIC, expand=True)
+    return im.resize((max(1, round(im.width / k)), max(1, round(im.height / k))), Image.BOX) if k > 1 else im
 
 
 def _is_hanja(ch: str) -> bool:
@@ -800,7 +845,7 @@ def save_pdf(spec: StampSpec, path, dpi: int = 1200, a4: bool = False) -> Path:
     c = rl_canvas.Canvas(str(path), pagesize=(pw, ph))
     c.setTitle("도장")
     c.drawImage(ImageReader(im), (pw - wmm * pt) / 2, (ph - hmm * pt) / 2, wmm * pt, hmm * pt, mask="auto")
-    if a4:
+    if a4 and spec.kind != KIND_REUSE:  # 이면지 도장은 종이에 바로 찍어 쓰므로 치수 글자를 넣지 않는다
         c.setFont("Helvetica", 8)
         c.setFillGray(0.5)
         c.drawCentredString(pw / 2, 20 * pt, f"{spec.size_mm:g} mm")
