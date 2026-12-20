@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import queue
 import subprocess
@@ -29,7 +30,7 @@ import updater
 import winpos
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.8.12"
+APP_VERSION = "1.8.13"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -228,6 +229,7 @@ TOOL_SETTINGS = {
 }
 PEN_COLORS = ["#111111", "#d0201b", "#1a3fa8", "#1d8a3a", "#e07b00", "#7b2fb5", "#7a7a7a", "#ffffff"]
 HL_COLORS = ["#ffe600", "#9cf06b", "#7fe3ff", "#ff9ad5", "#ffb347", "#c7a6ff"]
+RECENT_MAX = 8  # 최근에 연 파일·폴더를 몇 개까지 보여 줄지
 TOOL_CURSOR = {"select": "arrow", "text": "xterm", "pen": "pencil", "stamp": "hand2"}
 
 
@@ -342,7 +344,7 @@ class App(_BaseTk):
             f, b = self._icon_cell(bar, name, label, cmd, "black", kind="square")
             f.pack(side="left", padx=padx)
             return b
-        put("open_file", "파일 열기", self.open_files)
+        put("open_doc", "파일 열기", self.open_files)
         put("open_folder", "폴더 열기", self.open_folder)
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=4, pady=8)
         put("undo", "실행 취소", self.undo)
@@ -394,6 +396,10 @@ class App(_BaseTk):
         hdr = ttk.Frame(top)
         hdr.pack(fill="x")
         ttk.Label(hdr, text="열린 파일", style="Head.TLabel").pack(side="left")
+        self.recent_btn = tk.Label(hdr, text="최근 ▾", bg=self._bg, fg=INK, font=("Malgun Gothic", 8, "bold"),
+                                   cursor="hand2")
+        self.recent_btn.pack(side="right", padx=(8, 2))
+        self.recent_btn.bind("<Button-1>", self._recent_menu)
         ttk.Label(hdr, text="↕ 아래 회색 줄을 끌어 크기 조절", style="Sub.TLabel",
                   font=("Malgun Gothic", 8)).pack(side="right")
         flf = ttk.Frame(top)
@@ -806,7 +812,7 @@ class App(_BaseTk):
     def open_folder(self):
         d = filedialog.askdirectory(title="폴더 안의 PDF·이미지 모두 열기")
         if d:
-            n = self.add_paths(sorted(str(x) for x in Path(d).iterdir() if x.is_file()))
+            n = self.add_paths(sorted(str(x) for x in Path(d).iterdir() if x.is_file()), recent=[d])
             if n == 0:
                 messagebox.showinfo(APP_NAME, "이 폴더에는 새로 열 PDF나 이미지 파일이 없습니다.")
 
@@ -817,12 +823,15 @@ class App(_BaseTk):
                 paths.extend(sorted(str(x) for x in Path(p).iterdir() if x.is_file()))
             else:
                 paths.append(p)
-        if self.add_paths(paths) == 0:
+        dirs = [p for p in self.tk.splitlist(event.data) if os.path.isdir(p)]
+        if self.add_paths(paths, recent=dirs or None) == 0:
             messagebox.showinfo(APP_NAME, "PDF나 이미지 파일이 아니거나 이미 열려 있습니다.")
         return event.action
 
-    def add_paths(self, paths) -> int:
+    def add_paths(self, paths, recent=None) -> int:
+        """recent: 최근 목록에 파일 대신 적을 것 (폴더를 통째로 열었을 때는 그 폴더)."""
         opened = 0
+        names = []
         first_new = None
         existing = {str(d.path) for d in self.docs}
         for p in paths:
@@ -838,14 +847,77 @@ class App(_BaseTk):
                 continue
             self.docs.append(doc)
             existing.add(p)
+            names.append(p)
             opened += 1
             if first_new is None:
                 first_new = doc
         if first_new is not None:
+            self._recent_add(recent or names)
             self.show_doc(first_new)
         else:
             self._refresh_file_list()
         return opened
+
+    # ---- 최근에 연 파일·폴더 ----
+    @staticmethod
+    def _recent_file() -> Path:
+        return E.data_dir().parent / "최근목록.json"
+
+    def _recent_list(self) -> list[str]:
+        try:
+            v = json.loads(self._recent_file().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        return [x for x in v if isinstance(x, str) and x][:RECENT_MAX] if isinstance(v, list) else []
+
+    def _recent_save(self, items: list[str]):
+        try:
+            self._recent_file().write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+        except OSError:
+            pass  # 목록을 못 적어도 파일은 그대로 열린다
+
+    def _recent_add(self, paths):
+        """방금 연 것을 맨 앞에 적는다."""
+        out, seen = [], set()
+        for x in [os.path.normpath(p) for p in paths] + self._recent_list():
+            if os.path.normcase(x) not in seen:
+                seen.add(os.path.normcase(x))
+                out.append(x)
+        self._recent_save(out[:RECENT_MAX])
+
+    def _recent_open(self, p: str):
+        if os.path.isdir(p):
+            files, recent = sorted(str(x) for x in Path(p).iterdir() if x.is_file()), [p]
+        elif os.path.isfile(p):
+            files, recent = [p], None
+        else:
+            messagebox.showinfo(APP_NAME, f"찾을 수 없습니다. 옮겼거나 이름이 바뀌었을 수 있습니다.\n\n{p}")
+            return
+        if self.add_paths(files, recent=recent) == 0:
+            same = {os.path.normcase(f) for f in files}
+            doc = next((d for d in self.docs if os.path.normcase(str(d.path)) in same), None)
+            if doc is not None:  # 이미 열려 있으면 그 파일을 보여 준다
+                self.show_doc(doc)
+            elif recent:
+                messagebox.showinfo(APP_NAME, "이 폴더에는 열 수 있는 PDF나 이미지 파일이 없습니다.")
+
+    def _recent_menu(self, _e=None):
+        m, items = tk.Menu(self, tearoff=0, font=("Malgun Gothic", 9)), self._recent_list()
+        for p in items:
+            folder = os.path.basename(os.path.dirname(p)) or os.path.dirname(p)
+            name = os.path.basename(p) or p
+            label = f"{name}   ({folder})" if os.path.splitext(p)[1].lower() in {".pdf", *cv.IMAGE_EXTS} else f"[폴더] {name}"
+            m.add_command(label=label, command=lambda p=p: self._recent_open(p))
+        if items:
+            m.add_separator()
+            m.add_command(label="최근 목록 모두 지우기", command=lambda: self._recent_save([]))
+        else:
+            m.add_command(label="(파일을 열면 여기에 쌓입니다)", state="disabled")
+        b = self.recent_btn
+        try:
+            m.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
+        finally:
+            m.grab_release()
 
     def _open_doc(self, p):
         try:

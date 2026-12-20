@@ -12,11 +12,11 @@ from __future__ import annotations
 import sys
 import tkinter as tk
 
-TITLE_BG = "#2F4F7A"       # 제목 줄
-TITLE_BG_OFF = "#5F7591"   # 다른 창을 쓰는 동안의 제목 줄
+TITLE_BG = "#2F64AD"       # 제목 줄
+TITLE_BG_OFF = "#6E8DB8"   # 다른 창을 쓰는 동안의 제목 줄
 TITLE_FG = "#FFFFFF"
-BTN_HOVER = "#45658F"
-BTN_PRESS = "#5A7AA3"
+BTN_HOVER = "#4A7CC1"
+BTN_PRESS = "#6391D0"
 CLOSE_HOVER = "#E81123"
 CLOSE_PRESS = "#B50D1B"
 STATUS_BG = "#E3EBF5"      # 맨 아래 정보 줄

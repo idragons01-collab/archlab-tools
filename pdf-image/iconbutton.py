@@ -8,7 +8,10 @@ import tkinter as tk
 
 from PIL import Image, ImageTk
 
+import lineicon
+
 INK = "#111111"  # 맨 윗줄 아이콘과 글씨 색
+LINE_COLORS = {"active": "#F26A1B", "disabled": "#BFC3C9"}  # 얇은 선 아이콘: 누를 때, 못 쓸 때
 
 
 def _asset_dir() -> str:
@@ -43,9 +46,34 @@ class IconSet:
         """kind: round(둥근), small(작은 둥근), square(모서리 둥근 사각)"""
         key = (kind, name, variant)
         if key not in self._cache:
-            im = self._black(name, variant) if variant.startswith("black") else self._crop(self.sheets[kind], kind, name, variant)
+            if kind == "square" and lineicon.has(name):
+                im = self._line(name, variant)
+            elif name not in self.names and lineicon.has(name):
+                im = self._line_round(name, variant, kind)
+            elif variant.startswith("black"):
+                im = self._black(name, variant)
+            else:
+                im = self._crop(self.sheets[kind], kind, name, variant)
             self._cache[key] = ImageTk.PhotoImage(im)
         return self._cache[key]
+
+    def _line(self, name: str, variant: str) -> Image.Image:
+        """맨 윗줄용 얇은 선 아이콘. 마우스를 올리거나 누르면 옅은 바탕을 깐다."""
+        n = self.cells["square"]
+        im = Image.new("RGBA", (n, n), LINE_COLORS.get(variant, INK))
+        im.putalpha(lineicon.mask(name, n, self.scale))
+        if variant == "active" or variant.endswith("_hover"):
+            im = Image.alpha_composite(self._crop(self.sheets["square"], "square", "blank", "gray_hover"), im)
+        return im
+
+    def _line_round(self, name: str, variant: str, kind: str) -> Image.Image:
+        """그림 파일에 없는 아이콘: 빈 둥근 단추 위에 선 아이콘을 작게 얹는다."""
+        n = self.cells[kind]
+        on = variant.startswith("orange") or variant == "active"
+        im = Image.new("RGBA", (n, n), "#F5762A" if on else "#8E9198")
+        a = lineicon.mask(name, n, self.scale * (0.8 if kind == "small" else 1))
+        im.putalpha(a.point(lambda p: p // 2) if variant == "disabled" else a)
+        return Image.alpha_composite(self._crop(self.sheets[kind], kind, "blank", variant), im)
 
     def _black(self, name: str, variant: str) -> Image.Image:
         """맨 윗줄용 검정 아이콘: 회색 그림의 선만 검정으로 바꾼다. 가장자리도 조금 진하게 해 또렷하게 보인다."""
