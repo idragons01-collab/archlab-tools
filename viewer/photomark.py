@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from functools import lru_cache
 from math import hypot
@@ -218,8 +219,21 @@ def _base_stem(stem: str) -> str:
     return stem
 
 
+def copy_path(path: Path, ext: str) -> Path:
+    """원본 이름 뒤에 번호를 붙인 새 이름: 현관.jpg → 현관_1.jpg, 현관_2.jpg … 이미 있는 이름은 건너뛴다."""
+    used = {f.stem.lower() for f in path.parent.iterdir()}
+    stem = _base_stem(path.stem)
+    m = re.fullmatch(r"(.+)_[1-9]\d{0,2}", stem)
+    if m and m[1].lower() in used:  # 이미 번호를 붙여 저장한 사진을 또 고치면 다음 번호로
+        stem = m[1]
+    n = 1
+    while f"{stem}_{n}".lower() in used:
+        n += 1
+    return path.with_name(f"{stem}_{n}{ext}")
+
+
 def save_copy(path: Path, marks: list[Mark], crop: Rect | None) -> Path:
-    """원본은 그대로 두고 같은 폴더에 새 사진으로 저장한다. 촬영 날짜·위치는 남긴다."""
+    """원본은 그대로 두고 같은 폴더에 번호를 붙인 새 사진으로 저장한다. 촬영 날짜·위치는 남긴다."""
     path = Path(path)
     im = render(load(path), marks)
     if crop:
@@ -242,7 +256,7 @@ def save_copy(path: Path, marks: list[Mark], crop: Rect | None) -> Path:
             bg.paste(im, mask=im.getchannel("A"))
             im = bg
         kw.update(quality=95, subsampling=0)
-    out = P._unique(path.with_name(_base_stem(path.stem) + ("_표시" if marks else "_자름") + ext))
+    out = copy_path(path, ext)
     part = P._unique(out.with_name(out.stem + ".~part" + ext))
     try:
         try:

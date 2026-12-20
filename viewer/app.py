@@ -32,7 +32,7 @@ import works
 from iconbutton import INK, IconButton, IconSet
 
 APP_NAME = "B급뷰"
-APP_VERSION = "1.7.2"
+APP_VERSION = "1.7.3"
 FONT_UI = ("Malgun Gothic", 10)
 BG = "#f4f5f7"
 VIEW_BG = "#e4e6ea"
@@ -1438,7 +1438,8 @@ class App(fileui.FileUI, tk.Tk):
             return None
         f = self.files[self.cur]
         try:
-            return markdlg.MarkDialog(self, f, tool, BG, APP_NAME, self.work.marks)
+            self._marking = markdlg.MarkDialog(self, f, tool, BG, APP_NAME, self.work.marks)
+            return self._marking
         except Exception as e:  # noqa: BLE001
             messagebox.showerror(APP_NAME, f"{f.name}\n\n사진을 열 수 없습니다.\n{e}", parent=self)
             return None
@@ -2010,6 +2011,9 @@ class App(fileui.FileUI, tk.Tk):
     def _close(self):
         if self._files_busy:
             messagebox.showinfo(APP_NAME, "파일을 옮기거나 복사하는 중입니다.\n끝난 뒤에 닫아 주세요.", parent=self)
+            return
+        mark = getattr(self, "_marking", None)
+        if mark and mark.d.winfo_exists() and not mark.close():  # 표시하던 사진이 있으면 저장할지 먼저 묻는다
             return
         self.cfg.update(sheet_per=self.v_per.get(), sheet_land=bool(self.v_land.get()), sheet_date=bool(self.v_sdate.get()),
                         project=self.v_project.get(), long=self.v_long.get(), fmt=self.v_fmt.get(),

@@ -83,14 +83,14 @@ class MarkDialog:
         self.cv.bind("<ButtonRelease-1>", self.release)
         self.cv.bind("<Motion>", self._cursor)
 
-        self.b_save = app._btn(foot, "새 사진으로 저장", self.save, primary=True)
+        self.b_save = app._btn(foot, "저장하고 닫기", self.save, primary=True)
         app._btn(foot, "닫기", self.close)
         self.b_undo, self.b_redo, self.b_del = (app._btn(foot, t, f) for t, f in (
             ("되돌리기", self.undo), ("다시 하기", self.redo), ("고른 표시 지우기", self.delete)))
         for b in (self.b_undo, self.b_redo, self.b_del):
             b.pack_configure(side="left")
             b.configure(font=F9, padx=10)
-        tk.Label(foot, text="원본은 그대로 두고 같은 폴더에 새 사진을 만듭니다", bg=bg, fg="#888", font=F8).pack(side="right", padx=8)
+        tk.Label(foot, text="원본은 남기고 이름 뒤에 번호를 붙여 저장합니다 (이름_1)", bg=bg, fg="#888", font=F8).pack(side="right", padx=8)
         self.v_tool.trace_add("write", lambda *a: self._tool_changed())
         self.v_color.trace_add("write", lambda *a: self._style_changed())
         self.v_level.trace_add("write", lambda *a: self._style_changed())
@@ -460,15 +460,17 @@ class MarkDialog:
         return self.box is not None and M.to_crop(self.box, self.im.size) != self.crop
 
     def dirty(self) -> bool:
-        return self._pending() or (len(self.undo_) != self.saved and bool(self.marks or self.crop))
+        crop = M.to_crop(self.box, self.im.size) if self.box is not None else self.crop
+        return bool(self.marks or crop) and (self._pending() or len(self.undo_) != self.saved)
 
-    def save(self):
+    def save(self) -> bool:
+        """저장하고 창을 닫는다. 저장하지 못했으면 False (창은 그대로)."""
         if self.box is not None:
             self.apply_crop(stay=True)
             self.v_tool.set("move")
         if not (self.marks or self.crop):
             messagebox.showinfo(self.title, "아직 표시하거나 자른 것이 없습니다.", parent=self.d)
-            return
+            return False
         self.say("저장하는 중…")
         self.d.configure(cursor="watch")
         self.d.update_idletasks()
@@ -478,11 +480,19 @@ class MarkDialog:
             self.d.configure(cursor="")
             self.say()
             messagebox.showerror(self.title, f"저장하지 못했습니다. 원본 사진은 그대로입니다.\n\n{e}", parent=self.d)
-            return
+            return False
         self.d.destroy()
         self.app.marked(self.path, out)
+        return True
 
-    def close(self):
-        if self.dirty() and not messagebox.askyesno(self.title, "저장하지 않은 표시가 있습니다.\n저장하지 않고 닫을까요?", parent=self.d):
-            return
+    def close(self) -> bool:
+        """창을 닫는다. 돌아가기를 골랐거나 저장하지 못했으면 False."""
+        if self.dirty():
+            ans = messagebox.askyesnocancel(
+                self.title, "저장하고 닫을까요?\n\n예: 저장하고 닫기 (원본은 남기고 번호를 붙입니다)\n아니요: 저장 없이 닫기\n취소: 닫지 않고 돌아가기", parent=self.d)
+            if ans is None:
+                return False
+            if ans:
+                return self.save()
         self.d.destroy()
+        return True
