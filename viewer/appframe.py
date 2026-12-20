@@ -1,23 +1,30 @@
 """B급 프로그램 공통 틀: 파랑 제목 줄과 맨 아래 연한 파랑 정보 줄.
 
 B급PDF·B급stamp·B급뷰가 똑같은 파일을 쓴다. 색을 바꿀 때는 세 곳을 함께 바꾼다.
-(2026-12-20: 밝은 제목 줄 색은 B급뷰에서 먼저 시험하는 중)
+(2026-12-20: 밝은 제목 줄 색과 픽셀 그라데이션은 B급뷰에서 먼저 시험하는 중)
 
 제목 줄 색
-  윈도우 11: 윈도우가 제공하는 제목 줄 색 기능을 쓴다.
+  윈도우 11: 윈도우가 제공하는 제목 줄 색 기능을 쓴다. 한 가지 색만 되므로 픽셀 무늬는 나오지 않는다.
   윈도우 10: 그 기능이 없어 제목 줄 자리를 직접 칠한다. 창 종류(스타일)는 그대로 두므로
              이동·크기 조절·두 번 눌러 최대화·화면 반쪽 붙이기·오른쪽 단추 메뉴는 윈도우가 처리한다.
 """
 from __future__ import annotations
 
+import random
 import sys
 import tkinter as tk
 
 TITLE_BG = "#2F64AD"       # 제목 줄
 TITLE_BG_OFF = "#6E8DB8"   # 다른 창을 쓰는 동안의 제목 줄
 TITLE_FG = "#FFFFFF"
-BTN_HOVER = "#4A7CC1"
-BTN_PRESS = "#6391D0"
+# 오른쪽으로 갈수록 픽셀이 흩어지며 바뀌는 색 (윈도우 10)
+TITLE_STEPS = ("#4F8BDA", "#8DB7EC", "#C7D9F0", "#E5E7EB")
+TITLE_STEPS_OFF = ("#8CA9D0", "#B2C7E2", "#D5DFED", "#EAEBEE")
+FADE_FROM = 0.55           # 창 너비의 이 자리에서 시작해 창 단추 앞에서 끝난다
+BTN_FG = "#1C2B44"         # 밝은 끝 색 위의 창 단추
+BTN_FG_OFF = "#7D8796"
+BTN_HOVER = "#CDD2DA"
+BTN_PRESS = "#B9C0CB"
 CLOSE_HOVER = "#E81123"
 CLOSE_PRESS = "#B50D1B"
 STATUS_BG = "#E3EBF5"      # 맨 아래 정보 줄
@@ -51,6 +58,19 @@ def color_title(win: tk.Tk) -> None:
 def _rgb(color: str) -> int:
     r, g, b = (int(color[i:i + 2], 16) for i in (1, 3, 5))
     return r | g << 8 | b << 16
+
+
+def fade_cells(cols: int, rows: int, span: int, steps: int) -> list[list[int]]:
+    """픽셀 무늬. 칸마다 몇 번째 색인지(0=바탕 파랑). span칸에 걸쳐 바뀌고 그 뒤는 마지막 색이다."""
+    order = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
+    rnd = random.Random(7)  # 늘 같은 무늬가 나오게
+    out = [[0] * cols for _ in range(rows)]
+    for x in range(cols):
+        t = min(1.0, x / max(1, span)) * steps
+        for y in range(rows):
+            mix = (order[y % 4][x % 4] + 0.5) / 16 * 0.6 + rnd.random() * 0.4  # 규칙 무늬 + 흩어진 느낌
+            out[y][x] = min(steps, int(t) + (t - int(t) > mix))
+    return out
 
 
 def _dwm_color(win: tk.Tk) -> None:
@@ -93,6 +113,12 @@ if sys.platform == "win32":
                     ("b", ctypes.c_int * 2), ("lfSmCaptionFont", _LOGFONT), ("c", ctypes.c_int * 2),
                     ("lfMenuFont", _LOGFONT), ("lfStatusFont", _LOGFONT), ("lfMessageFont", _LOGFONT),
                     ("iPaddedBorderWidth", ctypes.c_int)]
+
+    class _BITMAPINFO(ctypes.Structure):
+        _fields_ = [("biSize", w.DWORD), ("biWidth", w.LONG), ("biHeight", w.LONG), ("biPlanes", w.WORD),
+                    ("biBitCount", w.WORD), ("biCompression", w.DWORD), ("biSizeImage", w.DWORD),
+                    ("biXPelsPerMeter", w.LONG), ("biYPelsPerMeter", w.LONG), ("biClrUsed", w.DWORD),
+                    ("biClrImportant", w.DWORD), ("colors", w.DWORD * 1)]
 
     # 다른 모듈이 쓰는 windll 과 섞이지 않게 따로 연다
     _u, _g = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32")
@@ -137,6 +163,9 @@ if sys.platform == "win32":
     CreateCompatibleDC = _api(_g, "CreateCompatibleDC", w.HDC, w.HDC)
     CreateCompatibleBitmap = _api(_g, "CreateCompatibleBitmap", w.HBITMAP, w.HDC, _int, _int)
     BitBlt = _api(_g, "BitBlt", w.BOOL, w.HDC, _int, _int, _int, _int, w.HDC, _int, _int, w.DWORD)
+    SetStretchBltMode = _api(_g, "SetStretchBltMode", _int, w.HDC, _int)
+    StretchDIBits = _api(_g, "StretchDIBits", _int, w.HDC, _int, _int, _int, _int, _int, _int, _int, _int,
+                         ctypes.c_char_p, _ptr, w.UINT, w.DWORD)
     DeleteDC = _api(_g, "DeleteDC", w.BOOL, w.HDC)
 
     GWL_STYLE, GWLP_WNDPROC = -16, -4
@@ -161,6 +190,7 @@ if sys.platform == "win32":
             self.hover = self.press = 0
             self.active = True
             self.hooks: dict[int, tuple] = {}
+            self.fade = (None, None)  # 마지막으로 만든 픽셀 무늬 (조건, 그림)
             self.shown = 0       # 지금 잡아 둔 제목 줄 자리(px)
             self.normal = ""     # 보통 크기일 때의 크기와 자리 (Tk geometry)
             self.fix = ""        # 보통 크기로 돌아오면 맞출 값
@@ -408,6 +438,26 @@ if sys.platform == "win32":
             FillRect(dc, ctypes.byref(rc), brush)
             DeleteObject(brush)
 
+        def _fade(self, dc, width, end):
+            """오른쪽 절반에 픽셀 그라데이션을 칠하고 시작한 자리를 돌려준다."""
+            cell = max(2, round(5 * self.scale))
+            x0 = round(width * FADE_FROM) // cell * cell
+            cols, rows = (width - x0 + cell - 1) // cell, max(1, round(self.strip / cell))
+            span = (end - x0) // cell
+            if cols < 1 or span < 8:  # 창이 아주 좁으면 바탕색만
+                return width
+            key = (cols, rows, span, self.active)
+            if self.fade[0] != key:
+                pal = (TITLE_BG, *TITLE_STEPS) if self.active else (TITLE_BG_OFF, *TITLE_STEPS_OFF)
+                px = [bytes((int(c[5:7], 16), int(c[3:5], 16), int(c[1:3], 16), 0)) for c in pal]
+                cells = fade_cells(cols, rows, span, len(pal) - 1)
+                self.fade = key, b"".join(px[i] for row in cells for i in row)
+            head = _BITMAPINFO(40, cols, -rows, 1, 32)
+            SetStretchBltMode(dc, 3)  # 번지지 않게 네모를 그대로 키운다
+            StretchDIBits(dc, x0, 0, cols * cell, self.strip, 0, 0, cols, rows, self.fade[1], ctypes.byref(head), 0,
+                          0x00CC0020)
+            return x0
+
         def _text(self, dc, font, text, x0, x1, flags):
             handle = CreateFontIndirect(ctypes.byref(font))
             prev, rc = SelectObject(dc, handle), w.RECT(x0, 0, x1, self.strip)
@@ -418,6 +468,8 @@ if sys.platform == "win32":
         def _draw(self, h, dc, width, boxes):
             s = self.scale
             self._fill(dc, 0, width, TITLE_BG if self.active else TITLE_BG_OFF)
+            left = min(b[0] for b in boxes.values())
+            fade = self._fade(dc, width, left - round(7 * s))
             SetBkMode(dc, 1)
             SetTextColor(dc, _rgb(TITLE_FG))
             size = GetSystemMetrics(49)  # 작은 아이콘 크기
@@ -430,7 +482,8 @@ if sys.platform == "win32":
             SystemParametersInfo(0x29, ncm.cbSize, ctypes.byref(ncm), 0)
             buf = ctypes.create_unicode_buffer(512)
             GetWindowText(h, buf, 512)
-            self._text(dc, ncm.lfCaptionFont, buf.value, x, min(b[0] for b in boxes.values()) - round(8 * s), 0x8000)
+            self._text(dc, ncm.lfCaptionFont, buf.value, x, min(fade, left - round(8 * s)), 0x8000)
+            ink = TITLE_FG if fade >= width else BTN_FG if self.active else BTN_FG_OFF
             glyph = _LOGFONT(lfHeight=-round(10 * s), lfWeight=400, lfCharSet=1, lfFaceName="Segoe MDL2 Assets")
             marks = {HT_MIN: "\uE921", HT_MAX: "\uE923" if IsZoomed(h) else "\uE922", HT_CLOSE: "\uE8BB"}
             for code, (x0, x1) in boxes.items():
@@ -438,4 +491,6 @@ if sys.platform == "win32":
                     self._fill(dc, x0, x1, CLOSE_PRESS if code == HT_CLOSE else BTN_PRESS)
                 elif code == self.hover:
                     self._fill(dc, x0, x1, CLOSE_HOVER if code == HT_CLOSE else BTN_HOVER)
+                red = code == HT_CLOSE and code in (self.press, self.hover)
+                SetTextColor(dc, _rgb(TITLE_FG if red else BTN_FG if code in (self.press, self.hover) else ink))
                 self._text(dc, glyph, marks[code], x0, x1, 0x1)
