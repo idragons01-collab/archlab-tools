@@ -178,8 +178,8 @@ class Renderer:
                 tw = d.textlength(text + "…", font=f)
             if text != clip.caption.strip():
                 text += "…"
-            bh = unit * 0.05 * 1.9
-            d.rectangle([0, H - bh - unit * 0.03, W, H - unit * 0.03], fill=(0, 0, 0, 120))
+            bh, bw = unit * 0.05 * 1.45, d.textlength(text, font=f) + unit * 0.04  # 바는 글씨보다 조금만 크게
+            d.rectangle([(W - bw) / 2, H - bh - unit * 0.03, (W + bw) / 2, H - unit * 0.03], fill=(0, 0, 0, 120))
             d.text((W / 2, H - unit * 0.03 - bh / 2), text, font=f, fill="white", anchor="mm")
         small = self._font(unit * 0.032)
         if s.show_date and clip.date:
