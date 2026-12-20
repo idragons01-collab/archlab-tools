@@ -22,14 +22,14 @@ from PIL import Image, ImageTk
 import appframe
 import converter as cv
 import dialogs
-from iconbutton import IconButton, IconSet
+from iconbutton import INK, IconButton, IconSet
 import editor as E
 import printing
 import updater
 import winpos
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.8.11"
+APP_VERSION = "1.8.12"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -327,26 +327,28 @@ class App(_BaseTk):
         b = IconButton(f, self.icons, name, command, color=color, bg=bg, kind=kind,
                        long_press=long_press, long_ms=LONG_PRESS_MS)
         b.pack()
-        tk.Label(f, text=label, bg=bg, fg="#333", font=("Malgun Gothic", 8, "bold")).pack()
+        tk.Label(f, text=label, bg=bg, fg=INK, font=("Malgun Gothic", 8, "bold")).pack()
         if swatch:  # 현재 색은 아이콘 선 색으로 보여 준다
             b.set_tint(swatch)
+        elif kind == "small":  # 편집 줄에서 색을 고르지 않는 단추는 검정
+            b.set_tint(INK)
         return f, b
 
     def _build_toolbar(self):
         bar = tk.Frame(self, bg=self._bg, padx=8, pady=2)
         bar.pack(fill="x")
 
-        def put(name, label, cmd, color="gray", padx=(3, 3)):
-            f, b = self._icon_cell(bar, name, label, cmd, color, kind="square")
+        def put(name, label, cmd, padx=(3, 3)):
+            f, b = self._icon_cell(bar, name, label, cmd, "black", kind="square")
             f.pack(side="left", padx=padx)
             return b
-        put("open_file", "파일 열기", self.open_files, "orange")
-        put("open_folder", "폴더 열기", self.open_folder, "orange")
+        put("open_file", "파일 열기", self.open_files)
+        put("open_folder", "폴더 열기", self.open_folder)
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=4, pady=8)
         put("undo", "실행 취소", self.undo)
         put("redo", "다시 실행", self.redo)
         put("clear", "편집 비우기", self.clear_page_edits)
-        self.action_buttons.append(put("save", "편집 저장", self.save_edits, "orange"))
+        self.action_buttons.append(put("save", "편집 저장", self.save_edits))
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=4, pady=8)
         put("prev", "이전", lambda: self.goto(self.cur_page - 1))
         # 페이지 칸: 아이콘 칸과 같은 높이에 세로 가운데 맞춤, 아래에 이름
@@ -362,9 +364,9 @@ class App(_BaseTk):
         ent = ttk.Entry(inner, textvariable=self.page_var, width=4, justify="center")
         ent.pack(side="left")
         ent.bind("<Return>", self._on_page_entry)
-        self.page_total = tk.Label(inner, text="/ 0", bg=self._bg, fg="#333", font=("Malgun Gothic", 9))
+        self.page_total = tk.Label(inner, text="/ 0", bg=self._bg, fg=INK, font=("Malgun Gothic", 9))
         self.page_total.pack(side="left", padx=(3, 0))
-        tk.Label(pg, text="페이지", bg=self._bg, fg="#333", font=("Malgun Gothic", 8, "bold")).pack()
+        tk.Label(pg, text="페이지", bg=self._bg, fg=INK, font=("Malgun Gothic", 8, "bold")).pack()
         inner.update_idletasks()
         row.configure(width=max(inner.winfo_reqwidth() + 4, 70))
         put("next", "다음", lambda: self.goto(self.cur_page + 1))
@@ -373,10 +375,10 @@ class App(_BaseTk):
         put("zoom_in", "확대", lambda: self.set_zoom(self.zoom * 1.25))
         put("fit", "화면 맞춤", lambda: self.set_zoom(1.0))
         f, self.upd_btn = self._icon_cell(bar, "update", "업데이트", lambda: self.check_update(manual=True),
-                                          kind="square")
+                                          "black", kind="square")
         f.pack(side="right")
         hint = "파일을 창에 끌어다 놓아도 열립니다" if HAS_DND else ""
-        ttk.Label(bar, text=hint, style="Sub.TLabel").pack(side="right", padx=10)
+        ttk.Label(bar, text=hint, foreground=INK).pack(side="right", padx=10)
 
     def _build_body(self):
         pw = ttk.PanedWindow(self, orient="horizontal")
