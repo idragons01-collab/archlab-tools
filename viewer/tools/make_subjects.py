@@ -3,6 +3,7 @@
 사용: python tools/make_subjects.py <text_model_int8.onnx 와 tokenizer.json 이 있는 폴더>
 모델: onnx-community/siglip2-base-patch16-224-ONNX (구글 SigLIP 2, Apache-2.0)
 이름: 파일 이름에 쓸 한글. 뒤의 영어는 그 주제를 설명하는 말이며 여러 개면 / 로 나눈다.
+BF 평가표 분류(bf.json, bf.bin)는 bf_subjects.txt 로 만든다. 한 분류에 여러 줄을 두고, 가장 비슷한 줄을 쓴다.
 """
 import json
 import sys
@@ -147,16 +148,19 @@ def main():
     src = Path(sys.argv[1])
     tok = Tokenizer.from_file(str(src / "tokenizer.json")).compile()  # tokenizers 1.0 이상
     net = ort.InferenceSession(str(src / "text_model_int8.onnx"), providers=["CPUExecutionProvider"])
-    names, vecs = [], []
-    for line in SUBJECTS.strip().splitlines():
-        name, desc = line.split("|")
-        prompts = [f"a photo of {d.lower()}" for d in desc.split("/")] + [f"{name} 사진"]
+
+    def encode(prompts):
         ids = np.zeros((len(prompts), 64), np.int64)  # 빈자리는 0
         for row, p in zip(ids, prompts):
             e = tok.encode(p).ids[:64]
             row[:len(e)] = e
         e = net.run(["pooler_output"], {"input_ids": ids})[0]
-        e /= np.linalg.norm(e, axis=1, keepdims=True)
+        return e / np.linalg.norm(e, axis=1, keepdims=True)
+    names, vecs = [], []
+    for line in SUBJECTS.strip().splitlines():
+        name, desc = line.split("|")
+        prompts = [f"a photo of {d.lower()}" for d in desc.split("/")] + [f"{name} 사진"]
+        e = encode(prompts)
         w = np.array([1.0] * (len(prompts) - 1) + [0.5])[:, None]   # 한글 설명은 절반만 반영
         v = (e * w).sum(0)
         names.append(name)
@@ -166,6 +170,14 @@ def main():
     (out / "names.json").write_text(json.dumps(names, ensure_ascii=False), encoding="utf-8")
     (out / "vectors.bin").write_bytes(np.stack(vecs).astype("<f2").tobytes())
     print(len(names), "개", np.stack(vecs).shape)
+
+    rows = [x.split("|") for x in Path(__file__).with_name("bf_subjects.txt").read_text(encoding="utf-8").strip().splitlines()]
+    e = np.concatenate([encode([f"a photo of {d}"]) for _c, d in rows])
+    mid = e.mean(0) / np.linalg.norm(e.mean(0))
+    less = 0.2 * (e @ mid)  # 어느 사진에나 조금씩 맞는 흔한 말은 점수를 깎는다
+    (out / "bf.json").write_text(json.dumps({"code": [c for c, _d in rows], "less": [round(float(x), 5) for x in less]}), encoding="utf-8")
+    (out / "bf.bin").write_bytes(e.astype("<f2").tobytes())
+    print("BF", len({c for c, _d in rows}), "분류", e.shape)
 
 
 if __name__ == "__main__":
