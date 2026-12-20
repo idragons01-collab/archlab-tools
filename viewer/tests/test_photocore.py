@@ -153,21 +153,24 @@ def content_names(d: Path) -> None:
 
 
 def bf_names(d: Path) -> None:
-    """BF 평가표 분류: 표와 이름표 파일이 맞는지, 답 읽기, 분류마다 새 번호."""
+    """BF 평가항목: 표와 이름표 파일이 맞는지, 답 읽기, 항목마다 새 번호."""
     import json
     import bfclass as BF
     import photoname as N
     sub = P.resource_dir() / "assets" / "subjects"
     t = json.loads((sub / "bf.json").read_text(encoding="utf-8"))
     assert set(t["code"]) == set(BF.NAMES) and len(t["code"]) == len(t["less"]) == (sub / "bf.bin").stat().st_size // (768 * 2)
-    assert len(BF.CODES) == len(BF.NAMES) == 24 and all(N.clean(BF.numbered(n)) == BF.numbered(n) for n in BF.CODES)
-    assert BF.NAMES["1.1"] == "매개시설_접근로" and BF.numbered("계단") == "계단" and BF.short("위생시설_대변기") == "대변기"
-    for text, want in (("1.1", "매개시설_접근로"), ("3.3 대변기", "위생시설_대변기"), ("4.2.", "안내시설_경보 및 피난설비"), ("대변기", "위생시설_대변기"),
-                       ("9.9", ""), ("", ""), ("일반 출입문", "내부시설_일반출입문"), ("1", ""), ("지시를 따르시오", "")):
+    assert len(BF.CODES) == len(BF.NAMES) == 94 and len(BF.GROUPS) == 24 and all(N.clean(BF.numbered(n)) == BF.numbered(n) for n in BF.CODES)
+    assert BF.NAMES["1.1.2"] == "매개시설_접근로_유효폭" and BF.numbered("계단") == "계단" and BF.short("위생시설_대변기_손잡이") == "대변기 - 손잡이"
+    assert BF.group("5.1.12") == "5.1" and len(BF.group_items("5.1")) == 12 and BF.ITEMS["6.1.1"][0] == "기타설비"
+    for text, want in (("1.1.2", "매개시설_접근로_유효폭"), ("3.3.4 손잡이", "위생시설_대변기_손잡이"), ("1.1.7.", "매개시설_접근로_덮개"),
+                       ("대변기 - 손잡이", "위생시설_대변기_손잡이"), ("9.9.9", ""), ("", ""), ("1.1", ""), ("손잡이", ""), ("지시를 따르시오", "")):
         assert BF.find(text) == want, (text, BF.find(text))
     assert all(c in BF.prompt() for c in BF.NAMES)
-    a = N.parse_answer('[{"no":1,"name":"3.3","others":["3.2","없음"],"sure":true},{"no":2,"name":"모름","others":[],"sure":true}]', BF.find)
-    assert a[1].name == "위생시설_대변기" and a[1].others == ["위생시설_화장실의 접근"] and a[1].sure and not a[2].name and not a[2].sure, a
+    a = N.parse_answer('[{"no":1,"name":"3.3.4","others":["3.2.1","없음"],"sure":true},{"no":2,"name":"모름","others":[],"sure":true}]', BF.find)
+    assert a[1].name == "위생시설_대변기_손잡이" and a[1].others == ["위생시설_화장실의 접근_유효폭 및 단차"] and a[1].sure and not a[2].name and not a[2].sure, a
+    s = N.Suggestion("매개시설_접근로_단차", ["내부시설_복도_단차"], False, {"2.3": ["내부시설_계단_손잡이", "내부시설_계단_점형블록"]})
+    assert s.inside("2.3").name == "내부시설_계단_손잡이" and s.inside("2.2").name == "내부시설_복도_단차" and s.inside("3.3") is None
     d.mkdir()
     fs = [d / f"{n}.jpg" for n in "abcde"]
     for f in fs:
@@ -347,6 +350,20 @@ def key_is_locked(d: Path) -> None:
         N._key_file = old
 
 
+def captions_fit() -> None:
+    """긴 설명은 두 줄로 나누고, 칸보다 길어지지 않는다. BF 이름은 두 칸짜리 사진대지에서도 잘리지 않는다."""
+    import bfclass as BF
+    wide = lambda t, s: sum(1 if ord(c) > 0x2000 else 0.55 for c in t) * s
+    assert P.fit_caption("계단", 100, wide) == (9.0, ["계단"]) and P.fit_caption("", 100, wide)[1] == [""]
+    room = (180 - 5) / 2 - 13 - 26 - 4                      # 한 쪽 4장, 촬영일 있음 (mm)
+    for code, x in BF.ITEMS.items():
+        text = f"{code} " + " - ".join(x)
+        size, lines = P.fit_caption(text, room / 25.4 * 72, wide)
+        assert " ".join(lines) == text and size >= 5, (text, size, lines)
+    size, lines = P.fit_caption("가" * 300, 100, wide)
+    assert len(lines) == 2 and all(wide(t, size) <= 100 for t in lines)
+
+
 def sheet_files(d: Path) -> None:
     """엑셀·한글 사진대지: 열리는 압축이고 XML이 바르며 쪽 수와 사진 수가 맞는다. 깨진 사진이 있어도 만든다."""
     import zipfile
@@ -413,6 +430,7 @@ def run() -> str:
     no_silent_delete(tmp / "지우기")
     file_moves(tmp / "탐색기")
     sheet_files(tmp / "대지들")
+    captions_fit()
     window_fits()
     folder_icons()
     return f"core=ok sites={len(sites)} sheet_pages={pages}"
