@@ -232,7 +232,7 @@ def marks_and_crop(d: Path) -> None:
           M.Mark("oval", [(60, 60), (300, 160)], unit=W, color="#ffd60a"), M.Mark("box", [(900, 60), (1200, 300)], unit=W),
           M.Mark("text", [(100, 700)], unit=W, text="단차 확인 2"), M.Mark("num", [(1300, 600)], unit=W), M.Mark("num", [(1400, 600)], unit=W)]
     out = M.save_copy(src, ms, None)
-    assert out.name == src.stem + "_표시.jpg" and src.read_bytes() == before and not list(d.glob("*.~part*"))
+    assert out.name == src.stem + "_1.jpg" and src.read_bytes() == before and not list(d.glob("*.~part*"))
     got = P.read_info(out)
     assert got.taken == info.taken and got.has_gps == info.has_gps and (got.width, got.height) == (W, H)
     a, b = M.load(src), M.load(out)
@@ -247,8 +247,13 @@ def marks_and_crop(d: Path) -> None:
     small = M.render(a.resize((round(W * s), round(H * s))), ms, s)
     assert sum(ImageChops.difference(small, b.resize(small.size)).convert("L").histogram()[60:]) < small.width * small.height * .008
     cut = M.save_copy(out, [], (100, 50, 900, 650))
-    assert cut.name == src.stem + "_자름.jpg" and M.load(cut).size == (800, 600)
-    assert M.save_copy(out, ms[:1], None).name == src.stem + "_표시 (2).jpg"
+    assert cut.name == src.stem + "_2.jpg" and M.load(cut).size == (800, 600)
+    assert M.save_copy(out, ms[:1], None).name == src.stem + "_3.jpg"
+    old, six = d / "현관_001_표시.jpg", d / "복도_6.jpg"  # 예전 이름, 원래 번호가 있던 이름
+    for f, want in ((old, "현관_001_1.jpg"), (six, "복도_6_1.jpg")):
+        f.write_bytes(before)
+        assert M.save_copy(f, ms[:1], None).name == want and f.read_bytes() == before
+        f.unlink(), (d / want).unlink()
     # 촬영 정보 속 작은 사진과 제조사 칸은 남지 않는다
     im = Image.new("RGB", (400, 300), "white")
     ex = im.getexif()
