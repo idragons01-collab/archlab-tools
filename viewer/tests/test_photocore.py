@@ -124,6 +124,15 @@ def folder_icons() -> None:
             assert m.size == (n, n) and m.getextrema()[1] > 200 and min(box[:2]) >= 8 and max(box[2:]) <= n - 8, (name, k, box)
 
 
+def title_pixels() -> None:
+    """제목 줄 픽셀 무늬: 왼쪽은 바탕색, 오른쪽 끝은 마지막 색, 크기가 달라도 문제없이."""
+    import appframe as F
+    for cols, span in ((123, 93), (200, 170), (40, 8)):
+        c = F.fade_cells(cols, 6, span, 4)
+        assert len(c) == 6 and all(len(r) == cols and r[0] == 0 and set(r[span:]) == {4} for r in c), (cols, span)
+        assert {i for r in c for i in r} == {0, 1, 2, 3, 4}
+
+
 def run() -> str:
     tmp = Path(tempfile.mkdtemp(prefix="bview_"))
     src = tmp / "원본"
@@ -159,6 +168,7 @@ def run() -> str:
     safe_rename(tmp / "이름")
     window_fits()
     folder_icons()
+    title_pixels()
     return f"core=ok sites={len(sites)} sheet_pages={pages}"
 
 
