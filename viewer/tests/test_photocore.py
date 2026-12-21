@@ -178,6 +178,18 @@ def bf_names(d: Path) -> None:
     infos = [P.read_info(f) for f in fs]
     got = dict(P.plan_rename(infos, "{내용}_{번호}", contents=dict(zip(fs, "가나가가나")), skip={fs[2]}, by_content=True, sort_by_time=False))
     assert [got[f].stem for f in fs] == ["가_001", "나_001", "c", "가_003", "나_002"], got   # 건너뛴 사진이 있어도 미리 본 번호 그대로
+    # BF 이름: 평가범주 번호만, 같은 이름은 둘째 장부터 뒤에 (1), (2)
+    assert BF.file_word("매개시설_접근로_유효폭") == "1.1" and BF.file_word("위생시설_대변기_손잡이") == "3.3" and BF.file_word("계단") == "계단"
+    assert {BF.file_word(n) for n in BF.CODES} == set(BF.GROUPS)
+    word = {f: BF.file_word(n) for f, n in zip(fs, ["매개시설_접근로_유효폭", "위생시설_대변기_손잡이", "매개시설_접근로_유효폭",
+                                                    "매개시설_접근로_유효폭", "위생시설_대변기_손잡이"])}
+    got = dict(P.plan_rename(infos, "{내용}", contents=word, by_content=True, sort_by_time=False))
+    assert [got[f].name for f in fs] == ["1.1(1).jpg", "3.3(1).jpg", "1.1(2).jpg", "1.1(3).jpg", "3.3(2).jpg"], got
+    got = dict(P.plan_rename(infos, "{내용}", contents=word, skip={fs[0], fs[2]}, by_content=True, sort_by_time=False))
+    assert got[fs[0]] == fs[0] and got[fs[3]].name == "1.1.jpg", got   # 한 장뿐이면 번호 없이, 그대로 둔 사진은 세지 않는다
+    word[fs[4]] = BF.file_word("내부시설_계단_손잡이")
+    got = dict(P.plan_rename(infos, "{내용}", contents=word, by_content=True, sort_by_time=False))
+    assert [got[f].name for f in fs] == ["1.1(1).jpg", "3.3.jpg", "1.1(2).jpg", "1.1(3).jpg", "2.3.jpg"], got
 
 
 def busy_model_is_skipped() -> None:
@@ -369,6 +381,55 @@ def captions_fit() -> None:
     assert len(lines) == 2 and all(wide(t, size) <= 100 for t in lines)
 
 
+def form_sheets(d: Path, files: list[Path]) -> None:
+    """사무소 양식(PDF·그림) 위에 그은 칸대로 사진·설명이 들어가고, 양식 글은 그대로 남는다."""
+    from pypdf import PdfReader
+    from reportlab.pdfgen import canvas
+
+    import formsheet as F
+    d.mkdir()
+    old = os.environ.get("APPDATA")
+    os.environ["APPDATA"] = str(d / "appdata")
+    try:
+        src = d / "양식.pdf"
+        c = canvas.Canvas(str(src), pagesize=(210 * F.PT, 297 * F.PT))
+        c.setFont(P._pdf_font(), 16)
+        c.drawString(20 * F.PT, 280 * F.PT, "우리 사무소 사진대지")
+        c.save()
+        f = F.import_form(src, "사무소")
+        assert f.paper() == "A4 세로" and f.per_page == 0
+        f.boxes = [F.Box("photo", 15, 30, 180, 110, 1), F.Box("caption", 15, 140, 180, 10, 1), F.Box("no", 5, 140, 10, 10, 1),
+                   F.Box("photo", 15, 160, 180, 110, 2), F.Box("caption", 15, 270, 180, 10, 2), F.Box("page", 160, 285, 35, 8),
+                   F.Box("project", 15, 20, 120, 8)]
+        f.save()
+        g = F.find("사무소")
+        assert g and g.per_page == 2 and len(g.boxes) == 7
+        items = [P.SheetItem(p, f"설명{k + 1}") for k, p in enumerate(files)]
+        assert F.make(items, d / "결과.pdf", g, "○○동 신축공사") == 3
+        rd = PdfReader(str(d / "결과.pdf"))
+        assert len(rd.pages) == 3
+        t = rd.pages[2].extract_text()
+        assert "우리 사무소" in t and "설명5" in t and "3 / 3" in t and "○○동" in t, t
+        png = d / "그림양식.png"
+        F.render(g, 500, 700).save(png)
+        h = F.import_form(png, "사무소", paper="A3")
+        assert h.name == "사무소 (2)" and h.paper() == "A3 세로", (h.name, h.paper())
+        F.delete(h)
+        assert [x.name for x in F.all_forms()] == ["사무소"]
+        size, lines = F.fit_text("아주 긴 설명 " * 40, 50, 8, lambda s, z: len(s) * z * 0.9)
+        assert size == 5 and lines
+        try:
+            F.import_form(d / "양식.txt", "x")
+            raise AssertionError("txt 양식")
+        except F.FormError:
+            pass
+    finally:
+        if old is None:
+            os.environ.pop("APPDATA", None)
+        else:
+            os.environ["APPDATA"] = old
+
+
 def sheet_files(d: Path) -> None:
     """엑셀·한글 사진대지: 열리는 압축이고 XML이 바르며 쪽 수와 사진 수가 맞는다. 깨진 사진이 있어도 만든다."""
     import zipfile
@@ -435,6 +496,7 @@ def run() -> str:
     no_silent_delete(tmp / "지우기")
     file_moves(tmp / "탐색기")
     sheet_files(tmp / "대지들")
+    form_sheets(tmp / "양식", files)
     captions_fit()
     window_fits()
     folder_icons()
