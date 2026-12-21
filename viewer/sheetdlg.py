@@ -73,6 +73,8 @@ class SheetDialog(PhotoReader):
         self.edit_form_btn.pack(side="left", padx=(4, 0))
         self.del_form_btn = ttk.Button(r, text="지우기", command=self.del_form)
         self.del_form_btn.pack(side="left", padx=(4, 0))
+        ttk.Button(r, text="?", width=2, command=lambda: messagebox.showinfo(self.title, formdlg.FORM_HELP, parent=self.d)).pack(
+            side="left", padx=(4, 0))
         self.form_row = r = app._label_row(body, "")      # 양식을 고르면 아래 세 줄 대신 보인다
         self.form_tip = tk.Label(r, bg=bg, fg="#1f5aa6", font=F9)
         self.form_tip.pack(side="left")
@@ -162,15 +164,21 @@ class SheetDialog(PhotoReader):
             r.pack(fill="x", pady=3, before=self.ai)
         for b in (self.edit_form_btn, self.del_form_btn):
             b.configure(state="normal" if f else "disabled")
-        self.form_tip.configure(text=f"양식대로 만듭니다:  {f.paper()} · 한 쪽에 사진 {f.per_page}장 · PDF" if f else "")
+        self.form_tip.configure(text=f"양식대로 만듭니다:  {f.summary()}" if f else "")
+        self.edit_form_btn.configure(text="표시 글자" if f and f.mode == "mark" else "칸 고치기")
         self._format_changed()
 
     def add_form(self):
         formdlg.import_form(self.app, self.d, self.title, self.app.v_paper.get(), lambda f: self._load_forms(f.name))
 
     def edit_form(self):
-        if self.form:
-            formdlg.FormEditor(self.app, self.form, self.d, self.title, lambda f: self._load_forms(f.name))
+        f = self.form
+        if f and f.mode == "mark":
+            messagebox.showinfo(self.title, f"[{f.name}]은(는) {f.out_fmt} 양식 칸에 적힌 표시 글자를 채웁니다.\n\n찾은 표시 글자: "
+                                f"{', '.join('{' + m + '}' for m in f.marks)}\n\n표시 글자를 바꾸려면 {f.out_fmt}에서 원래 양식 파일을 "
+                                "고쳐 저장한 뒤 [양식 넣기]로 다시 넣어 주세요.", parent=self.d)
+        elif f:
+            formdlg.FormEditor(self.app, f, self.d, self.title, lambda f: self._load_forms(f.name))
 
     def del_form(self):
         f = self.form
@@ -208,9 +216,10 @@ class SheetDialog(PhotoReader):
         row.text.trace_add("write", lambda *_a: row.mark.winfo_exists() and self._mark(row))
 
     def _format_changed(self):
-        fmt = "PDF" if getattr(self, "forms", None) and self.form else self.app.v_sfmt.get()
+        form = self.form if getattr(self, "forms", None) else None
+        fmt = form.out_fmt if form else self.app.v_sfmt.get()
         self.make_btn.configure(text=f"{fmt} 만들기" if fmt == "PDF" else f"{fmt} 파일 만들기")
-        self.fmt_tip.configure(text="양식은 PDF로 만듭니다" if fmt != self.app.v_sfmt.get() else FORMAT_TIPS[fmt])
+        self.fmt_tip.configure(text=FORMAT_TIPS[self.app.v_sfmt.get()])
 
     def _show_ai(self):
         super()._show_ai()
@@ -362,9 +371,9 @@ class SheetDialog(PhotoReader):
         if form and not form.per_page:
             messagebox.showinfo(self.title, f"[{form.name}] 양식에 사진 칸이 없습니다.\n[칸 고치기]에서 사진 칸을 그어 주세요.", parent=d)
             return
-        noun, proj, fmt = self.noun, app.v_project.get().strip(), "PDF" if form else app.v_sfmt.get()
+        noun, proj, fmt = self.noun, app.v_project.get().strip(), form.out_fmt if form else app.v_sfmt.get()
         name = f"{noun.replace(' ', '')}_{proj or (app.folder.name if app.folder else '')}".rstrip("_")
-        ext = photosheet.FORMATS[fmt]
+        ext = form.out_ext if form else photosheet.FORMATS[fmt]
         out = filedialog.asksaveasfilename(parent=d, title=f"{noun} 저장", defaultextension=ext, initialdir=str(app.folder or Path.home()),
                                            initialfile=P.safe_name(name) + ext, filetypes=[(fmt, f"*{ext}")])
         if not out:
@@ -401,7 +410,7 @@ class CaptionReview(PhotoReview):
 
     def show(self):
         o, p, row = self.o, self.path, self.row
-        self.head.configure(text=f"{self.i + 1} / {len(self.order)}    {p.name}{'  ✓ 확인함' if o.state.get(p) == 'ok' else ''}")
+        self.head.configure(text=f"{p.name}{'  ✓ 확인함' if o.state.get(p) == 'ok' else ''}")
         self.first = row.text.get()
         self.v.set(self.first)
         self._clear_chips()

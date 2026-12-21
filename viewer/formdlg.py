@@ -9,6 +9,20 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from PIL import ImageTk
 
 import formsheet as F
+import markform as M
+
+FORM_HELP = ("사무소 양식을 넣는 방법은 두 가지입니다.\n\n"
+             "① 칸 긋기 (PDF·그림·한글·엑셀)\n"
+             "양식을 넣으면 화면에 띄웁니다. 그 위에 마우스로 사진·설명 칸을 그으면, 양식 모양 그대로 PDF를 만듭니다.\n\n"
+             "② 표시 글자 (한글·엑셀)\n"
+             "양식의 칸에 아래 글자를 적어 저장한 뒤 넣으면, 그 자리를 채운 한글·엑셀 파일을 만듭니다. 결과를 그 프로그램에서 고칠 수 있습니다.\n"
+             "   {사진1} {사진2} …  사진이 들어갈 칸\n"
+             "   {설명1} {설명2} …  그 사진의 설명\n"
+             "   {번호1} {번호2} …  사진 번호 (1, 2, 3 …)\n"
+             "   {공사명}  {쪽}  {전체쪽}\n"
+             "사진 칸이 2개면 한 쪽에 2장씩 넣고, 사진이 많으면 양식을 이어 붙입니다.\n"
+             "한글은 hwpx·hwp, 엑셀은 xlsx·xls를 넣을 수 있습니다 (hwp·xls는 이 PC의 한글·엑셀로 한 번 바꿉니다).\n"
+             "표시 글자가 있으면 ②, 없으면 ①로 저절로 고릅니다.")
 
 F8, F9, F9B = ("Malgun Gothic", 8), ("Malgun Gothic", 9), ("Malgun Gothic", 9, "bold")
 COLORS = {"photo": "#1f6fd1", "caption": "#1d8a4a", "no": "#e06a00", "project": "#8a3fc4", "page": "#6b7280"}
@@ -59,8 +73,44 @@ def import_form(app, parent, title: str, paper: str = "A4", done=None) -> None:
             return
         FormEditor(app, form, parent, title, done, new=True)
 
+    def marks(native: Path) -> bool:
+        """표시 글자가 있으면 그 양식으로 넣는다. 넣었거나 그만두었으면 True, 표시 글자가 없으면 False."""
+        try:
+            m = M.scan(native)
+        except F.FormError:
+            return False
+        if not m.per:
+            return False
+        fmt, kind = M.NATIVE[native.suffix.lower()], native.suffix.lower()
+        warn = "".join(f"\n· {w}" for w in m.warnings())
+        name = simpledialog.askstring(title, f"표시 글자를 찾았습니다.\n{m.describe()}\n\n한 쪽에 사진 {m.per}장씩 채워 {fmt} 파일({kind})로 만듭니다."
+                                      f"{warn}\n\n양식 이름:", initialvalue=src.stem, parent=parent)
+        if name is None:
+            return True
+        try:
+            form = F.import_mark(native, name.strip() or src.stem, src.name)
+        except Exception as e:  # noqa: BLE001
+            messagebox.showwarning(title, str(e) if isinstance(e, F.FormError) else f"양식을 넣지 못했습니다.\n\n{e}", parent=parent)
+            return True
+        if done:
+            done(form)
+        return True
+
+    def converted(pdf: Path, native: Path | None):
+        try:
+            if native is not None and marks(native):
+                if pdf != src:
+                    Path(pdf).unlink(missing_ok=True)
+                return
+        finally:
+            if native is not None and native != src:
+                native.unlink(missing_ok=True)
+        finish(pdf)
+
     if ext in F.HWP_EXTS | F.XLS_EXTS:
-        _busy(app, parent, title, "한글" if ext in F.HWP_EXTS else "엑셀", src, finish)
+        if ext in M.NATIVE and marks(src):   # 표시 글자 양식이면 한글·엑셀을 켤 필요가 없다
+            return
+        _busy(app, parent, title, "한글" if ext in F.HWP_EXTS else "엑셀", src, converted)
     elif ext in F.PDF_EXTS:
         finish(src)
     else:
@@ -68,13 +118,13 @@ def import_form(app, parent, title: str, paper: str = "A4", done=None) -> None:
 
 
 def _busy(app, parent, title, prog, src, then):
-    """한글·엑셀로 PDF를 만드는 동안 작은 창을 띄운다."""
+    """한글·엑셀로 양식을 바꾸는 동안 작은 창을 띄운다. 다 되면 then(pdf, 표시 글자를 찾을 파일)."""
     w = tk.Toplevel(parent)
     w.title(title)
     w.configure(bg="white")
     w.transient(parent)
     w.resizable(False, False)
-    tk.Label(w, text=f"{prog}(으)로 양식을 PDF로 바꾸는 중입니다…\n{prog}이(가) 보안 확인을 물으면 [허용]을 눌러 주세요.",
+    tk.Label(w, text=f"{prog}(으)로 양식을 여는 중입니다…\n{prog}이(가) 보안 확인을 물으면 [허용]을 눌러 주세요.",
              bg="white", font=F9, justify="left", padx=20, pady=16).pack()
     w.protocol("WM_DELETE_WINDOW", lambda: None)
     w.update_idletasks()
@@ -88,7 +138,7 @@ def _busy(app, parent, title, prog, src, then):
     def run():
         try:
             work.mkdir(exist_ok=True)
-            box["pdf"] = F.to_pdf(src, work)
+            box["res"] = F.convert(src, work)
         except Exception as e:  # noqa: BLE001
             box["err"] = e
 
@@ -107,7 +157,7 @@ def _busy(app, parent, title, prog, src, then):
             e = box["err"]
             messagebox.showwarning(title, str(e) if isinstance(e, F.FormError) else f"양식을 바꾸지 못했습니다.\n\n{e}", parent=parent)
             return
-        then(box["pdf"])
+        then(*box["res"])
     w.after(150, poll)
 
 

@@ -242,6 +242,26 @@ def _u(mm: float) -> int:
     return round(mm * 7200 / 25.4)
 
 
+def hwpx_pic(name: str, data: bytes, iw: float, ih: float, i: int) -> str:
+    """글자처럼 들어가는 그림 하나 (BinData/{name}.jpg, 너비·높이 mm). 양식 채우기(markform)도 같이 쓴다."""
+    with Image.open(io.BytesIO(data)) as im:
+        ow, oh = im.width * 75, im.height * 75
+    a, b = _u(iw), _u(ih)
+    one = 'e1="1" e2="0" e3="0" e4="0" e5="1" e6="0"'
+    return (f'<hp:pic id="{i}" zOrder="{i}" numberingType="PICTURE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" '
+            f'dropcapstyle="None" href="" groupLevel="0" instid="{i}" reverse="0"><hp:offset x="0" y="0"/><hp:orgSz width="{ow}" '
+            f'height="{oh}"/><hp:curSz width="{a}" height="{b}"/><hp:flip horizontal="0" vertical="0"/><hp:rotationInfo angle="0" '
+            f'centerX="{a // 2}" centerY="{b // 2}" rotateimage="1"/><hp:renderingInfo><hc:transMatrix {one}/><hc:scaMatrix '
+            f'e1="{a / ow:.6f}" e2="0" e3="0" e4="0" e5="{b / oh:.6f}" e6="0"/><hc:rotMatrix {one}/></hp:renderingInfo>'
+            f'<hc:img binaryItemIDRef="{name}" bright="0" contrast="0" effect="REAL_PIC" alpha="0"/><hp:imgRect><hc:pt0 x="0" y="0"/>'
+            f'<hc:pt1 x="{ow}" y="0"/><hc:pt2 x="{ow}" y="{oh}"/><hc:pt3 x="0" y="{oh}"/></hp:imgRect><hp:imgClip left="0" '
+            f'right="{ow}" top="0" bottom="{oh}"/><hp:inMargin left="0" right="0" top="0" bottom="0"/><hp:imgDim dimwidth="{ow}" '
+            f'dimheight="{oh}"/><hp:effects/><hp:sz width="{a}" widthRelTo="ABSOLUTE" height="{b}" heightRelTo="ABSOLUTE" '
+            'protect="0"/><hp:pos treatAsChar="1" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" '
+            'vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/><hp:outMargin '
+            'left="0" right="0" top="0" bottom="0"/><hp:shapeComment/></hp:pic>')
+
+
 def _hwpx_header() -> str:
     langs = ("HANGUL", "LATIN", "HANJA", "JAPANESE", "OTHER", "SYMBOL", "USER")
     seven = lambda v: " ".join(f'{k.lower()}="{v}"' for k in langs)
@@ -336,22 +356,7 @@ def _hwpx(z, items, title, project, cols, rows, landscape, show_date, progress, 
         name = f"image{n}"
         images.append(name)
         z.writestr(f"BinData/{name}.jpg", data, zipfile.ZIP_STORED)
-        with Image.open(io.BytesIO(data)) as im:
-            ow, oh = im.width * 75, im.height * 75
-        a, b, i = _u(iw), _u(ih), next(pid)
-        one = 'e1="1" e2="0" e3="0" e4="0" e5="1" e6="0"'
-        return (f'<hp:pic id="{i}" zOrder="{i}" numberingType="PICTURE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" '
-                f'dropcapstyle="None" href="" groupLevel="0" instid="{i}" reverse="0"><hp:offset x="0" y="0"/><hp:orgSz width="{ow}" '
-                f'height="{oh}"/><hp:curSz width="{a}" height="{b}"/><hp:flip horizontal="0" vertical="0"/><hp:rotationInfo angle="0" '
-                f'centerX="{a // 2}" centerY="{b // 2}" rotateimage="1"/><hp:renderingInfo><hc:transMatrix {one}/><hc:scaMatrix '
-                f'e1="{a / ow:.6f}" e2="0" e3="0" e4="0" e5="{b / oh:.6f}" e6="0"/><hc:rotMatrix {one}/></hp:renderingInfo>'
-                f'<hc:img binaryItemIDRef="{name}" bright="0" contrast="0" effect="REAL_PIC" alpha="0"/><hp:imgRect><hc:pt0 x="0" y="0"/>'
-                f'<hc:pt1 x="{ow}" y="0"/><hc:pt2 x="{ow}" y="{oh}"/><hc:pt3 x="0" y="{oh}"/></hp:imgRect><hp:imgClip left="0" '
-                f'right="{ow}" top="0" bottom="{oh}"/><hp:inMargin left="0" right="0" top="0" bottom="0"/><hp:imgDim dimwidth="{ow}" '
-                f'dimheight="{oh}"/><hp:effects/><hp:sz width="{a}" widthRelTo="ABSOLUTE" height="{b}" heightRelTo="ABSOLUTE" '
-                'protect="0"/><hp:pos treatAsChar="1" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" '
-                'vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/><hp:outMargin '
-                'left="0" right="0" top="0" bottom="0"/><hp:shapeComment/></hp:pic>')
+        return hwpx_pic(name, data, iw, ih, next(pid))
     body = []
     pages = max(1, math.ceil(len(items) / (cols * rows)))
     for pg in range(pages):

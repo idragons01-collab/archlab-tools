@@ -33,13 +33,21 @@ import works
 from iconbutton import INK, IconButton, IconSet
 
 APP_NAME = "B급뷰"
-APP_VERSION = "1.7.6"
+APP_VERSION = "1.7.7"
 FONT_UI = ("Malgun Gothic", 10)
 BG = "#f4f5f7"
 VIEW_BG = "#e4e6ea"
 ACCENT = "#1f5aa6"
 ORANGE = "#ff7a2f"
 LINE = "#c9ccd3"
+# 기능 창 공통 (1.7.7 추천안 C: 연회색 바탕 + 흰 칸, 고른 것은 파랑, 실행은 주황, 나머지 단추는 테두리)
+INK2 = "#202936"       # 기본 글자
+SUB = "#59677A"        # 설명 글자 (예전 #888 보다 진하게)
+PICK = "#2F64AD"       # 고른 것
+SOFT = "#eef3fa"       # 마우스를 올렸을 때·후보 단추
+SEG_LINE = "#cfd3d9"   # 단추 묶음 테두리
+BTN_LINE = "#c3c8cf"   # 보조 단추 테두리
+CARD_LINE = "#dde2e9"  # 흰 칸 테두리
 LONG_PRESS_MS = 500
 THUMB = 92
 CELL_W, CELL_H = 112, 124
@@ -51,6 +59,44 @@ RADII = (100, 300, 500, 1000, 3000)
 SHEET_FORMATS = sheetdlg.FORMATS  # PDF, 엑셀, 한글
 GROUP_MODES = ("현장+날짜", "현장만", "날짜만")
 SLIDE_SECS = (2, 3, 5, 8)
+
+
+def _untrace(var, tid) -> None:
+    try:
+        var.trace_remove("write", tid)
+    except (tk.TclError, ValueError):
+        pass
+
+
+class LinedButton(tk.Frame):
+    """얇은 테두리가 있는 흰 단추. 윈도우의 Tk 단추는 테두리 색을 못 바꿔서 1px 틀로 감싼다.
+    글자·상태·누르기(configure, cget, ["text"], invoke)는 안의 단추로 넘긴다."""
+
+    def __init__(self, parent, **kw):
+        super().__init__(parent, bg=BTN_LINE, padx=1, pady=1)
+        self.btn = tk.Button(self, **kw)
+        self.btn.pack(fill="both", expand=True)
+
+    def configure(self, cnf=None, **kw):
+        return self.btn.configure(cnf, **kw)
+
+    config = configure
+
+    def cget(self, key):
+        return self.btn.cget(key)
+
+    def __getitem__(self, key):
+        return self.btn.cget(key)
+
+    def __setitem__(self, key, value):
+        self.btn.configure({key: value})
+
+    def invoke(self):
+        return self.btn.invoke()
+
+
+def radius_label(r: int) -> str:
+    return f"{r // 1000}km" if r >= 1000 and r % 1000 == 0 else f"{r}m"
 
 
 def settings_path() -> Path:
@@ -1254,7 +1300,7 @@ class App(fileui.FileUI, tk.Tk):
         pop.configure(bg=LINE)
         body = tk.Frame(pop, bg="white", padx=12, pady=10)
         body.pack(padx=1, pady=1)
-        tk.Label(body, text=title, bg="white", fg=ACCENT, font=("Malgun Gothic", 9, "bold")).pack(anchor="w")
+        tk.Label(body, text=title, bg="white", fg=INK2, font=("Malgun Gothic", 10, "bold")).pack(anchor="w", pady=(0, 4))
 
         def close(_e=None):
             if pop.winfo_exists():
@@ -1288,18 +1334,54 @@ class App(fileui.FileUI, tk.Tk):
 
     @staticmethod
     def _sub(body, text):
-        tk.Label(body, text=text, bg="white", fg="#555", font=("Malgun Gothic", 8)).pack(anchor="w", pady=(8, 2))
+        tk.Label(body, text=text, bg=body["bg"], fg=SUB, font=("Malgun Gothic", 8)).pack(anchor="w", pady=(8, 2))
 
     @staticmethod
     def _choices(body, var, values, width=6, cols=4, labels=None, bg="white"):
-        f = tk.Frame(body, bg=bg)
+        """붙어 있는 단추 묶음. 고른 것은 파랑으로 채운다 (bg 는 예전과 맞추려고 남겨 둔 인자)."""
+        f = tk.Frame(body, bg=SEG_LINE)
         f.pack(anchor="w")
+        bs = []
         for i, v in enumerate(values):
-            tk.Radiobutton(f, text=str(labels[i] if labels else v), value=v, variable=var, indicatoron=False,
-                           width=width, font=("Malgun Gothic", 8), bg="#f0f1f4", selectcolor="#ffd9bf",
-                           relief="flat", offrelief="flat", bd=1, padx=2, pady=2, cursor="hand2"
-                           ).grid(row=i // cols, column=i % cols, padx=1, pady=1, sticky="ew")
+            b = tk.Radiobutton(f, text=str(labels[i] if labels else v), value=v, variable=var, indicatoron=False,
+                               width=width, font=("Malgun Gothic", 9), bg="white", fg=INK2, selectcolor=PICK,
+                               activebackground=SOFT, relief="flat", offrelief="flat", bd=0, padx=6, pady=3, cursor="hand2")
+            b.grid(row=i // cols, column=i % cols, padx=(1 if i % cols == 0 else 0, 1), pady=(1 if i < cols else 0, 1), sticky="nsew")
+            bs.append((b, v))
+
+        def paint(*_a):
+            try:
+                now = var.get()
+            except tk.TclError:
+                return
+            for b, v in bs:
+                if b.winfo_exists():
+                    on = now == v
+                    b.configure(fg="white" if on else INK2, activeforeground="white" if on else INK2,
+                                activebackground=PICK if on else SOFT)
+        tid = var.trace_add("write", paint)
+        f.bind("<Destroy>", lambda e: e.widget is f and _untrace(var, tid), add="+")
+        paint()
         return f
+
+    @staticmethod
+    def _card(parent, title: str = "", expand: bool = False, pady=(0, 10)):
+        """연회색 바탕 위 흰 칸. 안쪽 틀을 돌려준다 (넣고 빼기는 .outer 로)."""
+        outer = tk.Frame(parent, bg=CARD_LINE)
+        outer.pack(fill="both" if expand else "x", expand=expand, pady=pady)
+        card = tk.Frame(outer, bg="white", padx=14, pady=10)
+        card.pack(fill="both", expand=True, padx=1, pady=1)
+        card.outer = outer
+        if title:
+            card.title = tk.Label(card, text=title, bg="white", fg=INK2, font=("Malgun Gothic", 9, "bold"), anchor="w")
+            card.title.pack(fill="x", pady=(0, 2))
+        return card
+
+    @staticmethod
+    def _hint(parent, text: str = "", **pack):
+        lb = tk.Label(parent, text=text, bg=parent["bg"], fg=SUB, font=("Malgun Gothic", 8), anchor="w", justify="left")
+        lb.pack(fill="x", **(pack or {"pady": (0, 2)}))
+        return lb
 
     def pop_sheet(self, btn):
         pop, body, close, place = self._popup(btn, f"{self.work.sheet} 설정")
@@ -1327,15 +1409,47 @@ class App(fileui.FileUI, tk.Tk):
 
     def pop_organize(self, btn):
         pop, body, close, place = self._popup(btn, "현장 사진 정리 설정")
-        self._sub(body, "폴더 나누는 방법")
-        self._choices(body, self.v_group, GROUP_MODES, width=9, cols=3)
-        self._sub(body, "이 거리 안에서 찍은 사진은 한 현장")
-        self._choices(body, self.v_radius, RADII, width=6, cols=5, labels=[f"{r}m" for r in RADII])
+        r = self._label_row(body, "나누는 방법")
+        self._choices(r, self.v_group, GROUP_MODES, width=9, cols=3).pack(side="left")
+        r = self._label_row(body, "같은 현장 거리")
+        self._choices(r, self.v_radius, RADII, width=5, cols=5, labels=[radius_label(x) for x in RADII]).pack(side="left")
+        self._hint(body, "이 거리 안에서 찍은 사진을 한 현장으로 봅니다.", pady=(4, 0))
         place()
+
+    def _pattern_example(self, p: str) -> str:
+        """이름 형식으로 만들어질 이름 예시."""
+        bf = self.v_work.get() == "BF 컨설팅"
+        return (p.replace("{현장}", self.v_site.get().strip() or "현장").replace("{날짜}", "20261201").replace("{시각}", "093015")
+                .replace("{번호}", "001").replace("{원래이름}", "IMG_0001").replace("{내용}", "1.1" if bf else "출입구")) + ".jpg"
 
     def pop_rename(self, btn):
         pop, body, close, place = self._popup(btn, "이름 형식")
-        self._choices(body, self.v_pattern, P.PATTERNS, width=20, cols=1)
+        rows = []
+
+        def paint(*_a):
+            now = self.v_pattern.get()
+            for fr, mark, name, ex, p in rows:
+                on = p == now
+                bg = SOFT if on else "white"
+                for w in (fr, mark, name, ex):
+                    w.configure(bg=bg)
+                mark.configure(text="●" if on else "○", fg=PICK if on else "#9aa1ab")
+                name.configure(font=("Malgun Gothic", 9, "bold" if on else "normal"))
+        for p in P.PATTERNS:
+            fr = tk.Frame(body, bg="white", padx=8, pady=4, cursor="hand2")
+            fr.pack(fill="x", pady=1)
+            mark = tk.Label(fr, font=("Malgun Gothic", 9))
+            mark.pack(side="left")
+            name = tk.Label(fr, text=p, fg=INK2, width=20, anchor="w")
+            name.pack(side="left", padx=(6, 0))
+            ex = tk.Label(fr, text=self._pattern_example(p), fg="#444", font=("Malgun Gothic", 8), anchor="w")
+            ex.pack(side="left", padx=(8, 0))
+            rows.append((fr, mark, name, ex, p))
+            for w in (fr, mark, name, ex):
+                w.bind("<Button-1>", lambda e, p=p: self.v_pattern.set(p))
+        tid = self.v_pattern.trace_add("write", paint)
+        pop.bind("<Destroy>", lambda e: e.widget is pop and _untrace(self.v_pattern, tid), add="+")
+        paint()
         place()
 
     def pop_slide(self, btn):
@@ -1365,36 +1479,69 @@ class App(fileui.FileUI, tk.Tk):
         return d, body, foot
 
     def _field(self, parent, label, var, width=30):
-        r = tk.Frame(parent, bg=BG)
-        r.pack(fill="x", pady=3)
-        tk.Label(r, text=label, bg=BG, fg="#333", font=("Malgun Gothic", 9, "bold"), width=10, anchor="w").pack(side="left")
+        r = self._label_row(parent, label)
         e = ttk.Entry(r, textvariable=var, width=width, font=("Malgun Gothic", 10))
         e.pack(side="left", fill="x", expand=True)
+        r.entry = e
         return e
 
     def _label_row(self, parent, label):
-        r = tk.Frame(parent, bg=BG)
+        bg = parent["bg"]
+        r = tk.Frame(parent, bg=bg)
         r.pack(fill="x", pady=3)
-        tk.Label(r, text=label, bg=BG, fg="#333", font=("Malgun Gothic", 9, "bold"), width=10, anchor="w").pack(side="left")
+        r.label = tk.Label(r, text=label, bg=bg, fg="#444", font=("Malgun Gothic", 9), width=12, anchor="w")
+        r.label.pack(side="left")
         return r
 
     def _folder_row(self, parent, label, var):
+        """저장 위치: 긴 경로는 끝부분만 보이고 [바꾸기]로 고른다. 마우스를 올리면 전체 경로."""
         r = self._label_row(parent, label)
-        ttk.Entry(r, textvariable=var, font=("Malgun Gothic", 9)).pack(side="left", fill="x", expand=True)
+        lb = tk.Label(r, bg=r["bg"], fg=INK2, font=("Malgun Gothic", 9), anchor="w")
+        lb.pack(side="left", fill="x", expand=True)
+
+        def show(*_a):
+            p = var.get()
+            lb.configure(text=p if len(p) <= 48 else "…" + p[-47:])
+        tid = var.trace_add("write", show)
+        r.bind("<Destroy>", lambda e: e.widget is r and _untrace(var, tid), add="+")
+        show()
+        tip = {}
+
+        def enter(_e):
+            t = tk.Toplevel(lb)
+            t.wm_overrideredirect(True)
+            tk.Label(t, text=var.get(), bg="#ffffe8", fg="#222", font=("Malgun Gothic", 8), bd=1, relief="solid", padx=4).pack()
+            t.geometry(f"+{lb.winfo_rootx()}+{lb.winfo_rooty() + lb.winfo_height() + 2}")
+            tip["w"] = t
+
+        def leave(_e):
+            if tip.get("w") is not None and tip["w"].winfo_exists():
+                tip["w"].destroy()
+            tip["w"] = None
+        lb.bind("<Enter>", enter)
+        lb.bind("<Leave>", leave)
 
         def pick():
             d = filedialog.askdirectory(initialdir=var.get() or str(self.folder or Path.home()), parent=parent)
             if d:
                 var.set(d)
-        ttk.Button(r, text="바꾸기", command=pick).pack(side="left", padx=(4, 0))
+        r.pick = self._btn(r, "바꾸기", pick, side="left", small=True)
+        r.pick.pack_configure(padx=(6, 0))
+        return r
 
     @staticmethod
-    def _btn(parent, text, cmd, primary=False):
-        b = tk.Button(parent, text=text, command=cmd, font=("Malgun Gothic", 10, "bold" if primary else "normal"),
-                      bg=ORANGE if primary else "#e7e9ee", fg="white" if primary else "#333",
-                      activebackground="#ff9150" if primary else "#dcdfe5", relief="flat", padx=16, pady=5,
-                      cursor="hand2", bd=0)
-        b.pack(side="right", padx=4)
+    def _btn(parent, text, cmd, primary=False, side="right", small=False):
+        """주 단추는 주황, 나머지는 흰 바탕 + 얇은 테두리."""
+        size = 9 if small else 10
+        if primary:
+            b = tk.Button(parent, text=text, command=cmd, font=("Malgun Gothic", size, "bold"), bg=ORANGE, fg="white",
+                          activebackground="#ff9150", activeforeground="white", relief="flat", padx=18, pady=5,
+                          cursor="hand2", bd=0, highlightthickness=0)
+        else:
+            b = LinedButton(parent, text=text, command=cmd, font=("Malgun Gothic", size), bg="white", fg=INK2,
+                            activebackground=SOFT, activeforeground=INK2, disabledforeground="#b5bac2", relief="flat",
+                            padx=10 if small else 14, pady=2 if small else 4, cursor="hand2", bd=0, highlightthickness=0)
+        b.pack(side=side, padx=4)
         return b
 
     def _run_bg(self, work, done, busy_text):
@@ -1465,51 +1612,81 @@ class App(fileui.FileUI, tk.Tk):
             return
         infos = [self._info(f) for f in files]
         d, body, foot = self._dialog("현장 사진 정리 - 찍은 위치·날짜로 폴더 나누기", 660, 600)
-        tk.Label(body, text=f"대상 사진 {len(files)}장  ·  GPS 있음 {sum(i.has_gps for i in infos)}장",
-                 bg=BG, fg="#444", font=("Malgun Gothic", 9, "bold")).pack(anchor="w")
-        r = self._label_row(body, "나누는 방법")
-        self._choices(r, self.v_group, GROUP_MODES, width=10, cols=3, bg=BG).pack(side="left")
-        r = self._label_row(body, "한 현장 거리")
-        self._choices(r, self.v_radius, RADII, width=6, cols=5, labels=[f"{x}m" for x in RADII], bg=BG).pack(side="left")
-        tk.Label(body, text="현장 이름을 고쳐 쓰세요. 같은 이름을 쓰면 한 폴더로 합쳐집니다.", bg=BG, fg="#888",
-                 font=("Malgun Gothic", 8)).pack(anchor="w", pady=(8, 2))
-        box = tk.Frame(body, bg="white", highlightthickness=1, highlightbackground="#d5d8de")
-        box.pack(fill="both", expand=True)
+        top = tk.Frame(body, bg=BG)
+        top.pack(fill="x", pady=(0, 10))
+        gps = sum(i.has_gps for i in infos)
+        tk.Label(top, text=f"사진 {len(files)}장", bg=BG, fg=INK2, font=("Malgun Gothic", 12, "bold")).pack(side="left")
+        tk.Label(top, text=f"   위치 있음 {gps}장 · 없음 {len(files) - gps}장", bg=BG, fg=SUB,
+                 font=("Malgun Gothic", 9)).pack(side="left", pady=(3, 0))
+        c = self._card(body)
+        r = self._label_row(c, "나누는 방법")
+        self._choices(r, self.v_group, GROUP_MODES, width=9, cols=3).pack(side="left")
+        far = self._label_row(c, "같은 현장 거리")
+        self._choices(far, self.v_radius, RADII, width=5, cols=5, labels=[radius_label(x) for x in RADII]).pack(side="left")
+        sc = self._card(body, "현장", expand=True)
+        self._hint(sc, "이름을 고치면 그 이름으로 폴더를 만듭니다. 같은 이름은 한 폴더로 합칩니다.")
+        box = tk.Frame(sc, bg="white")
+        box.pack(fill="both", expand=True, pady=(4, 0))
         site_vars: list[tuple[P.Site, tk.StringVar]] = []
 
         def fill(*_a):
+            if not d.winfo_exists():
+                return
             for w in box.winfo_children():
                 w.destroy()
             site_vars.clear()
             sites = P.group_sites(infos, self.v_radius.get())
-            hdr = tk.Frame(box, bg="#f0f1f4")
+            sc.title.configure(text=f"현장 {len(sites)}곳")
+            hdr = tk.Frame(box, bg="white")
             hdr.pack(fill="x")
-            for t, wd in (("현장 이름", 22), ("사진", 6), ("찍은 날짜", 24), ("", 8)):
-                tk.Label(hdr, text=t, bg="#f0f1f4", fg="#555", font=("Malgun Gothic", 8, "bold"), width=wd,
+            for t, wd in (("현장 이름", 24), ("사진", 6), ("찍은 날짜", 22), ("", 6)):
+                tk.Label(hdr, text=t, bg="white", fg=SUB, font=("Malgun Gothic", 8), width=wd,
                          anchor="w").pack(side="left", padx=2)
+            tk.Frame(box, bg=CARD_LINE, height=1).pack(fill="x", pady=(2, 4))
             for s in sites:
                 row = tk.Frame(box, bg="white")
-                row.pack(fill="x", pady=1)
+                row.pack(fill="x", pady=2)
                 v = tk.StringVar(value=s.name)
-                ttk.Entry(row, textvariable=v, width=22, font=("Malgun Gothic", 9)).pack(side="left", padx=2)
-                tk.Label(row, text=f"{len(s.photos)}장", bg="white", width=6, anchor="w",
+                ttk.Entry(row, textvariable=v, width=24, font=("Malgun Gothic", 9)).pack(side="left", padx=2)
+                tk.Label(row, text=f"{len(s.photos)}장", bg="white", fg=INK2, width=6, anchor="w",
                          font=("Malgun Gothic", 9)).pack(side="left", padx=2)
-                tk.Label(row, text=s.dates, bg="white", width=24, anchor="w", font=("Malgun Gothic", 9)).pack(
+                tk.Label(row, text=s.dates, bg="white", fg=INK2, width=22, anchor="w", font=("Malgun Gothic", 9)).pack(
                     side="left", padx=2)
                 if s.lat is not None:
-                    lk = tk.Label(row, text="지도", fg=ACCENT, bg="white", cursor="hand2",
-                                  font=("Malgun Gothic", 9, "underline"))
+                    lk = tk.Label(row, text="지도", fg=PICK, bg="white", cursor="hand2", font=("Malgun Gothic", 9))
                     lk.pack(side="left", padx=2)
                     lk.bind("<Button-1>", lambda e, s=s: webbrowser.open(
                         f"https://map.kakao.com/link/map/현장,{s.lat:.6f},{s.lon:.6f}"))
                 site_vars.append((s, v))
-        self.v_radius.trace_add("write", fill)
+
+        def mode(*_a):  # 날짜만 나누면 거리는 쓰지 않으므로 숨긴다
+            if not d.winfo_exists():
+                return
+            if self.v_group.get() == "날짜만":
+                far.pack_forget()
+            else:
+                far.pack(fill="x", pady=3)
+        ids = [(self.v_radius, self.v_radius.trace_add("write", fill)), (self.v_group, self.v_group.trace_add("write", mode))]
+        d.bind("<Destroy>", lambda e: e.widget is d and [_untrace(v, i) for v, i in ids], add="+")
         fill()
+        mode()
         dest = tk.StringVar(value=str((self.folder or Path.home()) / "현장별 정리"))
-        self._folder_row(body, "저장 위치", dest)
-        r = self._label_row(body, "원본")
-        self._choices(r, self.v_move, (False, True), width=12, cols=2,
-                      labels=["복사 (원본 그대로)", "이동 (원본 옮김)"], bg=BG).pack(side="left")
+        c = self._card(body)
+        self._folder_row(c, "저장 위치", dest)
+        r = self._label_row(c, "원본")
+        self._choices(r, self.v_move, (False, True), width=14, cols=2,
+                      labels=["복사 (원본 유지)", "이동"]).pack(side="left")
+        warn = tk.Label(r, text="원본 사진이 새 폴더로 옮겨집니다", bg="white", fg="#b35c00", font=("Malgun Gothic", 8))
+
+        def moving(*_a):
+            if d.winfo_exists():
+                if self.v_move.get():
+                    warn.pack(side="left", padx=8)
+                else:
+                    warn.pack_forget()
+        mid = self.v_move.trace_add("write", moving)
+        d.bind("<Destroy>", lambda e: e.widget is d and _untrace(self.v_move, mid), add="+")
+        moving()
 
         def go():
             for s, v in site_vars:

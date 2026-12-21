@@ -36,32 +36,46 @@ class RenameDialog(PhotoReader):
             app.v_site.set(app.folder.name)
         self.v_mode = tk.StringVar(value="내용" if "{내용}" in app.v_pattern.get() else "형식")
         self.v_start, self.v_dig, self.v_time = tk.IntVar(value=1), tk.IntVar(value=3), tk.BooleanVar(value=True)
-        r = app._label_row(body, "이름 짓기")
-        app._choices(r, self.v_mode, ("형식", "내용"), width=16, cols=2, labels=["정해진 형식대로", "사진 내용으로"], bg=bg).pack(side="left")
+        r = tk.Frame(body, bg=bg)
+        r.pack(fill="x", pady=(0, 10))
+        app._choices(r, self.v_mode, ("형식", "내용"), width=14, cols=2, labels=["형식으로", "사진 내용으로"]).pack(side="left")
 
-        self.ai = tk.Frame(body, bg="#eaf1fa", padx=10, pady=8, highlightthickness=1, highlightbackground="#cfdcec")
-        self._build_ai(self.ai)
+        ai = app._card(body)
+        self.ai = ai.outer   # 사진 내용으로 지을 때만 보인다
+        self.ai.pack_forget()
+        self._build_ai(ai)
         if self.can_bf:  # 파일 이름에는 평가범주 번호(1.1)만 넣으므로 항목 번호 칸은 쓰지 않는다 (사진대지에는 그대로)
             self.num_btn.pack_forget()
 
         self.after_ai = tk.Frame(body, bg=bg)
         self.after_ai.pack(fill="both", expand=True)
         low = self.after_ai
-        app._field(low, "현장 이름", app.v_site)
-        r = app._label_row(low, "이름 형식")
+        nc = app._card(low)
+        self.site_row = app._label_row(nc, "현장 이름")
+        ttk.Entry(self.site_row, textvariable=app.v_site, font=F10).pack(side="left", fill="x", expand=True)
+        self.pat_row = r = app._label_row(nc, "이름 형식")
         self.cb = ttk.Combobox(r, textvariable=app.v_pattern, font=F10)
         self.cb.pack(side="left", fill="x", expand=True)
-        tk.Label(low, text=f"넣을 수 있는 말: {P.RENAME_TOKENS}", bg=bg, fg="#888", font=F8).pack(anchor="w")
-        r = app._label_row(low, "번호")
-        tk.Label(r, text="시작", bg=bg, font=F9).pack(side="left")
-        ttk.Spinbox(r, from_=0, to=99999, textvariable=self.v_start, width=6).pack(side="left", padx=(2, 10))
-        tk.Label(r, text="자릿수", bg=bg, font=F9).pack(side="left")
-        ttk.Spinbox(r, from_=1, to=6, textvariable=self.v_dig, width=4).pack(side="left", padx=(2, 10))
-        tk.Checkbutton(r, text="찍은 순서대로 번호", variable=self.v_time, bg=bg, activebackground=bg, font=F9).pack(side="left")
-        self.head = tk.Label(low, bg=bg, fg="#555", font=F9B, anchor="w")
-        self.head.pack(fill="x", pady=(8, 2))
-        box = tk.Frame(low, bg="white", highlightthickness=1, highlightbackground="#d5d8de")
-        box.pack(fill="both", expand=True)
+        self.pat_tip = app._hint(nc, f"넣을 수 있는 말: {P.RENAME_TOKENS}")
+        self.num_row = r = app._label_row(nc, "번호")   # 평소에는 한 줄 요약, [바꾸기]를 누르면 칸이 열린다
+        self.num_sum = tk.Label(r, bg="white", fg="#202936", font=F9)
+        self.num_sum.pack(side="left")
+        self.num_link = tk.Label(r, text="바꾸기", bg="white", fg="#2F64AD", font=F9, cursor="hand2")
+        self.num_link.pack(side="left", padx=(10, 0))
+        self.num_link.bind("<Button-1>", lambda e: self._toggle_num())
+        self.num_box = tk.Frame(nc, bg="white")
+        tk.Label(self.num_box, text="시작", bg="white", font=F9, width=12, anchor="e").pack(side="left")
+        ttk.Spinbox(self.num_box, from_=0, to=99999, textvariable=self.v_start, width=6).pack(side="left", padx=(4, 10))
+        tk.Label(self.num_box, text="자릿수", bg="white", font=F9).pack(side="left")
+        ttk.Spinbox(self.num_box, from_=1, to=6, textvariable=self.v_dig, width=4).pack(side="left", padx=(2, 10))
+        tk.Checkbutton(self.num_box, text="찍은 순서대로 번호", variable=self.v_time, bg="white", activebackground="white", font=F9).pack(side="left")
+        self._num_open = False
+        self._name_rows = [self.site_row, self.pat_row, self.pat_tip, self.num_row, self.num_box]
+        pc = app._card(low, "미리보기", expand=True)
+        self.head = pc.title
+        app._hint(pc, "줄을 두 번 누르면 사진을 보며 고칩니다.")
+        box = tk.Frame(pc, bg="white", highlightthickness=1, highlightbackground="#d5d8de")
+        box.pack(fill="both", expand=True, pady=(4, 0))
         self.lb = tk.Listbox(box, font=F9, activestyle="none", highlightthickness=0, relief="flat", selectmode="extended",
                              exportselection=False)
         sb = ttk.Scrollbar(box, orient="vertical", command=self.lb.yview)
@@ -89,11 +103,38 @@ class RenameDialog(PhotoReader):
     def _show_ai(self):
         on = self.v_mode.get() == "내용"
         if on:
-            self.ai.pack(fill="x", pady=(4, 6), before=self.after_ai)
+            self.ai.pack(fill="x", pady=(0, 10), before=self.after_ai)
         else:
             self.ai.pack_forget()
         self.cb.configure(values=[p for p in P.PATTERNS if ("{내용}" in p) == on])
         super()._show_ai()
+
+    def _toggle_num(self):
+        self._num_open = not self._num_open
+        self._name_layout()
+
+    def _name_layout(self):
+        """이름 형식에 쓰지 않는 칸은 숨긴다: {현장}이 없으면 현장 이름, {번호}가 없으면 번호."""
+        pat = self.app.v_pattern.get()
+        show = {self.site_row: "{현장}" in pat, self.pat_row: True, self.pat_tip: self.v_mode.get() == "형식",
+                self.num_row: "{번호}" in pat, self.num_box: "{번호}" in pat and self._num_open}
+        for w in self._name_rows:
+            w.pack_forget()
+        for w in self._name_rows:
+            if show[w]:
+                w.pack(fill="x", pady=3 if w is not self.pat_tip else (0, 2))
+        try:
+            start, dig = int(self.v_start.get()), int(self.v_dig.get())
+        except (tk.TclError, ValueError):
+            return
+        order = "찍은 순서" if self.v_time.get() else "지금 순서"
+        self.num_sum.configure(text=f"{str(start).zfill(dig)}부터  ·  {order}")
+        self.num_link.configure(text="접기" if self._num_open else "바꾸기")
+        if self.classing:
+            self.pat_tip.configure(text="같은 번호가 여럿이면 1.1(1), 1.1(2)처럼 뒤에 번호를 붙입니다.")
+            self.pat_tip.pack(fill="x", pady=(0, 2), after=self.pat_row)
+        else:
+            self.pat_tip.configure(text=f"넣을 수 있는 말: {P.RENAME_TOKENS}")
 
     @property
     def classing(self) -> bool:
@@ -173,8 +214,8 @@ class RenameDialog(PhotoReader):
         for i in sel:
             self.lb.selection_set(i)
         n = sum(v == "ok" for v in self.state.values())
-        text = f"미리보기  {len(self.plan)}장" + (f" · 확인함 {n}장" if n else "") + "   (줄을 두 번 누르면 사진을 보며 고칩니다)"
-        self.head.configure(text=text)
+        self.head.configure(text=f"미리보기 {len(self.plan)}장" + (f"  ·  확인함 {n}장" if n else ""))
+        self._name_layout()
 
 
     # ---------------------------------------------------------------- 하나씩 확인, 바꾸기
@@ -263,7 +304,7 @@ class Review(PhotoReview):
     def show(self):
         o, p = self.o, self.path
         st = {"ok": "  ✓ 확인함", "skip": "  – 그대로 두기로 함"}.get(o.state.get(p), "")
-        self.head.configure(text=f"{self.i + 1} / {len(self.order)}    지금 이름: {p.name}{st}")
+        self.head.configure(text=f"지금 이름: {p.name}{st}")
         new = self._auto()
         self.first = new.stem
         self.v.set(new.stem)

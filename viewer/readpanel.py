@@ -15,16 +15,18 @@ import photocore as P
 import photoname as N
 
 F8, F9, F9B, F10 = ("Malgun Gothic", 8), ("Malgun Gothic", 9), ("Malgun Gothic", 9, "bold"), ("Malgun Gothic", 10)
+PICK, SOFT = "#2F64AD", "#eef3fa"   # 고른 후보, 다른 후보 (app.py 기능 창 색과 같음)
 ENGINES = ("PC", "온라인")
 ABOUT = {"PC": "사진이 이 PC 밖으로 나가지 않습니다. 건축 현장에서 자주 찍는 주제 {n}가지 중에서 고릅니다.",
          "온라인": "더 자세한 {what}을 짓습니다. 고른 사진을 작게 줄여 구글로 보냅니다(촬영 위치·날짜 정보는 빼고)."}
-ABOUT_BF = {"PC": "사진이 이 PC 밖으로 나가지 않습니다. 틀리는 일이 많으니 확인해 주세요. 평가범주를 정해 주면 항목은 훨씬 잘 고릅니다.",
+ABOUT_BF = {"PC": "내 PC에서 분석합니다(사진이 밖으로 나가지 않음). 틀릴 수 있으니 결과를 확인해 주세요. 평가범주를 정해 주면 항목은 훨씬 잘 고릅니다.",
             "온라인": "앞뒤 사진까지 이어서 보고 고릅니다. 고른 사진을 작게 줄여 구글로 보냅니다(촬영 위치·날짜 정보는 빼고)."}
 
 
 class PhotoReader:
     """사진 내용을 읽는 칸이 있는 창. 이어받는 쪽은 refresh, _selected, _to_read, _drop_text 를 채운다."""
-    READ = "사진 내용 읽기"
+    READ = "사진 분석하기"
+    AGAIN = "다시 분석하기"
     WHAT = "이름"
 
     def _init_reader(self, app, bg: str, name: str):
@@ -49,33 +51,30 @@ class PhotoReader:
     def _build_ai(self, ai):
         app = self.app
         if self.can_bf:
-            r = tk.Frame(ai, bg=ai["bg"])
-            r.pack(fill="x", pady=(0, 6))
-            tk.Label(r, text="이름 종류", bg=ai["bg"], fg="#333", font=F9B).pack(side="left", padx=(0, 32))
-            app._choices(r, self.v_kind, ("BF", "일반"), width=17, cols=2, labels=["BF 평가항목", "일반 이름"], bg=ai["bg"]).pack(side="left")
+            r = app._label_row(ai, "분류 기준")
+            app._choices(r, self.v_kind, ("BF", "일반"), width=12, cols=2, labels=["BF 평가항목", "일반 이름"]).pack(side="left")
             self.num_btn = tk.Checkbutton(r, text="항목 번호도 (1.1.1)", variable=self.v_num, bg=ai["bg"], activebackground=ai["bg"], font=F9)
             self.num_btn.pack(side="left", padx=8)
+        r = app._label_row(ai, "분석 방법")
+        app._choices(r, self.v_eng, ENGINES, width=12, cols=2, labels=["내 PC", "Gemini (온라인)"]).pack(side="left")
+        self.key_btn = app._btn(r, "키 넣기", self.ask_key, side="left", small=True)
+        self.key_btn.pack_forget()
         r = tk.Frame(ai, bg=ai["bg"])
-        r.pack(fill="x")
-        tk.Label(r, text="알아보는 방법", bg=ai["bg"], fg="#333", font=F9B).pack(side="left", padx=(0, 8))
-        app._choices(r, self.v_eng, ENGINES, width=17, cols=2, labels=["PC 안에서", "온라인 AI (Gemini)"], bg=ai["bg"]).pack(side="left")
-        self.key_btn = ttk.Button(r, text="키 넣기", command=self.ask_key)
-        self.about = tk.Label(ai, bg=ai["bg"], fg="#555", font=F8, anchor="w", justify="left", wraplength=640)
-        self.about.pack(fill="x", pady=(4, 6))
-        r = tk.Frame(ai, bg=ai["bg"])
-        r.pack(fill="x")
-        self.read_btn = ttk.Button(r, text=self.READ, command=self.read)
-        self.read_btn.pack(side="left")
-        self.set_btn = ttk.Button(r, text="고른 사진 분류 정하기 ▾", command=lambda: self._popup(self.set_btn, self.set_bf, self.set_group))
+        r.pack(fill="x", pady=(6, 0))
+        self.read_btn = app._btn(r, self.READ, self.read, side="left", small=True)
+        self.read_btn.pack_configure(padx=(0, 4))
+        self.set_btn = app._btn(r, "직접 분류 ▾", lambda: self._popup(self.set_btn, self.set_bf, self.set_group), side="left", small=True)
         self.prog = tk.Label(r, bg=ai["bg"], fg="#1f5aa6", font=F9, anchor="w")
         self.prog.pack(side="left", padx=10, fill="x", expand=True)
+        self.about = tk.Label(ai, bg=ai["bg"], fg="#59677A", font=F8, anchor="w", justify="left", wraplength=640)
+        self.about.pack(fill="x", pady=(4, 0))
         for v, f in ((self.v_eng, lambda: self._engine_changed()), (self.v_kind, lambda: self._kind_changed()), (self.v_num, lambda: self._num_changed())):
             v.trace_add("write", lambda *_a, f=f: self.d.winfo_exists() and f())
 
     def _show_ai(self):
         eng = self.v_eng.get()
         self.about.configure(text=ABOUT_BF[eng] if self.bf else ABOUT[eng].format(n=len(N.subjects()[0]), what=self.WHAT))
-        self.read_btn.configure(text="멈추기" if self.busy else "다시 읽기" if self.contents else self.READ)
+        self.read_btn.configure(text="멈추기" if self.busy else self.AGAIN if self.contents else self.READ)
         if self.bf:
             self.set_btn.pack(side="left", padx=(6, 0), after=self.read_btn)
         else:
@@ -252,7 +251,7 @@ class PhotoReader:
 
     def _read_done(self, err, total, then):
         self.busy = False
-        self.read_btn.configure(text="다시 읽기" if self.contents else self.READ)
+        self.read_btn.configure(text=self.AGAIN if self.contents else self.READ)
         text = "멈췄습니다" if self._stop else f"{self.done_n}장을 읽었습니다"
         self.refresh()
         weak = self._weak_count()
@@ -279,16 +278,19 @@ class PhotoReader:
             pass
         w.resizable(False, False)
         where = N.find_key()[1]
-        now = {"app": "지금 B급뷰에 저장한 키를 쓰고 있습니다.", "pc": "지금 이 PC에 저장된 GEMINI_API_KEY 를 쓰고 있습니다. 그대로 두셔도 됩니다."}.get(
+        now = {"app": "B급뷰에 저장한 키를 쓰고 있습니다. 바꿀 때만 넣어 주세요.",
+               "pc": "이 PC에 저장된 키(GEMINI_API_KEY)를 쓰고 있습니다. 바꿀 때만 넣어 주세요."}.get(
             where, "온라인 AI를 쓰려면 구글에서 만든 키가 필요합니다. 무료로 만들 수 있습니다.")
-        tk.Label(w, text=now, bg=self.bg, fg="#333", font=F9, justify="left", wraplength=380).pack(anchor="w")
-        lk = tk.Label(w, text="구글에서 키 만들기", bg=self.bg, fg="#1f5aa6", font=("Malgun Gothic", 9, "underline"), cursor="hand2")
-        lk.pack(anchor="w", pady=(4, 8))
-        lk.bind("<Button-1>", lambda e: webbrowser.open(N.KEY_PAGE))
+        tk.Label(w, text=now, bg=self.bg, fg="#202936", font=F9, justify="left", wraplength=380).pack(anchor="w", pady=(0, 8))
         v = tk.StringVar()
         e = ttk.Entry(w, textvariable=v, show="●", width=48, font=F9)
-        e.pack(fill="x")
-        tk.Label(w, text="키는 이 PC의 내 윈도우 계정으로 잠가서 저장합니다.", bg=self.bg, fg="#888", font=F8).pack(anchor="w", pady=(4, 10))
+        e.pack(fill="x", ipady=2)
+        r = tk.Frame(w, bg=self.bg)
+        r.pack(fill="x", pady=(6, 12))
+        lk = tk.Label(r, text="구글에서 키 만들기", bg=self.bg, fg="#2F64AD", font=F9, cursor="hand2")
+        lk.pack(side="left")
+        lk.bind("<Button-1>", lambda e: webbrowser.open(N.KEY_PAGE))
+        tk.Label(r, text="내 윈도우 계정으로 잠가 저장합니다", bg=self.bg, fg="#59677A", font=F8).pack(side="right")
         f = tk.Frame(w, bg=self.bg)
         f.pack(fill="x")
 
@@ -332,11 +334,20 @@ class PhotoReview:
         self.foot = foot
         self.w.transient(owner.d)
         self.w.bind("<Destroy>", self._closed, add="+")
-        self.head = tk.Label(body, bg=bg, fg="#333", font=F9B, anchor="w")
-        self.head.pack(fill="x")
+        top = tk.Frame(body, bg=bg)
+        top.pack(fill="x")
+        self.count = tk.Label(top, bg=bg, fg=PICK, font=("Malgun Gothic", 11, "bold"))
+        self.count.pack(side="left")
+        self.head = tk.Label(top, bg=bg, fg="#59677A", font=F9, anchor="w")
+        self.head.pack(side="left", fill="x", expand=True, padx=(12, 0), pady=(2, 0))
+        self.bar = tk.Frame(top, bg="#dde2e9", height=4, width=200)
+        self.bar.pack(side="right", pady=(6, 0))
+        self.bar.pack_propagate(False)
+        self.bar_fill = tk.Frame(self.bar, bg=PICK, width=1)
+        self.bar_fill.pack(side="left", fill="y")
         low = tk.Frame(body, bg=bg)
         low.pack(side="bottom", fill="x")
-        self.cv = tk.Canvas(body, bg="#e4e6ea", highlightthickness=0)
+        self.cv = tk.Canvas(body, bg="#e9ebee", highlightthickness=0)
         self.cv.pack(fill="both", expand=True, pady=(4, 8))
         self.cv.bind("<Configure>", lambda e: self._draw())
         self.chips = tk.Frame(low, bg=bg)
@@ -349,7 +360,7 @@ class PhotoReview:
         self.e.pack(side="left", fill="x", expand=True)
         self.ext = tk.Label(r, bg=bg, fg="#555", font=F10)
         self.ext.pack(side="left", padx=(4, 0))
-        tk.Label(low, text="Enter: 다음 (마지막 사진에서는 확인)  ·  Page Up / Page Down: 이전 / 다음", bg=bg, fg="#888", font=F8).pack(anchor="w")
+        tk.Label(low, text="Enter: 다음 (마지막 사진에서는 확인)  ·  Page Up / Page Down: 이전 / 다음", bg=bg, fg="#59677A", font=F8).pack(anchor="w")
         self.ok_btn = app._btn(foot, "확인(OK)", self.ok, primary=True)
         self.prev_btn, self.next_btn = app._btn(foot, "◀ 이전", self.prev), app._btn(foot, "다음 ▶", self.next)
         for b in (self.prev_btn, self.next_btn):
@@ -372,11 +383,12 @@ class PhotoReview:
         self.items.configure(height=1)
 
     def _side_chip(self, text: str, command):
-        tk.Button(self.chips, text=text, font=F9, relief="flat", bd=0, padx=8, pady=2, cursor="hand2", bg="#d5e4f7",
+        tk.Button(self.chips, text=text, font=F9, relief="flat", bd=0, padx=8, pady=2, cursor="hand2", bg="white", fg="#202936",
+                  activebackground=SOFT, highlightthickness=1, highlightbackground="#c3c8cf", highlightcolor="#c3c8cf",
                   command=command).pack(side="right", padx=2)
 
     def _menu_chip(self, text: str) -> tk.Menubutton:
-        b = tk.Menubutton(self.chips, text=text, font=F9, relief="flat", bd=0, padx=8, pady=3, cursor="hand2", bg="#d5e4f7", activebackground="#c3d8f2")
+        b = tk.Menubutton(self.chips, text=text, font=F9, relief="flat", bd=0, padx=8, pady=3, cursor="hand2", bg=SOFT, activebackground="#dbe7f7")
         b.pack(side="right", padx=2)
         return b
 
@@ -392,7 +404,8 @@ class PhotoReview:
             tk.Label(self.items, text=f"{BF.group(now)} {BF.ITEMS[now][1]}", bg=o.bg, fg="#333", font=F9B).pack(side="left", padx=(0, 6), pady=(4, 2))
             for c in BF.group_items(BF.group(now)):
                 tk.Button(self.items, text=BF.ITEMS[c][2], font=F8, relief="flat", bd=0, padx=5, pady=2, cursor="hand2",
-                          bg="#ffd9bf" if c == now else "#e7e9ee", command=lambda c=c: self.pick(BF.NAMES[c])).pack(side="left", padx=1, pady=(4, 2))
+                          bg=PICK if c == now else SOFT, fg="white" if c == now else "#234", activebackground="#dbe7f7",
+                          command=lambda c=c: self.pick(BF.NAMES[c])).pack(side="left", padx=1, pady=(4, 2))
         tip = "사진 내용" if s.sure else "사진 내용 (확실하지 않음)"
         tk.Label(self.chips, text=tip, bg=o.bg, fg="#333" if s.sure else "#b35c00", font=F9B).pack(side="left", padx=(0, 8))
         self.w.update_idletasks()
@@ -403,7 +416,8 @@ class PhotoReview:
             cand = [s.name, *(x for x in cand[1:] if x in BF.CODES and BF.group(BF.CODES[x]) != g)]
         for k, c in enumerate(cand):
             b = tk.Button(self.chips, text=BF.short(c) if o.bf else c, font=F9, relief="flat", bd=0, padx=8, pady=2, cursor="hand2",
-                          bg="#ffd9bf" if k == 0 else "#e7e9ee", command=lambda c=c: self.pick(c))
+                          bg=PICK if k == 0 else SOFT, fg="white" if k == 0 else "#234", activebackground="#dbe7f7",
+                          command=lambda c=c: self.pick(c))
             if k and sum(x.winfo_reqwidth() + 8 for x in self.chips.winfo_children()) > wide:
                 b.destroy()  # 자리가 모자라면 뒤 후보는 메뉴에서 고른다
                 break
@@ -412,6 +426,9 @@ class PhotoReview:
             tk.Label(self.chips, text=f"알아내지 못했습니다. {hint}", bg=o.bg, fg="#b35c00", font=F9).pack(side="left")
 
     def _shown(self):
+        n = len(self.order)
+        self.count.configure(text=f"{self.i + 1} / {n}")
+        self.bar_fill.configure(width=max(1, round(200 * (self.i + 1) / max(1, n))))
         self.prev_btn.configure(state="normal" if self.i else "disabled")
         self.next_btn.configure(state="disabled" if self.last else "normal")
         self._src = None
