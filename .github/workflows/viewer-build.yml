@@ -57,7 +57,7 @@ jobs:
         run: |
           pyinstaller --noconfirm --windowed --name "B급뷰" `
             --icon viewer/app.ico --add-data "viewer/app.ico;." --add-data "viewer/assets;assets" `
-            --collect-submodules reportlab --collect-all pillow_heif `
+            --collect-submodules reportlab --collect-all pillow_heif --collect-all pypdfium2 --collect-all pypdfium2_raw `
             --exclude-module imageio_ffmpeg --paths viewer viewer/app.py
 
       - name: 실행 파일 자체 점검
@@ -73,6 +73,7 @@ jobs:
           Write-Host $r
           if ($r -notmatch "core=ok sites=3 organized=5 pages=2 resized=5 heic=True") { throw "selftest failed: $r" }
           if ($r -notmatch "video=ok gif=True mp4=True") { throw "video selftest failed: $r" }
+          if ($r -notmatch "form=ok pages=5 render=True") { throw "form selftest failed: $r" }
           if ($r -notmatch "ai=ok subjects=\d+ bytes=\d+ cpu=True") { throw "ai selftest failed: $r" }
           if ($r -notmatch "ui=ok files=5 thumbs=5 shown=True") { throw "ui selftest failed: $r" }
 
