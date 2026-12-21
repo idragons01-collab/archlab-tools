@@ -430,6 +430,65 @@ def form_sheets(d: Path, files: list[Path]) -> None:
             os.environ["APPDATA"] = old
 
 
+def mark_sheets(d: Path, files: list[Path]) -> None:
+    """표시 글자 양식(한글 hwpx·엑셀 xlsx): {사진N}·{설명N} 자리를 채우고, 사진이 많으면 양식을 쪽마다 되풀이한다."""
+    import re
+    import zipfile
+    from xml.dom import minidom
+    import markform as M
+    import photosheet as S
+    d.mkdir()
+    two = [P.SheetItem(files[0], "{설명1}", ""), P.SheetItem(files[1], "{설명2}", "")]
+    for ext in (".hwpx", ".xlsx"):
+        base, tpl = d / f"기본{ext}", d / f"양식{ext}"
+        S.make(two, base, "사 진 대 지", "{공사명}", 2)
+        with zipfile.ZipFile(base) as zi, zipfile.ZipFile(tpl, "w", zipfile.ZIP_DEFLATED) as zo:
+            for info in zi.infolist():
+                name, data = info.filename, zi.read(info.filename)
+                if name.startswith(("BinData/", "xl/media/", "xl/drawings/")):
+                    continue
+                if name == "Contents/section0.xml":
+                    n = iter(range(1, 10))
+                    data = re.sub(r"<hp:pic\b.*?</hp:pic>", lambda m: f"<hp:t>{{사진{next(n)}}}</hp:t>", data.decode("utf-8"),
+                                  flags=re.S).encode("utf-8")
+                elif name == "Contents/content.hpf":
+                    data = re.sub(rb'<opf:item id="image\d+"[^>]*/>', b"", data)
+                elif name.startswith("xl/worksheets/") and name.endswith(".xml"):  # 번호 칸에 {사진N}을 적는다 (시험용)
+                    data = re.sub(r"No\.(\d)", r"{사진\1}", re.sub(r"<drawing [^>]*/>", "", data.decode("utf-8"))).encode("utf-8")
+                elif name.endswith(".rels") and b"drawing" in data:
+                    data = re.sub(rb"<Relationship [^>]*drawing[^>]*/>", b"", data)
+                elif name == "[Content_Types].xml":
+                    data = re.sub(rb'<Override [^>]*drawing[^>]*/>', b"", data)
+                zo.writestr(info, data)
+        m = M.scan(tpl)
+        assert m.per == 2 and m.photos == [1, 2], (ext, m.per, m.photos)
+        items = [P.SheetItem(p, f"설명{k + 1}") for k, p in enumerate(files)]
+        out = d / f"결과{ext}"
+        assert M.fill(tpl, items, out, "○○동 신축공사") == 3, ext
+        with zipfile.ZipFile(out) as z:
+            assert z.testzip() is None
+            body = ""
+            for n in z.namelist():
+                if n.endswith((".xml", ".rels", ".hpf")):
+                    minidom.parseString(z.read(n))
+                    body += z.read(n).decode("utf-8")
+            assert sum("bview" in n for n in z.namelist()) == len(files), (ext, z.namelist())
+        assert "설명5" in body and "○○동" in body, ext
+        try:
+            left = M.scan(out).photos
+        except M.MarkError:
+            left = []
+        assert not left, (ext, left)
+    S.make([P.SheetItem(files[0], "설명", "")], d / "그냥.hwpx", "사 진 대 지", "공사", 2)
+    assert not M.scan(d / "그냥.hwpx").photos   # 표시 글자가 없으면 칸 긋기(가)로 넣는다
+    try:
+        M.fill(d / "그냥.hwpx", items, d / "안됨.hwpx")
+        raise AssertionError("표시 글자 없는 양식")
+    except M.MarkError:
+        pass
+    assert not list(d.glob("*.part"))
+
+
 def sheet_files(d: Path) -> None:
     """엑셀·한글 사진대지: 열리는 압축이고 XML이 바르며 쪽 수와 사진 수가 맞는다. 깨진 사진이 있어도 만든다."""
     import zipfile
@@ -497,6 +556,7 @@ def run() -> str:
     file_moves(tmp / "탐색기")
     sheet_files(tmp / "대지들")
     form_sheets(tmp / "양식", files)
+    mark_sheets(tmp / "표시글자", files)
     captions_fit()
     window_fits()
     folder_icons()
