@@ -12,7 +12,8 @@ from readpanel import ENGINES, F8, F9, F9B, F10, PhotoReader, PhotoReview  # noq
 
 PLAIN = "{현장}_{날짜}_{번호}"
 CONTENT = "{날짜}_{내용}_{번호}"
-CONTENT_BF = "{내용}_{번호}"
+CONTENT_BF = "{내용}"              # BF: 평가범주 번호(1.1), 같은 이름은 뒤에 (1), (2)
+OLD_BF = "{내용}_{번호}"            # 1.7.5까지 BF에 쓰던 형식
 
 
 class RenameDialog(PhotoReader):
@@ -24,6 +25,8 @@ class RenameDialog(PhotoReader):
         d, body, foot = app._dialog("이름 일괄 바꾸기", 720, 720 if self.can_bf else 690)
         self._watch(d)
         self._build(body, foot)
+        if self.bf and app.v_pattern.get() == OLD_BF:
+            app.v_pattern.set(CONTENT_BF)
         self.refresh()
 
     # ---------------------------------------------------------------- 화면
@@ -38,6 +41,8 @@ class RenameDialog(PhotoReader):
 
         self.ai = tk.Frame(body, bg="#eaf1fa", padx=10, pady=8, highlightthickness=1, highlightbackground="#cfdcec")
         self._build_ai(self.ai)
+        if self.can_bf:  # 파일 이름에는 평가범주 번호(1.1)만 넣으므로 항목 번호 칸은 쓰지 않는다 (사진대지에는 그대로)
+            self.num_btn.pack_forget()
 
         self.after_ai = tk.Frame(body, bg=bg)
         self.after_ai.pack(fill="both", expand=True)
@@ -96,7 +101,7 @@ class RenameDialog(PhotoReader):
         return self.bf and "{내용}" in self.app.v_pattern.get()
 
     def _word(self, s: N.Suggestion) -> str:
-        return BF.numbered(s.name) if self.bf and self.v_num.get() else s.name
+        return BF.file_word(s.name) if self.bf else s.name
 
     def _list_menu(self, e):
         if not self.classing:
@@ -125,7 +130,7 @@ class RenameDialog(PhotoReader):
 
     def _kind_reset(self):
         super()._kind_reset()
-        if self.app.v_pattern.get() in (CONTENT, CONTENT_BF):
+        if self.app.v_pattern.get() in (CONTENT, CONTENT_BF, OLD_BF):
             self.app.v_pattern.set(CONTENT_BF if self.bf else CONTENT)
 
     def _mode_changed(self):

@@ -17,23 +17,25 @@ from PIL import Image
 import photocore as P
 
 FORMATS = {"PDF": ".pdf", "엑셀": ".xlsx", "한글": ".hwpx"}
+PAPERS = {"A4": (210, 297, 9), "A3": (297, 420, 8)}  # 세로 기준 가로·세로 mm, 엑셀 용지 번호
 XH = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
 
 
 def make(items: list[P.SheetItem], out: Path, title: str = "사 진 대 지", project: str = "", per_page: int = 2,
-         landscape: bool = False, show_date: bool = True, progress: P.Progress = None, label: str = "공 사 명") -> int:
+         landscape: bool = False, show_date: bool = True, progress: P.Progress = None, label: str = "공 사 명",
+         paper: str = "A4") -> int:
     """확장자에 맞는 형식으로 저장하고 쪽 수를 돌려준다."""
     out = Path(out)
     fn = {".xlsx": _xlsx, ".hwpx": _hwpx}.get(out.suffix.lower())
     if fn is None:
-        return P.make_photo_sheet(items, out, title, project, per_page, landscape, show_date, progress=progress, label=label)
+        return P.make_photo_sheet(items, out, title, project, per_page, landscape, show_date, progress=progress, label=label, paper=paper)
     cols, rows = P.SHEET_LAYOUTS.get(per_page, (1, 2))
     if landscape and cols < rows:
         cols, rows = rows, cols
     part = out.with_name(out.name + ".part")  # 다 만든 뒤에 이름을 바꿔, 실패해도 반쪽 파일이 남지 않게
     try:
         with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
-            pages = fn(z, items, title, project, cols, rows, landscape, show_date, progress, label)
+            pages = fn(z, items, title, project, cols, rows, landscape, show_date, progress, label, paper)
         os.replace(part, out)
     except Exception:
         part.unlink(missing_ok=True)
@@ -85,8 +87,9 @@ def _col(i: int) -> str:
     return s
 
 
-def _xlsx(z, items, title, project, cols, rows, landscape, show_date, progress, label) -> int:
-    pw, ph = (297, 210) if landscape else (210, 297)
+def _xlsx(z, items, title, project, cols, rows, landscape, show_date, progress, label, paper="A4") -> int:
+    a, b, size_no = PAPERS.get(paper, PAPERS["A4"])
+    pw, ph = (b, a) if landscape else (a, b)
     margin, gap, title_h, info_h, cap_h = 12, 4, 13, 8, 8
     w, h = pw - 2 * margin - 5, ph - 2 * margin - 9        # 프린터마다 조금씩 달라 여유를 둔다
     cw = (w - gap * (cols - 1)) / cols
@@ -184,7 +187,7 @@ def _xlsx(z, items, title, project, cols, rows, landscape, show_date, progress, 
                + "".join(f'<col min="{i + 1}" max="{i + 1}" width="{p / 7:.4f}" customWidth="1"/>' for i, p in enumerate(px))
                + f'</cols><sheetData>{"".join(row_xml)}</sheetData><mergeCells count="{len(merges)}">{"".join(merges)}</mergeCells>'
                f'<printOptions horizontalCentered="1"/><pageMargins left="{m:.3f}" right="{m:.3f}" top="{m:.3f}" bottom="{m:.3f}" '
-               f'header="0.2" footer="0.2"/><pageSetup paperSize="9" orientation="{"landscape" if landscape else "portrait"}" fitToWidth="1" fitToHeight="0"/>'
+               f'header="0.2" footer="0.2"/><pageSetup paperSize="{size_no}" orientation="{"landscape" if landscape else "portrait"}" fitToWidth="1" fitToHeight="0"/>'
                + (f'<rowBreaks count="{len(breaks)}" manualBreakCount="{len(breaks)}">{"".join(breaks)}</rowBreaks>' if breaks else "")
                + ('<drawing r:id="rId1"/>' if drawing else "") + "</worksheet>")
     side = lambda on: "".join(f'<{s} style="thin"><color rgb="FF444444"/></{s}>' if on else f"<{s}/>"
@@ -276,8 +279,9 @@ def _hwpx_header() -> str:
             '<hh:docOption><hh:linkinfo path="" pageInherit="0" footnoteInherit="0"/></hh:docOption></hh:head>')
 
 
-def _hwpx(z, items, title, project, cols, rows, landscape, show_date, progress, label) -> int:
-    pw, ph = (297, 210) if landscape else (210, 297)
+def _hwpx(z, items, title, project, cols, rows, landscape, show_date, progress, label, paper="A4") -> int:
+    pa, pb, _no = PAPERS.get(paper, PAPERS["A4"])
+    pw, ph = (pb, pa) if landscape else (pa, pb)
     side, edge, title_h, info_h, cap_h = 15, 12, 13, 8, 8
     w, h = (pw - 2 * side) * _TABLE, ph - 2 * edge
     cw, photo_h = w / cols, (h - title_h - info_h - 8) / rows * _TABLE - cap_h
@@ -292,7 +296,7 @@ def _hwpx(z, items, title, project, cols, rows, landscape, show_date, progress, 
            'pageStartsOn="BOTH" page="0" pic="0" tbl="0" equation="0"/><hp:visibility hideFirstHeader="0" hideFirstFooter="0" '
            'hideFirstMasterPage="0" border="SHOW_ALL" fill="SHOW_ALL" hideFirstPageNum="0" hideFirstEmptyLine="0" showLineNumber="0"/>'
            # 한글은 가로 용지도 종이 크기는 세로 기준으로 적고 방향만 바꾼다
-           f'<hp:pagePr landscape="{"NARROWLY" if landscape else "WIDELY"}" width="{_u(210)}" height="{_u(297)}" gutterType="LEFT_ONLY">'
+           f'<hp:pagePr landscape="{"NARROWLY" if landscape else "WIDELY"}" width="{_u(pa)}" height="{_u(pb)}" gutterType="LEFT_ONLY">'
            f'<hp:margin header="0" footer="{_u(foot)}" gutter="0" left="{_u(side)}" right="{_u(side)}" top="{_u(edge)}" bottom="{_u(low)}"/>'
            '</hp:pagePr></hp:secPr><hp:ctrl><hp:colPr id="" type="NEWSPAPER" layout="LEFT" colCount="1" sameSz="1" sameGap="0"/></hp:ctrl>')
 

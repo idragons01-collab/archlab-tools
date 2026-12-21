@@ -68,6 +68,11 @@ def numbered(name: str) -> str:
     return f"{CODES[name]} {name}" if name in CODES else name
 
 
+def file_word(name: str) -> str:
+    """파일 이름에 넣을 말: 매개시설_접근로_유효폭 → 1.1 (평가부문.평가범주 번호, 다른 이름은 그대로)"""
+    return group(CODES[name]) if name in CODES else name
+
+
 def short(name: str) -> str:
     """단추에 쓸 짧은 이름: 매개시설_접근로_유효폭 → 접근로 - 유효폭"""
     return " - ".join(ITEMS[CODES[name]][1:]) if name in CODES else name

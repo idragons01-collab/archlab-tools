@@ -20,6 +20,7 @@ import appframe
 import fileui
 import markdlg
 import photocore as P
+import formsheet
 import photosheet
 import progressdlg
 import renamedlg
@@ -32,7 +33,7 @@ import works
 from iconbutton import INK, IconButton, IconSet
 
 APP_NAME = "B급뷰"
-APP_VERSION = "1.7.5"
+APP_VERSION = "1.7.6"
 FONT_UI = ("Malgun Gothic", 10)
 BG = "#f4f5f7"
 VIEW_BG = "#e4e6ea"
@@ -145,8 +146,9 @@ class App(fileui.FileUI, tk.Tk):
         c = self.cfg
         self.v_per = tk.IntVar(value=c.get("sheet_per", 2))
         self.v_land = tk.BooleanVar(value=c.get("sheet_land", False))
-        self.v_sdate = tk.BooleanVar(value=c.get("sheet_date", True))
+        self.v_paper = tk.StringVar(value=c.get("sheet_paper") if c.get("sheet_paper") in ("A4", "A3") else "A4")
         self.v_sfmt = tk.StringVar(value=c.get("sheet_fmt") if c.get("sheet_fmt") in SHEET_FORMATS else SHEET_FORMATS[0])
+        self.v_form = tk.StringVar(value=c.get("sheet_form", ""))   # 사진대지 양식 이름 ("" = 기본)
         self.v_project = tk.StringVar(value=c.get("project", ""))
         self.v_long = tk.IntVar(value=c.get("long", 1920))
         self.v_fmt = tk.StringVar(value=c.get("fmt", "원래대로"))
@@ -159,7 +161,7 @@ class App(fileui.FileUI, tk.Tk):
         self.v_work = tk.StringVar(value=works.pick(c))
         self.v_slide = tk.IntVar(value=c.get("slide", 3))
         self.v_sort = tk.StringVar(value=c.get("sort", "이름"))
-        for v in (self.v_per, self.v_land, self.v_sdate, self.v_sfmt, self.v_long, self.v_fmt, self.v_radius,
+        for v in (self.v_per, self.v_land, self.v_paper, self.v_sfmt, self.v_form, self.v_long, self.v_fmt, self.v_radius,
                   self.v_group, self.v_pattern, self.v_slide):
             v.trace_add("write", lambda *a: self._refresh_descs())
 
@@ -778,8 +780,9 @@ class App(fileui.FileUI, tk.Tk):
         who = f"고른 {n}장" if n else "폴더 전체"
         d["organize"].set(f"{self.v_group.get()} 폴더로 · {self.v_radius.get()}m 안은 한 현장\n대상: {who}")
         d["rename"].set(f"{self.v_pattern.get()}\n대상: {who}")
-        d["sheet"].set(f"A4 {'가로' if self.v_land.get() else '세로'} · 한 쪽 {self.v_per.get()}장"
-                       f"{' · 촬영일' if self.v_sdate.get() else ''}\n대상: {who}")
+        form = self.v_form.get()
+        d["sheet"].set((f"양식: {form}" if form else f"{self.v_paper.get()} {'가로' if self.v_land.get() else '세로'} · 한 쪽 {self.v_per.get()}장")
+                       + f"\n대상: {who}")
         ls = self.v_long.get()
         d["resize"].set(f"긴 변 {ls}px" if ls else "크기 그대로")
         d["resize"].set(d["resize"].get() + f" · {self.v_fmt.get()} · 대상: {who}")
@@ -1305,10 +1308,12 @@ class App(fileui.FileUI, tk.Tk):
         self._sub(body, "한 쪽에 넣을 사진 수")
         self._choices(body, self.v_per, SHEET_PER, width=5, cols=6, labels=[f"{n}장" for n in SHEET_PER])
         self._sub(body, "용지")
-        self._choices(body, self.v_land, (False, True), width=9, labels=["A4 세로", "A4 가로"])
-        self._sub(body, "설명 줄")
-        tk.Checkbutton(body, text="촬영일 넣기", variable=self.v_sdate, bg="white", activebackground="white",
-                       font=("Malgun Gothic", 9)).pack(anchor="w")
+        self._choices(body, self.v_paper, ("A4", "A3"), width=9, cols=2)
+        self._choices(body, self.v_land, (False, True), width=9, labels=["세로", "가로"])
+        names = [f.name for f in formsheet.all_forms()]
+        if names:
+            self._sub(body, "양식 (양식을 고르면 위 설정 대신 양식대로 PDF를 만듭니다)")
+            self._choices(body, self.v_form, ["", *names], width=22, cols=1, labels=["기본 (양식 없음)", *names])
         place()
 
     def pop_resize(self, btn):
@@ -2015,10 +2020,11 @@ class App(fileui.FileUI, tk.Tk):
         mark = getattr(self, "_marking", None)
         if mark and mark.d.winfo_exists() and not mark.close():  # 표시하던 사진이 있으면 저장할지 먼저 묻는다
             return
-        self.cfg.update(sheet_per=self.v_per.get(), sheet_land=bool(self.v_land.get()), sheet_date=bool(self.v_sdate.get()),
+        self.cfg.update(sheet_per=self.v_per.get(), sheet_land=bool(self.v_land.get()), sheet_paper=self.v_paper.get(),
                         project=self.v_project.get(), long=self.v_long.get(), fmt=self.v_fmt.get(),
                         quality=int(self.v_quality.get()), radius=self.v_radius.get(), group=self.v_group.get(),
-                        pattern=self.v_pattern.get(), sheet_fmt=self.v_sfmt.get(), site=self.v_site.get(), slide=self.v_slide.get(),
+                        pattern=self.v_pattern.get(), sheet_fmt=self.v_sfmt.get(), sheet_form=self.v_form.get(),
+                        site=self.v_site.get(), slide=self.v_slide.get(),
                         work=self.v_work.get(), sort=self.v_sort.get())
         self.cfg["recent_open"] = bool(self.tree.item(self._recent_node, "open"))
         save_settings(self.cfg)
@@ -2117,6 +2123,19 @@ def _selftest(out_file: str) -> None:
         got.unlink()
         res = P.resize_batch([i.path for i in infos], tmp / "작게", 640)
         lines.append(f"core=ok sites={len(sites)} organized={n} pages={pages} resized={len(res)} heic={P.HEIC}")
+        old_ad = os.environ.get("APPDATA")   # 시험 양식이 사람의 양식 목록에 섞이지 않게
+        os.environ["APPDATA"] = str(tmp / "appdata")
+        try:  # PDF 양식 읽기(pypdf)와 화면 그림(pdfium)이 설치 파일에 제대로 들어갔는지
+            fm = formsheet.import_form(tmp / "대지.pdf", "점검", 0)
+            fm.boxes = [formsheet.Box("photo", 15, 30, 180, 100, 1), formsheet.Box("caption", 15, 135, 180, 10, 1)]
+            fm.save()
+            fp = formsheet.make([P.SheetItem(i.path, "설명") for i in infos], tmp / "양식대지.pdf", fm, "점검")
+            lines.append(f"form=ok pages={fp} render={formsheet.render(fm, 300, 400).width > 100}")
+        finally:
+            if old_ad is None:
+                os.environ.pop("APPDATA", None)
+            else:
+                os.environ["APPDATA"] = old_ad
         clips = [V.Clip(i.path, "설명", 1.0, "2026.12.01") for i in infos]
         vs = V.VideoSpec(size="가로 720p", title="점검", end_text="끝", fmt="GIF")
         V.make_video(clips, vs, tmp / "a.gif")

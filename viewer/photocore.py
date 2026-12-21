@@ -346,7 +346,7 @@ def organize(sites: list[Site], dest: Path, by_site: bool = True, by_date: bool 
 # ------------------------------------------------------------------ 이름 일괄 바꾸기
 RENAME_TOKENS = "{현장} {날짜} {시각} {번호} {원래이름} {내용}"
 PATTERNS = ("{현장}_{날짜}_{번호}", "{날짜}_{현장}_{번호}", "{현장}_{번호}", "{날짜}_{시각}", "{원래이름}_{날짜}",
-            "{날짜}_{내용}_{번호}", "{현장}_{내용}_{번호}", "{내용}_{번호}")  # {내용} = 사진에 찍힌 것
+            "{날짜}_{내용}_{번호}", "{현장}_{내용}_{번호}", "{내용}_{번호}", "{내용}")  # {내용} = 사진에 찍힌 것
 
 
 def plan_rename(infos: list[PhotoInfo], pattern: str, site: str = "", start: int = 1,
@@ -378,14 +378,26 @@ def plan_rename(infos: list[PhotoInfo], pattern: str, site: str = "", start: int
                 while "__" in name:
                     name = name.replace("__", "_")
                 name = name.strip("_")
-        name = safe_name(names.get(p.path) or name)
-        cand, k = name, 2
-        while (cand + p.path.suffix.lower()).lower() in used:
-            cand = f"{name}_{k}"
+        out.append((p.path, p.path.with_name(safe_name(names.get(p.path) or name) + p.path.suffix.lower())))
+    # 같은 이름이 여러 장이면 첫 장부터 뒤에 (1), (2)… (띄어쓰기 없이). 한 장뿐이면 그대로.
+    many: dict[str, int] = {}
+    for a, b in out:
+        if a not in skip:
+            many[b.name.lower()] = many.get(b.name.lower(), 0) + 1
+    final: list[tuple[Path, Path]] = []
+    for a, b in out:
+        if a in skip:
+            final.append((a, b))
+            continue
+        cand, k = b.stem, 1
+        if many[b.name.lower()] > 1 or (cand + b.suffix).lower() in used:
+            cand = f"{b.stem}({k})"
+        while (cand + b.suffix).lower() in used:
             k += 1
-        used.add((cand + p.path.suffix.lower()).lower())
-        out.append((p.path, p.path.with_name(cand + p.path.suffix.lower())))
-    return out
+            cand = f"{b.stem}({k})"
+        used.add((cand + b.suffix).lower())
+        final.append((a, b.with_name(cand + b.suffix)))
+    return final
 
 
 class RenameError(OSError):
@@ -531,18 +543,19 @@ def fit_caption(text: str, avail: float, width: Callable[[str, float], float]) -
 
 def make_photo_sheet(items: list[SheetItem], out: Path, title: str = "사 진 대 지", project: str = "",
                      per_page: int = 2, landscape: bool = False, show_date: bool = True,
-                     max_px: int = 2000, progress: Progress = None, label: str = "공 사 명") -> int:
+                     max_px: int = 2000, progress: Progress = None, label: str = "공 사 명", paper: str = "A4") -> int:
     """사진대지 PDF 만들기. 만든 쪽 수를 돌려준다."""
     import io
 
-    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.pagesizes import A3, A4
     from reportlab.lib.pagesizes import landscape as _land
     from reportlab.lib.units import mm
     from reportlab.lib.utils import ImageReader
     from reportlab.pdfgen import canvas
 
     font = _pdf_font()
-    pw, ph = _land(A4) if landscape else A4
+    size = A3 if paper == "A3" else A4
+    pw, ph = _land(size) if landscape else size
     cols, rows = SHEET_LAYOUTS.get(per_page, (1, 2))
     if landscape and cols < rows:
         cols, rows = rows, cols

@@ -8,6 +8,8 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import ImageTk
 
 import bfclass as BF
+import formdlg
+import formsheet
 import photocore as P
 import photoname as N
 import photosheet
@@ -16,6 +18,7 @@ from readpanel import F8, F9, PhotoReader, PhotoReview
 
 PER = (1, 2, 3, 4, 6, 8)
 FORMATS = tuple(photosheet.FORMATS)  # PDF, 엑셀, 한글
+PAPERS = tuple(photosheet.PAPERS)    # A4, A3
 FORMAT_TIPS = {"PDF": "인쇄·제출용", "엑셀": "엑셀에서 설명을 고칠 수 있습니다", "한글": "한글에서 설명을 고칠 수 있습니다 (hwpx)"}
 PICKED = "#d5e4f7"
 
@@ -48,7 +51,7 @@ class SheetDialog(PhotoReader):
         self._last = 0
         self.v_part = tk.BooleanVar(value=bool(app.cfg.get("bf_part", True)))
         self._init_reader(app, bg, name)
-        d, body, foot = app._dialog(f"{self.noun} 만들기", 760, 800 if self.can_bf else 760)
+        d, body, foot = app._dialog(f"{self.noun} 만들기", 760, 836 if self.can_bf else 796)
         self._watch(d)
         self._build(body, foot)
         self.refresh()
@@ -61,15 +64,30 @@ class SheetDialog(PhotoReader):
         self.v_title = tk.StringVar(value=self.titles.get(self.wname) or old or w.title)
         app._field(body, "제목", self.v_title)
         app._field(body, w.project, app.v_project)
+        r = app._label_row(body, "양식")
+        self.form_box = ttk.Combobox(r, state="readonly", width=26, font=F9)
+        self.form_box.pack(side="left")
+        self.form_box.bind("<<ComboboxSelected>>", lambda e: self._form_picked())
+        ttk.Button(r, text="양식 넣기", command=self.add_form).pack(side="left", padx=(6, 0))
+        self.edit_form_btn = ttk.Button(r, text="칸 고치기", command=self.edit_form)
+        self.edit_form_btn.pack(side="left", padx=(4, 0))
+        self.del_form_btn = ttk.Button(r, text="지우기", command=self.del_form)
+        self.del_form_btn.pack(side="left", padx=(4, 0))
+        self.form_row = r = app._label_row(body, "")      # 양식을 고르면 아래 세 줄 대신 보인다
+        self.form_tip = tk.Label(r, bg=bg, fg="#1f5aa6", font=F9)
+        self.form_tip.pack(side="left")
         r = app._label_row(body, "저장 형식")
+        self.set_rows = [r]
         app._choices(r, app.v_sfmt, FORMATS, width=9, cols=3, bg=bg).pack(side="left")
         self.fmt_tip = tk.Label(r, bg=bg, fg="#888", font=F8)
         self.fmt_tip.pack(side="left", padx=8)
         r = app._label_row(body, "한 쪽 사진")
+        self.set_rows.append(r)
         app._choices(r, app.v_per, PER, width=5, cols=6, labels=[f"{n}장" for n in PER], bg=bg).pack(side="left")
         r = app._label_row(body, "용지")
-        app._choices(r, app.v_land, (False, True), width=9, cols=2, labels=["A4 세로", "A4 가로"], bg=bg).pack(side="left")
-        tk.Checkbutton(r, text="촬영일 넣기", variable=app.v_sdate, bg=bg, activebackground=bg, font=F9).pack(side="left", padx=12)
+        self.set_rows.append(r)
+        app._choices(r, app.v_paper, PAPERS, width=5, cols=2, bg=bg).pack(side="left")
+        app._choices(r, app.v_land, (False, True), width=5, cols=2, labels=["세로", "가로"], bg=bg).pack(side="left", padx=(12, 0))
 
         self.ai = tk.Frame(body, bg="#eaf1fa", padx=10, pady=8, highlightthickness=1, highlightbackground="#cfdcec")
         self.ai.pack(fill="x", pady=(6, 6))
@@ -111,6 +129,54 @@ class SheetDialog(PhotoReader):
         self.d.bind("<Destroy>", lambda e: e.widget is self.d and app.v_sfmt.trace_remove("write", tr), add="+")
         self._format_changed()
         self._show_ai()
+        self._load_forms()
+
+    # ---------------------------------------------------------------- 양식
+    BASIC = "기본 (양식 없음)"
+
+    def _load_forms(self, pick: str | None = None):
+        self.forms = {f.name: f for f in formsheet.all_forms()}
+        app = self.app
+        if pick is not None:
+            app.v_form.set(pick)
+        if app.v_form.get() not in self.forms:
+            app.v_form.set("")
+        self.form_box.configure(values=[self.BASIC, *self.forms])
+        self.form_box.set(app.v_form.get() or self.BASIC)
+        self._form_changed()
+
+    @property
+    def form(self) -> formsheet.Form | None:
+        return self.forms.get(self.app.v_form.get())
+
+    def _form_picked(self):
+        v = self.form_box.get()
+        self.app.v_form.set("" if v == self.BASIC else v)
+        self._form_changed()
+
+    def _form_changed(self):
+        f = self.form
+        for r in (self.form_row, *self.set_rows):
+            r.pack_forget()
+        for r in ([self.form_row] if f else self.set_rows):
+            r.pack(fill="x", pady=3, before=self.ai)
+        for b in (self.edit_form_btn, self.del_form_btn):
+            b.configure(state="normal" if f else "disabled")
+        self.form_tip.configure(text=f"양식대로 만듭니다:  {f.paper()} · 한 쪽에 사진 {f.per_page}장 · PDF" if f else "")
+        self._format_changed()
+
+    def add_form(self):
+        formdlg.import_form(self.app, self.d, self.title, self.app.v_paper.get(), lambda f: self._load_forms(f.name))
+
+    def edit_form(self):
+        if self.form:
+            formdlg.FormEditor(self.app, self.form, self.d, self.title, lambda f: self._load_forms(f.name))
+
+    def del_form(self):
+        f = self.form
+        if f and messagebox.askyesno(self.title, f"[{f.name}] 양식을 지울까요?\n(양식으로 만든 사진대지 파일은 그대로 남습니다)", parent=self.d):
+            formsheet.delete(f)
+            self._load_forms("")
 
     def _add_row(self, inner, k: int, row: Row):
         f = row.frame = tk.Frame(inner, bg="white")
@@ -140,12 +206,11 @@ class SheetDialog(PhotoReader):
         cb.bind("<MouseWheel>", lambda e: self.cv.yview_scroll(int(-e.delta / 120), "units") or "break")
         cb.bind("<<ComboboxSelected>>", lambda e: self._box_picked(row))
         row.text.trace_add("write", lambda *_a: row.mark.winfo_exists() and self._mark(row))
-        ttk.Entry(f, textvariable=row.date, width=11, font=F9).pack(side="left", padx=2)
 
     def _format_changed(self):
-        fmt = self.app.v_sfmt.get()
+        fmt = "PDF" if getattr(self, "forms", None) and self.form else self.app.v_sfmt.get()
         self.make_btn.configure(text=f"{fmt} 만들기" if fmt == "PDF" else f"{fmt} 파일 만들기")
-        self.fmt_tip.configure(text=FORMAT_TIPS[fmt])
+        self.fmt_tip.configure(text="양식은 PDF로 만듭니다" if fmt != self.app.v_sfmt.get() else FORMAT_TIPS[fmt])
 
     def _show_ai(self):
         super()._show_ai()
@@ -293,7 +358,11 @@ class SheetDialog(PhotoReader):
         if weak and not messagebox.askyesno(self.title, f"? 표시가 있는 {weak}장은 설명이 맞지 않을 수 있습니다.\n[한 장씩 확인하기]로 볼 수 있습니다.\n\n그대로 만들까요?", parent=d):
             return
         items = [P.SheetItem(r.path, r.text.get().strip(), r.date.get().strip()) for r in self.rows]
-        noun, proj, fmt = self.noun, app.v_project.get().strip(), app.v_sfmt.get()
+        form = self.form
+        if form and not form.per_page:
+            messagebox.showinfo(self.title, f"[{form.name}] 양식에 사진 칸이 없습니다.\n[칸 고치기]에서 사진 칸을 그어 주세요.", parent=d)
+            return
+        noun, proj, fmt = self.noun, app.v_project.get().strip(), "PDF" if form else app.v_sfmt.get()
         name = f"{noun.replace(' ', '')}_{proj or (app.folder.name if app.folder else '')}".rstrip("_")
         ext = photosheet.FORMATS[fmt]
         out = filedialog.asksaveasfilename(parent=d, title=f"{noun} 저장", defaultextension=ext, initialdir=str(app.folder or Path.home()),
@@ -303,7 +372,7 @@ class SheetDialog(PhotoReader):
         if not out.lower().endswith(ext):  # 고른 형식과 파일 이름이 어긋나지 않게
             out += ext
         title = self.titles[self.wname] = self.v_title.get()
-        per, land, sd, label = app.v_per.get(), app.v_land.get(), app.v_sdate.get(), works.spaced(self.work.project)
+        per, land, paper, label = app.v_per.get(), app.v_land.get(), app.v_paper.get(), works.spaced(self.work.project)
 
         def done(pages):  # 그만두거나 실패하면 쓰던 설명이 남도록 이 창은 다 만든 뒤에 닫는다
             if d.winfo_exists():
@@ -311,8 +380,11 @@ class SheetDialog(PhotoReader):
             app._msg(f"{noun} {pages}쪽을 만들었습니다: {out}")
             if messagebox.askyesno(self.title, f"{noun} {pages}쪽을 만들었습니다.\n\n{out}\n\n지금 열어 볼까요?", parent=app):
                 app._open_file(out)
-        self.making = app._run_window(lambda prog: photosheet.make(items, Path(out), title, proj, per, land, sd, prog, label), done,
-                                      f"{noun} {fmt} 파일 만들기", len(items), d)
+        if form:
+            work = lambda prog: formsheet.make(items, Path(out), form, proj, prog)
+        else:
+            work = lambda prog: photosheet.make(items, Path(out), title, proj, per, land, False, prog, label, paper)
+        self.making = app._run_window(work, done, f"{noun} {fmt} 파일 만들기", len(items), d)
 
 
 class CaptionReview(PhotoReview):

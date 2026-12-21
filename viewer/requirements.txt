@@ -3,3 +3,5 @@ pillow-heif>=0.16
 reportlab>=4.0
 numpy>=2.0
 onnxruntime>=1.20
+pypdf>=4.0
+pypdfium2>=4.30
