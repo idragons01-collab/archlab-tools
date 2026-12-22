@@ -22,7 +22,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 180
     defaults:
       run:
         working-directory: stamp_android
@@ -85,6 +85,8 @@ jobs:
           printf '#!/bin/bash\nexec "%s" --sdk_root="%s" "$@"\n' "$sdkm" "$ANDROID_HOME" | sudo tee "$ANDROID_HOME/tools/bin/sdkmanager" > /dev/null
           sudo chmod +x "$ANDROID_HOME/tools/bin/sdkmanager"
           "$ANDROID_HOME/tools/bin/sdkmanager" --version
+          test -f "$ANDROID_HOME/platforms/android-36/android.jar"
+          test -x "$ANDROID_HOME/build-tools/36.0.0/aidl"
           sed -i "s|^android.ndk = 28c|android.ndk = 28c\nandroid.sdk_path = $ANDROID_HOME\nandroid.skip_update = True|" buildozer.spec
           grep -n "^android\.\(sdk_path\|skip_update\|ndk\|build_tools\)" buildozer.spec
 
@@ -106,6 +108,14 @@ jobs:
             echo "P4A_RELEASE_KEYSTORE=$RUNNER_TEMP/upload.keystore" >> "$GITHUB_ENV"
           fi
 
+      # 시험용 APK 를 먼저 만든다 (Play 용이 실패해도 APK 는 남도록)
+      # 'yes |' 는 쓰지 않는다: 빌드가 끝나면 yes 가 끊겨 성공해도 실패로 잡힌다 (라이선스는 spec 에서 자동 동의)
+      - name: 휴대폰 시험용 APK 만들기
+        run: |
+          set -o pipefail
+          buildozer -v android debug < /dev/null 2>&1 | tee "$RUNNER_TEMP/build.log"
+          ls -l bin
+
       - name: Play 업로드용 AAB 만들기
         env:
           P4A_RELEASE_KEYSTORE_PASSWD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -113,12 +123,8 @@ jobs:
           P4A_RELEASE_KEYALIAS_PASSWD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -o pipefail
-          yes | buildozer -v android release 2>&1 | tee "$RUNNER_TEMP/build.log"
-
-      - name: 휴대폰 시험용 APK 만들기
-        run: |
-          set -o pipefail
-          yes | buildozer android debug 2>&1 | tee -a "$RUNNER_TEMP/build.log"
+          buildozer -v android release < /dev/null 2>&1 | tee -a "$RUNNER_TEMP/build.log"
+          ls -l bin
 
       - name: 실패 원인 보여 주기
         if: failure()
