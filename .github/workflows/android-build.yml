@@ -96,10 +96,24 @@ jobs:
           P4A_RELEASE_KEYSTORE_PASSWD: ${{ secrets.KEYSTORE_PASSWORD }}
           P4A_RELEASE_KEYALIAS: ${{ secrets.KEY_ALIAS }}
           P4A_RELEASE_KEYALIAS_PASSWD: ${{ secrets.KEY_PASSWORD }}
-        run: yes | buildozer -v android release
+        run: |
+          set -o pipefail
+          yes | buildozer -v android release 2>&1 | tee "$RUNNER_TEMP/build.log"
 
       - name: 휴대폰 시험용 APK 만들기
-        run: yes | buildozer android debug
+        run: |
+          set -o pipefail
+          yes | buildozer android debug 2>&1 | tee -a "$RUNNER_TEMP/build.log"
+
+      - name: 실패 원인 보여 주기
+        if: failure()
+        run: |
+          f="$RUNNER_TEMP/build.log"
+          [ -f "$f" ] || exit 0
+          echo "===== 오류로 보이는 줄 ====="
+          grep -n -E "Command failed|Error|error:|Traceback|FAILED|No such file|not found" "$f" | grep -v "^[0-9]*:#     " | tail -n 40 || true
+          echo "===== 끝부분 (환경 변수 목록 뺌) ====="
+          grep -v "^#     " "$f" | tail -n 120
 
       - name: 16KB 정렬 확인 (64비트 라이브러리)
         run: |
