@@ -65,10 +65,10 @@ jobs:
           yes | "$sdkm" --licenses > /dev/null || true
           "$sdkm" --install "platforms;android-36" "build-tools;36.0.0" "platform-tools" > /dev/null
           ls "$ANDROID_HOME/build-tools"
-          # buildozer 는 옛 자리(tools/bin/sdkmanager)를 찾으므로 그 자리에도 복사해 둔다
-          sudo mkdir -p "$ANDROID_HOME/tools"
-          sudo cp -rn "$ANDROID_HOME/cmdline-tools/latest/." "$ANDROID_HOME/tools/"
-          sudo chown -R "$(id -u):$(id -g)" "$ANDROID_HOME/tools"
+          # buildozer 는 옛 자리(tools/bin/sdkmanager)를 찾으므로 그 자리에 연결 파일을 둔다
+          sudo mkdir -p "$ANDROID_HOME/tools/bin"
+          printf '#!/bin/bash\nexec "%s" --sdk_root="%s" "$@"\n' "$sdkm" "$ANDROID_HOME" | sudo tee "$ANDROID_HOME/tools/bin/sdkmanager" > /dev/null
+          sudo chmod +x "$ANDROID_HOME/tools/bin/sdkmanager"
           "$ANDROID_HOME/tools/bin/sdkmanager" --version
           sed -i "s|^android.ndk = 28c|android.ndk = 28c\nandroid.sdk_path = $ANDROID_HOME\nandroid.skip_update = True|" buildozer.spec
           grep -n "^android\.\(sdk_path\|skip_update\|ndk\|build_tools\)" buildozer.spec
