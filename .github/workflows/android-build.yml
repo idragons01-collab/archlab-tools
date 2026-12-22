@@ -53,7 +53,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y git zip unzip python3-pip autoconf libtool pkg-config zlib1g-dev \
-            libncurses5-dev libncursesw5-dev libtinfo6 cmake libffi-dev libssl-dev automake autopoint gettext
+            libncurses5-dev libncursesw5-dev libtinfo6 cmake libffi-dev libssl-dev automake autopoint gettext \
+            libltdl-dev m4 build-essential ccache
           pip install git+https://github.com/kivy/buildozer legacy-cgi setuptools cython==0.29.34
 
       - name: reportlab(PDF)을 앱 폴더에 넣기 (순수 파이썬)
@@ -75,7 +76,10 @@ jobs:
           sdkm="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$sdkm" --licenses > /dev/null || true
           "$sdkm" --install "platforms;android-36" "build-tools;36.0.0" "platform-tools" > /dev/null
+          # buildozer·p4a 는 가장 높은 build-tools 폴더를 고르므로 시험판(rc) 폴더는 지운다
+          sudo rm -rf "$ANDROID_HOME"/build-tools/*rc* "$ANDROID_HOME"/build-tools/*-rc*
           ls "$ANDROID_HOME/build-tools"
+          "$sdkm" --list 2>/dev/null | grep -m3 "build-tools" || true
           # buildozer 는 옛 자리(tools/bin/sdkmanager)를 찾으므로 그 자리에 연결 파일을 둔다
           sudo mkdir -p "$ANDROID_HOME/tools/bin"
           printf '#!/bin/bash\nexec "%s" --sdk_root="%s" "$@"\n' "$sdkm" "$ANDROID_HOME" | sudo tee "$ANDROID_HOME/tools/bin/sdkmanager" > /dev/null
