@@ -6,7 +6,8 @@ package.name = bstamp
 package.domain = io.github.idragons01collab
 
 source.dir = .
-source.include_exts = py,ttf,txt,png
+# afm·pfb 는 함께 묶는 reportlab 의 기본 글꼴 자료
+source.include_exts = py,ttf,txt,png,afm,pfb
 source.exclude_dirs = tests,store,_workflow,tools,bin,.buildozer,__pycache__
 source.exclude_patterns = README*,*.md,buildozer.spec
 
@@ -14,7 +15,8 @@ source.exclude_patterns = README*,*.md,buildozer.spec
 version.regex = __version__ = ['"](.*)['"]
 version.filename = %(source.dir)s/main.py
 
-requirements = python3,kivy,pillow,pyjnius,android,reportlab
+# reportlab(PDF)은 순수 파이썬이라 GitHub 빌드 때 앱 폴더에 직접 넣는다 (p4a 의 옛 reportlab 설치법은 주소가 막혀 실패함)
+requirements = python3,kivy,pillow,pyjnius,android
 
 icon.filename = %(source.dir)s/assets/icon.png
 presplash.filename = %(source.dir)s/assets/presplash.png
