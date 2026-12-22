@@ -59,6 +59,15 @@ jobs:
           sed -i "s/^android.numeric_version = .*/android.numeric_version = $code/" buildozer.spec
           echo "버전 $ver → 업로드 번호 $code"
 
+      - name: 안드로이드 SDK 준비 (GitHub 컴퓨터에 깔린 것 사용, 최신 시험판 자동 설치 끄기)
+        run: |
+          sdkm="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkm" --licenses > /dev/null || true
+          "$sdkm" --install "platforms;android-36" "build-tools;36.0.0" "platform-tools" > /dev/null
+          ls "$ANDROID_HOME/build-tools"
+          sed -i "s|^android.ndk = 28c|android.ndk = 28c\nandroid.sdk_path = $ANDROID_HOME\nandroid.skip_update = True|" buildozer.spec
+          grep -n "^android\.\(sdk_path\|skip_update\|ndk\|build_tools\)" buildozer.spec
+
       - uses: actions/cache@v4
         with:
           path: |
