@@ -112,6 +112,10 @@ jobs:
           [ -f "$f" ] || exit 0
           echo "===== 오류로 보이는 줄 ====="
           grep -n -E "Command failed|Error|error:|Traceback|FAILED|No such file|not found" "$f" | grep -v "^[0-9]*:#     " | tail -n 40 || true
+          echo "===== 내려받은 주소 (마지막 15개) ====="
+          grep -n -E "Downloading|download|https?://" "$f" | grep -v "^[0-9]*:#     " | tail -n 15 || true
+          n=$(grep -n -m1 "Traceback" "$f" | cut -d: -f1)
+          if [ -n "$n" ]; then echo "===== 첫 Traceback 앞뒤 ====="; sed -n "$((n > 30 ? n - 30 : 1)),$((n + 3))p" "$f"; fi
           echo "===== 끝부분 (환경 변수 목록 뺌) ====="
           grep -v "^#     " "$f" | tail -n 120
 
