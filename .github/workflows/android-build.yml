@@ -14,6 +14,11 @@ on:
 permissions:
   contents: read
 
+# 새로 올리면 앞에서 돌던 빌드는 멈춘다
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -50,6 +55,12 @@ jobs:
           sudo apt-get install -y git zip unzip python3-pip autoconf libtool pkg-config zlib1g-dev \
             libncurses5-dev libncursesw5-dev libtinfo6 cmake libffi-dev libssl-dev automake autopoint gettext
           pip install git+https://github.com/kivy/buildozer legacy-cgi setuptools cython==0.29.34
+
+      - name: reportlab(PDF)을 앱 폴더에 넣기 (순수 파이썬)
+        run: |
+          pip install --no-deps --target . "reportlab==5.1.0"
+          rm -rf reportlab-*.dist-info
+          python -c "import reportlab, sys; print('reportlab', reportlab.Version, reportlab.__file__)"
 
       - name: Play 업로드 번호 맞추기 (1.2.3 → 10203)
         run: |
