@@ -27,6 +27,8 @@ fullscreen = 0
 android.api = 36
 # 안드로이드 10 이상 (사진·다운로드 폴더에 권한 없이 저장)
 android.minapi = 29
+# 빌드 도구는 안정판으로 고정 (최신 시험판 rc 를 고르면 설치가 실패함)
+android.build_tools_version = 36.0.0
 android.ndk = 28c
 android.ndk_api = 29
 android.archs = arm64-v8a, armeabi-v7a
