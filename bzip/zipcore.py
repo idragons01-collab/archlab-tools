@@ -321,7 +321,7 @@ def open_archive(path: str | Path, password: str | None = None, job: Job | None 
         raise ZipError(f"파일을 찾을 수 없습니다.\n{path}")
     kind = sniff(path)
     if kind in ("ALZ", "EGG"):
-        a = _list_alz(path, job) if kind == "ALZ" else _list_egg(path, job)
+        a = _list_alz(path, job)
     else:
         a = _list_seven(path, path, password, zip_codepage(path) if kind == "ZIP" else None, job)
         if _TARS.search(path.name) and len(a.entries) <= 1 and temp:
@@ -381,35 +381,24 @@ def _list_seven(src: Path, shown: Path, password: str | None, cp: int | None, jo
     return a
 
 
-_ALZ_LINE = re.compile(r"^([A_])([D_])([R_])([H_])([S_]) +(\d+) +(\d+) (\S+) +(\d{4}-\d\d-\d\d \d\d:\d\d):\d\d  (.+?)(\*?)$")
-_EGG_LINE = re.compile(r"^([D ])([* ]) +(\d+)  (\S+) +(?:(\d{4}-\d\d-\d\d \d\d:\d\d):\d\d| {19})  (.+)$")
+_LIST_LINE = re.compile(
+    r"^[A_]([D_])[R_][H_][S_] +(\d+) +(\d+) (\S+) +(?:(\d{4}-\d\d-\d\d \d\d:\d\d):\d\d| {19})  (.+?)(\*?)$")
 
 
 def _list_alz(path: Path, job: Job | None) -> Archive:
-    code, out, err = _run([tool("unalz"), "-l", str(path)], job, "목록 읽는 중")
+    """ALZ·EGG 목록 (unalz·unegg 0.3 은 같은 모양으로 찍는다)."""
+    kind = sniff(path)
+    code, out, err = _run([tool("un" + kind.lower()), "-l", str(path)], job, "목록 읽는 중")
     if code:
         raise ZipError(_explain(out + err))
-    a = Archive(path, "ALZ", "alz")
+    a = Archive(path, kind, kind.lower())
     for ln in out.splitlines():
-        m = _ALZ_LINE.match(ln)
+        m = _LIST_LINE.match(ln)
         if m:
-            raw = m[10]
-            a.entries.append(Entry(nfc(raw.replace("\\", "/")).strip("/"), raw, m[2] == "D", int(m[6]), int(m[7]), m[9],
-                                   bool(m[11])))
-    a.split = path.with_suffix(".a00").exists()
-    return a
-
-
-def _list_egg(path: Path, job: Job | None) -> Archive:
-    code, out, err = _run([tool("unegg"), "-l", str(path)], job, "목록 읽는 중")
-    if code:
-        raise ZipError(_explain(out + err))
-    a = Archive(path, "EGG", "egg", split="[split archive]" in err)
-    for ln in out.splitlines():
-        m = _EGG_LINE.match(ln)
-        if m:
-            a.entries.append(Entry(nfc(m[6]).strip("/"), m[6], m[1] == "D" or m[6].endswith("/"), int(m[3]), None,
-                                   m[5] or "", m[2] == "*"))
+            raw = m[6]
+            a.entries.append(Entry(nfc(raw.replace("\\", "/")).strip("/"), raw, m[1] == "D" or raw.endswith("/"),
+                                   int(m[2]), int(m[3]), m[5] or "", bool(m[7])))
+    a.split = "split archive" in out + err or path.with_suffix(".a00").exists()
     return a
 
 
@@ -551,10 +540,9 @@ def _unpack(a: Archive, stage: Path, picked: list[Entry] | None, job: Job) -> li
         return bad
 
     # ALZ·EGG: 진행률은 풀린 크기로 안다
-    exe, pw_opt = (tool("unalz"), "-P") if a.engine == "alz" else (tool("unegg"), "--pwd")
-    args = [exe, "-d", str(stage)]
+    args = [tool("un" + a.engine), "-d", str(stage)]
     if a.password:
-        args += [pw_opt, a.password]
+        args.append("--password=" + a.password)
     names = [e.raw for e in picked if not e.is_dir] if picked is not None else []
     if picked is not None and not names:
         for e in picked:
@@ -571,7 +559,7 @@ def _unpack(a: Archive, stage: Path, picked: list[Entry] | None, job: Job) -> li
         return seen["v"]
     code, out, err = _run([*args, "--", str(a.path), *names], job, "푸는 중", watch)
     text = out + err
-    if "invalid password" in text or "password not set" in text or "password was not set" in text:
+    if "invalid password" in text or "password not set" in text or "password was not set" in text or "password required" in text:
         raise NeedPassword(wrong=bool(a.password))
     if picked is not None and not names:
         keep = {e.name for e in picked}

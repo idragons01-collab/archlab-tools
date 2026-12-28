@@ -41,9 +41,9 @@ jobs:
           Copy-Item dl\7z\License.txt engine\7-Zip-License.txt
           Copy-Item bzip\THIRD_PARTY.txt engine\
           $env:RUSTFLAGS = "-C target-feature=+crt-static"
-          cargo install unalz --version 0.2.1 --locked --root dl\rust
+          cargo install unalz --version 0.3.0 --locked --root dl\rust
           if ($LASTEXITCODE) { throw "unalz" }
-          cargo install unegg --version 0.1.0 --locked --root dl\rust
+          cargo install unegg --version 0.3.0 --locked --root dl\rust
           if ($LASTEXITCODE) { throw "unegg" }
           Copy-Item dl\rust\bin\unalz.exe, dl\rust\bin\unegg.exe engine\
           "BZIP_TOOLS=$((Resolve-Path engine).Path)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
@@ -70,7 +70,7 @@ jobs:
           if (-not $p.WaitForExit(120000)) { $p.Kill(); if (Test-Path $out) { Get-Content $out -Encoding utf8 }; throw "selftest timed out" }
           $r = Get-Content $out -Encoding utf8 -Raw
           Write-Host $r
-          if ($r -notmatch "core=ok files=\[4, 4, 4, 4\] tools=True old=10,4,1,4") { throw "core selftest failed: $r" }
+          if ($r -notmatch "core=ok files=\[4, 4, 4, 4\] tools=True old=10,4,1,4,5,4") { throw "core selftest failed: $r" }
           if ($r -notmatch "ui=ok open=True rows=3 found=1 pack=True extract=True drag=True dnd=True left=1") { throw "ui selftest failed: $r" }
 
       - name: 설치 프로그램 만들기 (Inno Setup)

@@ -5,7 +5,7 @@ B급zip이 함께 쓰는 공개 프로그램
    원본 소스: https://github.com/ip7z/7zip/releases/tag/26.06
    고치지 않고 그대로 넣었습니다.
 
-2. unalz 0.2.1, unegg 0.1.0 - https://github.com/alkegi/unalz , https://github.com/alkegi/unegg
+2. unalz 0.3.0, unegg 0.3.0 - https://github.com/alkegi/unalz , https://github.com/alkegi/unegg
    ALZ, EGG 압축을 푸는 도구. 아래 MIT 라이선스.
 
 MIT License

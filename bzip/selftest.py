@@ -47,7 +47,8 @@ def core(tmp: Path) -> str:
         data = Path(os.environ["BZIP_SAMPLES"])
     if data.is_dir():
         old = ",".join(str(Z.extract(Z.open_archive(data / n), tmp / n).files)
-                       for n in ("normal.alz", "split_store.alz", "azo.egg", "split_store.vol1.egg"))
+                       for n in ("normal.alz", "split_store.alz", "azo.egg", "split_store.vol1.egg", "solid.egg",
+                                 "rar5.rar"))
     return f"core=ok files={got} tools={all(tools.values())} old={old}"
 
 

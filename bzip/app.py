@@ -35,7 +35,7 @@ except ImportError:
     _Tk = tk.Tk
 
 APP_NAME = "B급zip"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.1"
 FONT_UI = ("Malgun Gothic", 10)
 # 색은 B급뷰와 같다
 BG, ACCENT, ORANGE, LINE = "#f4f5f7", "#1f5aa6", "#ff7a2f", "#c9ccd3"

@@ -236,11 +236,7 @@ def test_alz_egg(t):
             a.password = "wrong"
             assert raises(Z.NeedPassword, lambda: Z.extract(a, t / name)).wrong
             assert not (t / name).exists()
-            continue
-        if name == "solid.egg":  # 지금 쓰는 unegg 0.1.0 이 잘못 푸는 형식: 틀린 파일을 남기지 않고 못 푼다고 해야 한다
-            raises(Z.ZipError, lambda: Z.extract(a, t / name))
-            assert not (t / name).exists()
-            continue
+            a.password = "test1234"  # 견본을 만든 곳에서 밝힌 시험용 암호
         r = Z.extract(a, t / name)
         assert r.files == len(a.files), name
         for e in a.files:
@@ -256,6 +252,22 @@ def test_alz_egg(t):
     assert Z.open_archive(DATA / "split_store.a00").path.name == "split_store.alz"
     assert Z.open_archive(DATA / "split_store.vol2.egg").path.name == "split_store.vol1.egg"
     clean(t)
+
+
+def test_rar(t):
+    """견본은 libarchive 시험 자료(BSD). RAR4, RAR5, 나눠진 RAR5."""
+    a = Z.open_archive(DATA / "rar4.rar")
+    assert a.kind == "RAR" and not a.can_edit and "表だよ/ファイル" in [e.name for e in a.files]
+    r = Z.extract(a, t / "4")
+    assert r.files + r.links == 4 and not [p for p in (t / "4").rglob("*") if p.is_symlink()]  # 하나는 링크라 뺀다
+    a = Z.open_archive(DATA / "rar5.rar")
+    assert Z.extract(a, t / "5").files == 4 and (t / "5" / "test1.bin").stat().st_size == 4096
+    a = Z.open_archive(DATA / "split5.part03.rar")
+    assert a.path.name == "split5.part01.rar" and a.split and Z.stem(a.path) == "split5"
+    Z.extract(a, t / "s")
+    assert (t / "s" / a.files[0].name).stat().st_size == a.files[0].size and Z.test(a) == []
+    r = Z.convert(Z.open_archive(DATA / "rar4.rar"), t / "바꿈.zip")
+    assert len(Z.open_archive(r.paths[0]).files) >= 3
 
 
 def test_stop(t):
