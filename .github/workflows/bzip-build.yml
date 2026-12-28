@@ -1,0 +1,121 @@
+name: B급zip 윈도우 빌드
+
+on:
+  push:
+    paths:
+      - "bzip/**"
+      - ".github/workflows/bzip-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: utf-8
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 패키지 설치
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r bzip/requirements.txt pyinstaller
+
+      - name: 압축 도구 준비 (7-Zip, unalz, unegg)
+        run: |
+          New-Item -ItemType Directory -Force engine, dl | Out-Null
+          Invoke-WebRequest "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.exe" -OutFile dl\7z.exe
+          if ((Get-FileHash dl\7z.exe -Algorithm SHA256).Hash -ne "9B697F65ECC2D9B0152F5EE96D72DDE522A7827690349D9307935DACF40F42EC") { throw "7-Zip 파일이 다릅니다" }
+          & "$env:ProgramFiles\7-Zip\7z.exe" x dl\7z.exe -odl\7z 7z.exe 7z.dll License.txt -y | Out-Null
+          Copy-Item dl\7z\7z.exe, dl\7z\7z.dll engine\
+          Copy-Item dl\7z\License.txt engine\7-Zip-License.txt
+          Copy-Item bzip\THIRD_PARTY.txt engine\
+          $env:RUSTFLAGS = "-C target-feature=+crt-static"
+          cargo install unalz --version 0.2.1 --locked --root dl\rust
+          if ($LASTEXITCODE) { throw "unalz" }
+          cargo install unegg --version 0.1.0 --locked --root dl\rust
+          if ($LASTEXITCODE) { throw "unegg" }
+          Copy-Item dl\rust\bin\unalz.exe, dl\rust\bin\unegg.exe engine\
+          "BZIP_TOOLS=$((Resolve-Path engine).Path)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Get-ChildItem engine
+
+      - name: 핵심 기능 테스트
+        run: python bzip/tests/test_zipcore.py
+
+      - name: 오른쪽 클릭 여러 파일 모으기 테스트
+        run: python bzip/tests/test_launch.py
+
+      - name: 실행 파일 만들기 (PyInstaller)
+        run: |
+          pyinstaller --noconfirm --windowed --name "B급zip" `
+            --icon bzip/app.ico --add-data "bzip/app.ico;." --add-data "bzip/assets;assets" --add-data "engine;engine" `
+            --collect-all tkinterdnd2 --hidden-import app --hidden-import selftest --paths bzip bzip/launch.py
+
+      - name: 실행 파일 자체 점검
+        run: |
+          $env:BZIP_TOOLS = ""
+          $env:BZIP_SAMPLES = (Resolve-Path bzip\tests\data).Path
+          $out = "$env:RUNNER_TEMP\selftest.txt"
+          $p = Start-Process -FilePath "dist\B급zip\B급zip.exe" -ArgumentList "--selftest", "`"$out`"" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); if (Test-Path $out) { Get-Content $out -Encoding utf8 }; throw "selftest timed out" }
+          $r = Get-Content $out -Encoding utf8 -Raw
+          Write-Host $r
+          if ($r -notmatch "core=ok files=\[4, 4, 4, 4\] tools=True old=10,4,1,4") { throw "core selftest failed: $r" }
+          if ($r -notmatch "ui=ok open=True rows=3 found=1 pack=True extract=True drag=True dnd=True left=1") { throw "ui selftest failed: $r" }
+
+      - name: 설치 프로그램 만들기 (Inno Setup)
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          $ver = (Select-String -Path bzip/app.py -Pattern 'APP_VERSION = "(.+)"').Matches[0].Groups[1].Value
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" bzip\installer\setup.iss
+          if ($LASTEXITCODE) { throw "ISCC" }
+          Get-ChildItem dist-installer
+
+      - name: 설치해 보고 등록 확인
+        run: |
+          $setup = Get-ChildItem dist-installer\*.exe | Select-Object -First 1
+          $p = Start-Process $setup.FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/TASKS=menu" -PassThru
+          if (-not $p.WaitForExit(180000)) { throw "install timed out" }
+          Get-Process "B급zip" -ErrorAction SilentlyContinue | Stop-Process -Force
+          $cmd = (Get-Item -LiteralPath "HKCU:\Software\Classes\SystemFileAssociations\.zip\shell\BgzipSmart\command").GetValue("")
+          $all = (Get-Item -LiteralPath "HKCU:\Software\Classes\*\shell\BgzipPack\command").GetValue("")
+          Write-Host $cmd; Write-Host $all
+          $exe = $cmd.Split('"')[1]
+          if (-not (Test-Path -LiteralPath $exe) -or $all -notmatch "--compress") { throw "등록이 잘못됨" }
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\SendTo\B급zip으로 압축하기.lnk")) { throw "보내기 메뉴 없음" }
+          # 오른쪽 클릭 > 알아서 풀기를 실제로 돌려 본다
+          $t = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\오른쪽 클릭"
+          Copy-Item bzip\tests\data\normal.alz "$t\납품 도면.alz"
+          $p = Start-Process -FilePath $exe -ArgumentList "--smart", "`"$t\납품 도면.alz`"" -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "smart timed out" }
+          if (-not (Test-Path "$t\납품 도면\한글파일.txt")) { throw "알아서 풀기가 안 됨" }
+          Write-Host "smart ok"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bzip-windows
+          path: dist-installer/*
+
+      - name: 릴리스에 설치 파일 올리기
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ver = (Select-String -Path bzip/app.py -Pattern 'APP_VERSION = "(.+)"').Matches[0].Groups[1].Value
+          $tag = "zip-v$ver"
+          $files = @(Get-ChildItem dist-installer | ForEach-Object { $_.FullName })
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @files --clobber
+          } else {
+            gh release create $tag @files --target $env:GITHUB_SHA --title "B급zip $ver" --notes-file bzip/RELEASE_NOTES.md
+          }

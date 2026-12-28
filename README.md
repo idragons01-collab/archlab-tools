@@ -13,3 +13,12 @@
 - 각 기관 바로가기 링크, 완료 체크, 메모, 직접 항목 추가
 - 건축주용·협력업체용·문자용·공문 이전 안내문 자동 작성, 복사, 메일 열기
 - 입력 내용은 브라우저(localStorage)에만 저장
+
+## bzip · B급zip
+
+압축 풀기와 압축하기 윈도우 프로그램. 받는 곳은 [릴리스](https://github.com/idragons01-collab/archlab-tools/releases)의 `B-zip-Setup-x.y.z.exe`.
+
+- `zipcore.py` 핵심 기능(화면과 분리), `app.py` 화면, `launch.py` 시작점과 오른쪽 클릭 모으기, `selftest.py` 빌드 점검
+- 시험: `BZIP_TOOLS=<7z, unalz, unegg 가 있는 폴더> python bzip/tests/test_zipcore.py`
+- `bzip/**`를 올리면 GitHub Actions가 설치 파일을 만들어 `zip-v<버전>` 릴리스에 넣는다
+- 함께 쓰는 공개 프로그램은 `bzip/THIRD_PARTY.txt`
