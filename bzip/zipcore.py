@@ -198,7 +198,7 @@ def _run(args: list[str], job: Job | None = None, text: str = "", watch: Callabl
         job.hold(None)
     if job.stopped:
         raise Cancelled
-    return proc.returncode, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
+    return proc.returncode, *(b.decode("utf-8", "replace").replace("\r\n", "\n") for b in (out, err))
 
 
 def _seven(*args: str) -> list[str]:
@@ -358,7 +358,7 @@ def _list_seven(src: Path, shown: Path, password: str | None, cp: int | None, jo
     code, out, err = _run([*args, "--", str(src)], job, "목록 읽는 중")
     if "encrypted archive" in out + err or "Wrong password" in out + err:
         raise NeedPassword(wrong=bool(password))
-    head, _sep, body = out.replace("\r\n", "\n").partition("\n----------\n")
+    head, _sep, body = out.partition("\n----------\n")
     types = re.findall(r"^Type = (.+)$", head, re.M)
     if not types or (code > 1 and not body.strip()):
         raise ZipError(_explain(out + err))
