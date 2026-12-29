@@ -30,7 +30,7 @@ import updater
 import winpos
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.9.1"
+APP_VERSION = "1.9.2"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -375,11 +375,11 @@ class App(_BaseTk):
         bar = tk.Frame(self, bg=self._bg, padx=8, pady=2)
         bar.pack(fill="x")
 
-        def put(name, label, cmd, color="gray", padx=(3, 3)):
-            f, b = self._icon_cell(bar, name, label, cmd, color, kind="square", label_top=True)
+        def put(name, label, cmd, color="black", padx=(3, 3)):  # 맨 윗줄: 얇은 선 아이콘, 검정
+            f, b = self._icon_cell(bar, name, label, cmd, "black", kind="square", label_top=True)
             f.pack(side="left", padx=padx)
             return b
-        put("open_file", "파일", self.open_files, "orange")
+        put("open_doc", "파일", self.open_files)
         put("open_folder", "폴더", self.open_folder, "orange")
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=4, pady=8)
         put("undo", "취소", self.undo)
@@ -427,14 +427,14 @@ class App(_BaseTk):
         self.find_ent.pack(side="left")
         self.find_ent.bind("<Return>", lambda e: self.find_step(-1 if e.state & 0x0001 else 1))
         self.find_ent.bind("<Escape>", lambda e: self.find_clear())
-        IconButton(sin, self.icons, "search", lambda: self.find_step(1), color="gray", bg=self._bg,
+        IconButton(sin, self.icons, "search", lambda: self.find_step(1), color="black", bg=self._bg,
                    kind="square").pack(side="left")
         self.find_lbl = tk.Label(sin, text="", bg=self._bg, fg="#666", font=("Malgun Gothic", 8))
         self.find_lbl.pack(side="left", padx=(2, 0))
         sin.update_idletasks()
         srow.configure(width=sin.winfo_reqwidth() + 70)
         f, self.upd_btn = self._icon_cell(bar, "update", "업데이트", lambda: self.check_update(manual=True),
-                                          kind="square", label_top=True)
+                                          "black", kind="square", label_top=True)
         f.pack(side="right")
         hint = "파일을 창에 끌어다 놓아도 열립니다" if HAS_DND else ""
         ttk.Label(bar, text=hint, foreground=INK).pack(side="right", padx=10)

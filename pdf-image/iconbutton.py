@@ -49,11 +49,14 @@ class IconSet:
 
     def get(self, name: str, variant: str, kind: str = "round") -> ImageTk.PhotoImage:
         """kind: round(둥근), small(작은 둥근), square(모서리 둥근 사각)"""
-        if self.solid and variant.startswith("black"):  # 꽉 찬 그림은 처음부터 진한 색
+        line = kind == "square" and lineicon.has(name)  # 맨 윗줄은 얇은 선 아이콘 (B급PDF 1.9.2에서 되돌림)
+        if self.solid and not line and variant.startswith("black"):  # 꽉 찬 그림은 처음부터 진한 색
             variant = "gray" + variant[5:]
         key = (kind, name, variant)
         if key not in self._cache:
-            if self.solid and name in self.names:
+            if line:
+                im = self._line(name, variant)
+            elif self.solid and name in self.names:
                 im = self._crop(self.sheets[kind], kind, name, variant)
             elif kind == "square" and lineicon.has(name):
                 im = self._line(name, variant)
