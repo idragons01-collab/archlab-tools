@@ -30,7 +30,7 @@ import updater
 import winpos
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.9.2"
+APP_VERSION = "1.9.3"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -248,6 +248,7 @@ def _merge_line_boxes(boxes):
 
 BG = "#f6f7f9"  # 화면 바탕 (예전보다 밝게)
 STAMP_BG, STAMP_LINE, STAMP_INK = "#fdecea", "#efb3ac", "#c8281e"  # 서명·도장 강조 (인주색)
+EDIT_ZOOM = 0.95  # 편집 줄 아이콘 크기 (사용자 요청: 95%)
 GAP = 16       # 편집 줄 묶음 사이 간격
 HEAD_H = 24     # 열린 파일·미리보기 머리줄 높이 (두 창 윗선 맞춤)
 
@@ -365,6 +366,8 @@ class App(_BaseTk):
             lab.pack()
         lab.bind("<ButtonPress-1>", b._press)  # 이름을 눌러도 단추와 같게
         lab.bind("<ButtonRelease-1>", lambda e, b=b: b._release(self._fake_inside(b)))
+        if kind == "small":
+            b._ib_zoom = EDIT_ZOOM  # 편집 줄 아이콘은 조금 작게
         if swatch:  # 현재 색은 아이콘 선 색으로 보여 준다
             b.set_tint(swatch)
         elif kind == "small":  # 편집 줄에서 색을 고르지 않는 단추는 검정
@@ -1346,12 +1349,12 @@ class App(_BaseTk):
             else:
                 self.action_buttons.append(b)
         # 서명·도장: B급stamp와 이어지는 중요한 단추 → 맨 끝에 따로, 인주색 바탕·큰 그림
-        sf = tk.Frame(bar, bg=STAMP_BG, highlightthickness=1, highlightbackground=STAMP_LINE, padx=8, pady=1)
+        sf = tk.Frame(bar, bg=STAMP_BG, padx=7, pady=0)  # 그림·글씨 줄은 옆 단추와 같은 높이
         sb = IconButton(sf, self.icons, "stamp", lambda: self.set_tool("stamp"), color="gray", bg=STAMP_BG,
                         kind="small", long_ms=LONG_PRESS_MS)
         sb.pack()
-        sb.set_tint(STAMP_INK, zoom=1.25)
-        sl = tk.Label(sf, text="서명·도장", bg=STAMP_BG, fg=STAMP_INK, font=("Malgun Gothic", 9, "bold"))
+        sb.set_tint(STAMP_INK, zoom=EDIT_ZOOM)
+        sl = tk.Label(sf, text="서명·도장", bg=STAMP_BG, fg=STAMP_INK, font=("Malgun Gothic", 8, "bold"))
         sl.pack()
         sl.bind("<ButtonPress-1>", sb._press)
         sl.bind("<ButtonRelease-1>", lambda e, b=sb: b._release(self._fake_inside(b)))
