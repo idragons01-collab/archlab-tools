@@ -30,7 +30,7 @@ import updater
 import winpos
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.9.3"
+APP_VERSION = "1.9.4"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -1330,7 +1330,7 @@ class App(_BaseTk):
                 continue
             cell(key, key, label, tip, lambda k=key: self.set_tool(k))
         # 서명·도장과 인쇄 사이: 편집한 PDF 저장
-        b = cell(None, "save", "저장", "편집한 PDF를 새 파일로 저장 (Ctrl+S)", self.save_edits, gap=True, color="orange")
+        b = cell(None, "save", "저장", "편집한 PDF를 새 파일로 저장 (Ctrl+S)", self.save_edits, gap="space", color="orange")
         self.action_buttons.append(b)
         self.edit_save_btn = b
         b = cell(None, "print", "인쇄", "인쇄 (편집한 내용 포함 여부를 고를 수 있습니다)", self.print_doc, color="orange")
@@ -1342,7 +1342,8 @@ class App(_BaseTk):
                                    long_press=long, long_runs=False)
             b.bind("<Enter>", lambda e, k=key: self._hover_hint(self._descs[k].get()), add="+")
             b.bind("<Leave>", lambda e: self._hover_hint(None), add="+")
-            cells.append((f, first or key in ("extract", "capture", "out")))
+            # 묶음 나누는 세로줄: 이미지 묶음 앞, 쪽 뽑기 앞 (사용자가 그은 자리)
+            cells.append((f, True if first or key == "extract" else False))
             first = False
             if key == "out":
                 self._out_btn = b
@@ -1364,18 +1365,26 @@ class App(_BaseTk):
         self.tool_btns["stamp"] = sb
         cells.append((sf, True))
 
+        # gap: True = 세로줄로 묶음을 나눈다, "space" = 줄 없이 띄우기만
+        seps = [ttk.Separator(bar, orient="vertical") if g is True else None for _f, g in cells]
+
         def reflow(_e=None):
             width = max(bar.winfo_width(), 200)
             x = y = 0
             f0 = cells[0][0]
             f0.update_idletasks()
             row_h = max(f.winfo_reqheight() for f, _ in cells) + 4
-            for f, gap in cells:
+            for (f, gap), sep in zip(cells, seps):
                 w = f.winfo_reqwidth() + (GAP if gap else 0)
                 if x + w > width and x > 0:
                     x, y = 0, y + row_h
                     gap = False
                 f.place(x=x + (GAP if gap else 0), y=y)
+                if sep is not None:
+                    if gap:
+                        sep.place(x=x + GAP // 2, y=y + 6, height=row_h - 14)
+                    else:
+                        sep.place_forget()
                 x += w
             bar.configure(height=y + row_h)
         bar.bind("<Configure>", reflow)
