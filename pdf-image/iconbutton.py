@@ -20,22 +20,27 @@ def _asset_dir() -> str:
 
 
 class IconSet:
-    def __init__(self, root: tk.Misc):
+    def __init__(self, root: tk.Misc, style: str | None = None):
+        """style="solid": B급PDF 1.9의 꽉 찬 그림 아이콘 (solid_*.png). 없으면 예전 그림 (B급stamp·B급뷰)."""
         d = _asset_dir()
-        with open(os.path.join(d, "index.json"), encoding="utf-8") as f:
+        self.solid = style == "solid" and os.path.exists(os.path.join(d, "solid.json"))
+        pre = "solid_" if self.solid else ""
+        with open(os.path.join(d, "solid.json" if self.solid else "index.json"), encoding="utf-8") as f:
             self.idx = json.load(f)
         try:
             want = root.winfo_fpixels("1i") / 96.0
         except Exception:
             want = 1.0
         self.scale = min(self.idx["scales"], key=lambda s: abs(s - want))
-        self.flat = Image.open(os.path.join(d, f"flat@{self.scale}.png")).convert("RGBA")
+        self.flat = Image.open(os.path.join(d, f"{pre}flat@{self.scale}.png")).convert("RGBA")
         # B급stamp 는 small·square 만 쓴다 (설치 파일 크기를 줄이려고 round 시트는 넣지 않음)
-        self.sheets = {k: Image.open(os.path.join(d, f"{k}@{self.scale}.png")).convert("RGBA")
-                       for k in ("round", "small", "square") if os.path.exists(os.path.join(d, f"{k}@{self.scale}.png"))}
+        self.sheets = {k: Image.open(os.path.join(d, f"{pre}{k}@{self.scale}.png")).convert("RGBA")
+                       for k in ("round", "small", "square") if os.path.exists(os.path.join(d, f"{pre}{k}@{self.scale}.png"))}
+        if self.solid:
+            self.sheets.setdefault("round", self.sheets["small"])
         self.cells = {"round": round(self.idx["cell"] * self.scale), "small": round(self.idx["small_cell"] * self.scale),
                       "square": round(self.idx["square_cell"] * self.scale)}
-        mp = os.path.join(d, f"small_mask@{self.scale}.png")
+        mp = os.path.join(d, f"{pre}small_mask@{self.scale}.png")
         self.mask = Image.open(mp).convert("RGBA") if os.path.exists(mp) else None
         self.names = self.idx["names"]
         self._cache: dict[tuple, ImageTk.PhotoImage] = {}
@@ -44,9 +49,13 @@ class IconSet:
 
     def get(self, name: str, variant: str, kind: str = "round") -> ImageTk.PhotoImage:
         """kind: round(둥근), small(작은 둥근), square(모서리 둥근 사각)"""
+        if self.solid and variant.startswith("black"):  # 꽉 찬 그림은 처음부터 진한 색
+            variant = "gray" + variant[5:]
         key = (kind, name, variant)
         if key not in self._cache:
-            if kind == "square" and lineicon.has(name):
+            if self.solid and name in self.names:
+                im = self._crop(self.sheets[kind], kind, name, variant)
+            elif kind == "square" and lineicon.has(name):
                 im = self._line(name, variant)
             elif name not in self.names and lineicon.has(name):
                 im = self._line_round(name, variant, kind)

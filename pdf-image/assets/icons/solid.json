@@ -1,0 +1,63 @@
+{
+ "names": [
+  "open_file",
+  "open_folder",
+  "prev",
+  "next",
+  "zoom_out",
+  "zoom_in",
+  "fit",
+  "update",
+  "select",
+  "text",
+  "retext",
+  "whiteout",
+  "highlight",
+  "underline",
+  "strike",
+  "pen",
+  "stamp",
+  "undo",
+  "redo",
+  "clear",
+  "save",
+  "print",
+  "select_all",
+  "select_none",
+  "odd_even",
+  "to_image",
+  "all_images",
+  "extract",
+  "split_each",
+  "split_n",
+  "merge",
+  "page_range",
+  "save_to",
+  "img_to_pdf",
+  "capture",
+  "rotate",
+  "blank"
+ ],
+ "variants": [
+  "gray",
+  "gray_hover",
+  "orange",
+  "orange_hover",
+  "active",
+  "disabled"
+ ],
+ "cell": 44,
+ "small_cell": 44,
+ "square_cell": 44,
+ "flat_cell": 24,
+ "flat_variants": [
+  "gray",
+  "orange"
+ ],
+ "scales": [
+  1,
+  1.25,
+  1.5,
+  2
+ ]
+}
