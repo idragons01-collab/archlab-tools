@@ -53,11 +53,44 @@ jobs:
           }
           $global:LASTEXITCODE = 0
 
+      - name: DWG 바꾸는 도구(LibreDWG) 준비 - 설치 파일에는 넣지 않고 처음 DWG를 열 때 받게 함
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force cad\pkg | Out-Null
+          gh release view view-cad 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release download view-cad -p libredwg-win64.zip -D cad --clobber
+          } else {
+            $rels = gh api "repos/LibreDWG/libredwg/releases?per_page=15" | ConvertFrom-Json
+            $asset = $null
+            foreach ($r in $rels) {
+              $asset = $r.assets | Where-Object { $_.name -match 'win64.*\.zip$' } | Select-Object -First 1
+              if ($asset) { Write-Host "LibreDWG $($r.tag_name): $($asset.name)"; break }
+            }
+            if (-not $asset) { throw "LibreDWG win64 zip not found" }
+            Invoke-WebRequest $asset.browser_download_url -OutFile cad\src.zip
+            Expand-Archive cad\src.zip cad\x -Force
+            $exe = Get-ChildItem cad\x -Recurse -Filter dwg2dxf.exe | Select-Object -First 1
+            Copy-Item $exe.FullName cad\pkg\
+            Get-ChildItem $exe.Directory.FullName -Filter *.dll | Copy-Item -Destination cad\pkg\
+            Get-ChildItem cad\x -Recurse -Include COPYING*,LICENSE* | Select-Object -First 1 | Copy-Item -Destination cad\pkg\COPYING.txt
+            Get-ChildItem cad\pkg
+            Compress-Archive -Path cad\pkg\* -DestinationPath cad\libredwg-win64.zip
+            gh release create view-cad cad\libredwg-win64.zip --target $env:GITHUB_SHA --title "B급뷰 DWG 변환 도구 (LibreDWG)" --notes "B급뷰에서 DWG 도면을 처음 열 때 한 번 자동으로 받는 변환 도구입니다. LibreDWG dwg2dxf (GPLv3, https://www.gnu.org/software/libredwg/)."
+          }
+          Expand-Archive cad\libredwg-win64.zip cad\tool -Force
+          "BVIEW_DWG2DXF=$((Resolve-Path cad\tool\dwg2dxf.exe).Path)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Invoke-WebRequest "https://raw.githubusercontent.com/LibreDWG/libredwg/master/test/test-data/example_2018.dwg" -OutFile cad\sample.dwg
+          "BVIEW_SAMPLE_DWG=$((Resolve-Path cad\sample.dwg).Path)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          (Get-Item cad\libredwg-win64.zip).Length
+          $global:LASTEXITCODE = 0
+
       - name: 실행 파일 만들기 (PyInstaller)
         run: |
           pyinstaller --noconfirm --windowed --name "B급뷰" `
             --icon viewer/app.ico --add-data "viewer/app.ico;." --add-data "viewer/assets;assets" `
-            --collect-submodules reportlab --collect-all pillow_heif --collect-all pypdfium2 --collect-all pypdfium2_raw `
+            --collect-submodules reportlab --collect-all pillow_heif --collect-all pypdfium2 --collect-all pypdfium2_raw --collect-all ezdxf `
             --exclude-module imageio_ffmpeg --paths viewer viewer/app.py
 
       - name: 실행 파일 자체 점검
@@ -75,6 +108,7 @@ jobs:
           if ($r -notmatch "video=ok gif=True mp4=True") { throw "video selftest failed: $r" }
           if ($r -notmatch "form=ok pages=5 render=True") { throw "form selftest failed: $r" }
           if ($r -notmatch "ai=ok subjects=\d+ bytes=\d+ cpu=True") { throw "ai selftest failed: $r" }
+          if ($r -notmatch "cad=ok dxf=True dwg=True thumb=True") { throw "cad selftest failed: $r" }
           if ($r -notmatch "ui=ok files=5 thumbs=5 shown=True") { throw "ui selftest failed: $r" }
 
       - name: 설치 프로그램 만들기 (Inno Setup)

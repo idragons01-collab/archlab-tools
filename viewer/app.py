@@ -17,6 +17,7 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageTk
 
 import appframe
+import cadcore
 import fileui
 import markdlg
 import photocore as P
@@ -33,9 +34,9 @@ import works
 from iconbutton import INK, IconButton, IconSet
 
 APP_NAME = "B급뷰"
-APP_VERSION = "1.7.7"
+APP_VERSION = "1.8.0"
 FONT_UI = ("Malgun Gothic", 10)
-BG = "#f4f5f7"
+BG = "#f6f7f9"   # B급PDF 1.9 와 같은 바탕
 VIEW_BG = "#e4e6ea"
 ACCENT = "#1f5aa6"
 ORANGE = "#ff7a2f"
@@ -49,6 +50,7 @@ SEG_LINE = "#cfd3d9"   # 단추 묶음 테두리
 BTN_LINE = "#c3c8cf"   # 보조 단추 테두리
 CARD_LINE = "#dde2e9"  # 흰 칸 테두리
 LONG_PRESS_MS = 500
+GAP = 16          # 기능 줄 묶음 사이 간격 (B급PDF 편집 줄과 같게)
 THUMB = 92
 CELL_W, CELL_H = 112, 124
 
@@ -159,7 +161,12 @@ class App(fileui.FileUI, tk.Tk):
         self._slide = None
         self._info_cache: dict[Path, P.PhotoInfo] = {}
         self._style()
-        self.icons = IconSet(self)
+        self.icons = IconSet(self, style="solid")  # 기능 줄은 꽉 찬 그림 (B급PDF 1.9)
+        P.CAD_STYLE = self.cfg.get("cad_style") if self.cfg.get("cad_style") in cadcore.STYLES else cadcore.DEFAULT_STYLE
+        self._cad_job = 0
+        self._img_lo = None   # 도면: 화면 맞춤용 작은 그림
+        self._cad_info: dict[Path, cadcore.CadInfo] = {}
+        self._cad_asked = False
         self._vars()
         self._build()
         self._keys()
@@ -212,39 +219,65 @@ class App(fileui.FileUI, tk.Tk):
             v.trace_add("write", lambda *a: self._refresh_descs())
 
     def _icon_cell(self, parent, name, label, command, color="black", long_press=None):
-        """맨 윗줄: 외곽 없는 아이콘 + 아래 이름 (B급PDF와 같은 모양)."""
+        """맨 윗줄: 이름이 위, 얇은 선 아이콘이 아래 (B급PDF 1.9 와 같은 모양)."""
         f = tk.Frame(parent, bg=BG)
+        lab = tk.Label(f, text=label, bg=BG, fg=INK, font=("Malgun Gothic", 8, "bold"))
+        lab.pack()
         b = IconButton(f, self.icons, name, command, color=color, bg=BG, kind="square",
                        long_press=long_press, long_ms=LONG_PRESS_MS, long_runs=False)
         b.pack()
-        tk.Label(f, text=label, bg=BG, fg=INK, font=("Malgun Gothic", 8, "bold")).pack()
-        f.pack(side="left", padx=2)
+        lab.bind("<ButtonPress-1>", b._press)
+        lab.bind("<ButtonRelease-1>", lambda e, b=b: b._release(self._fake_inside()))
+        f.pack(side="left", padx=3)
         return b
 
     def _vsep(self, parent):
         tk.Frame(parent, bg=LINE, width=1).pack(side="left", fill="y", padx=6, pady=8)
 
-    def _row(self, parent, key, icon, name, desc, cmd, color="gray", long=None):
-        """작은 둥근 아이콘 + 굵은 이름 + 작은 설명 (B급PDF 오른쪽 창과 같은 모양)."""
+    def _tool_cell(self, parent, key, icon, label, cmd, color="gray", long=None, desc=""):
+        """기능 줄: 꽉 찬 그림 + 아래 이름. 마우스를 올리면 설명이 사진 위 안내 줄에 나온다."""
         f = tk.Frame(parent, bg=BG)
-        f.pack(fill="x", pady=1)
         b = IconButton(f, self.icons, icon, cmd, color=color, bg=BG, kind="small",
                        long_press=long, long_ms=LONG_PRESS_MS, long_runs=False)
-        b.pack(side="left")
-        t = tk.Frame(f, bg=BG)
-        t.pack(side="left", fill="x", expand=True, padx=(6, 0))
-        n = tk.Label(t, text=name, bg=BG, fg="#222", font=("Malgun Gothic", 9, "bold"), anchor="w", cursor="hand2")
-        n.pack(fill="x")
-        v = tk.StringVar(value=desc)
-        self._descs[key] = v
-        d = tk.Label(t, textvariable=v, bg=BG, fg="#777", font=("Malgun Gothic", 8), anchor="w",
-                     justify="left", wraplength=210, cursor="hand2")
-        d.pack(fill="x")
-        for w in (n, d, t):  # 글씨를 눌러도 단추와 같게 (길게 누르기 포함)
-            w.bind("<ButtonPress-1>", b._press)
-            w.bind("<ButtonRelease-1>", lambda e, b=b: b._release(self._fake_inside()))
+        b.pack()
+        b._ib_zoom = 1.0
+        b.set_tint(INK)  # B급PDF 편집 줄처럼 모두 진한 먹색
+        lab = tk.Label(f, text=label, bg=BG, fg=INK, font=("Malgun Gothic", 8, "bold"))
+        lab.pack()
+        lab.bind("<ButtonPress-1>", b._press)
+        lab.bind("<ButtonRelease-1>", lambda e, b=b: b._release(self._fake_inside()))
+        if key not in self._descs:
+            self._descs[key] = tk.StringVar(value=desc)
+        v = self._descs[key]
+        for w in (b, lab):
+            w.bind("<Enter>", lambda e, k=key, v=v, long=long: self._hover_hint(
+                self._hint_text(k, v.get(), long is not None)), add="+")
+            w.bind("<Leave>", lambda e: self._hover_hint(None), add="+")
         self._btns[key] = b
-        return b
+        return f
+
+    def _hint_text(self, key, desc, has_long):
+        name = self.HINT_NAMES.get(key, "")
+        t = f"{name}: {desc}" if name and desc else (name or desc)
+        t = t.replace("\n", "  ·  ")
+        return t + ("   (길게 누르면 설정)" if has_long else "")
+
+    HINT_NAMES = {"organize": "현장별로 폴더 나누기", "rename": "이름 일괄 바꾸기", "rot_left": "왼쪽으로 돌려 저장",
+                  "rot_right": "오른쪽으로 돌려 저장", "crop": "자르기", "mark": "사진에 표시하기",
+                  "resize": "크기·형식 바꾸기", "sheet": "사진대지 만들기", "video": "동영상 만들기",
+                  "map": "찍은 위치 지도", "cad": "캐드 도면 열기 (DWG·DXF)", "work": "업종 고르기"}
+
+    def _hover_hint(self, text):
+        """단추에 마우스를 올리면 무엇을 하는지 사진 위 줄에 보여 준다 (떼면 사진 정보로)."""
+        if not hasattr(self, "tool_hint"):
+            return
+        if text:
+            self.lbl_info.pack_forget()
+            self.tool_hint.configure(text=text)
+            self.tool_hint.pack(side="left", fill="x", expand=True, padx=(14, 0))
+        else:
+            self.tool_hint.pack_forget()
+            self.lbl_info.pack(side="left", fill="x", expand=True, padx=(14, 0))
 
     @staticmethod
     def _fake_inside():
@@ -259,34 +292,28 @@ class App(fileui.FileUI, tk.Tk):
         # ---- 맨 윗줄 ----
         self.bar = bar = tk.Frame(self, bg=BG, padx=8, pady=2)
         bar.pack(fill="x")
-        self._icon_cell(bar, "open_folder", "폴더 열기", self.ask_folder)
-        self._icon_cell(bar, "open_file", "사진 열기", self.ask_file)
+        self._icon_cell(bar, "open_folder", "폴더", self.ask_folder)
+        self._icon_cell(bar, "open_file", "사진", self.ask_file)
         self._vsep(bar)
         self._icon_cell(bar, "prev", "이전", lambda: self.go(-1))
         self._icon_cell(bar, "next", "다음", lambda: self.go(1))
         self._vsep(bar)
         self._icon_cell(bar, "zoom_in", "확대", lambda: self.zoom_by(1.25))
         self._icon_cell(bar, "zoom_out", "축소", lambda: self.zoom_by(0.8))
-        self._icon_cell(bar, "fit", "화면 맞춤", self.zoom_fit)
+        self._icon_cell(bar, "fit", "맞춤", self.zoom_fit)
         self._icon_cell(bar, "actual", "원래 크기", lambda: self.zoom_set(1.0))
-        self._vsep(bar)
-        self._icon_cell(bar, "rot_left", "왼쪽 회전", lambda: self.rotate(False))
-        self._icon_cell(bar, "rot_right", "오른쪽 회전", lambda: self.rotate(True))
-        self._icon_cell(bar, "crop", "자르기", lambda: self.dlg_mark("crop"))
-        self._icon_cell(bar, "mark", "표시하기", self.dlg_mark)
         self._vsep(bar)
         self._icon_cell(bar, "fullscreen", "전체 화면", self.toggle_full)
         self._icon_cell(bar, "slideshow", "슬라이드쇼", self.slideshow, long_press=self.pop_slide)
-        self._icon_cell(bar, "video", "동영상", self.dlg_video)
         self._vsep(bar)
         self._icon_cell(bar, "trash", "휴지통", self.delete_current)
         f = tk.Frame(bar, bg=BG)
         f.pack(side="right")
+        tk.Label(f, text="업데이트", bg=BG, fg=INK, font=("Malgun Gothic", 8, "bold")).pack()
         self.upd_btn = IconButton(f, self.icons, "update", lambda: self.check_update(True), color="black", bg=BG,
                                   kind="square")
         self.upd_btn.pack()
-        tk.Label(f, text="업데이트", bg=BG, fg=INK, font=("Malgun Gothic", 8, "bold")).pack()
-        tip = tk.Label(bar, text="단추를 길게 누르면 설정 창이 열립니다", bg=BG, fg=INK, font=("Malgun Gothic", 8))
+        tip = tk.Label(bar, text="단추를 길게 누르면 설정 창이 열립니다", bg=BG, fg=SUB, font=("Malgun Gothic", 8))
         tip.pack(side="right", padx=10)
 
         def fit_tip(e):  # 창이 좁으면 잘린 글 대신 안내를 감춘다
@@ -295,20 +322,22 @@ class App(fileui.FileUI, tk.Tk):
             if show != bool(tip.winfo_manager()):
                 tip.pack(side="right", padx=10) if show else tip.pack_forget()
         bar.bind("<Configure>", fit_tip)
+        # ---- 둘째 줄: 사진 기능 (일하는 순서대로 묶음: 정리 | 고치기 | 만들기 | 위치·도면 | 업종) ----
+        self.edit_box = tk.Frame(self, bg=BG, padx=8)
+        self.edit_box.pack(fill="x")
+        self._build_edit_bar()
         self.bar_line = tk.Frame(self, bg=LINE, height=1)
         self.bar_line.pack(fill="x")
 
         self.status_box, self.status = appframe.make_status(self)
 
-        # ---- 몸통: 왼쪽 폴더 | 가운데 사진 | 오른쪽 기능 (회색 줄로 폭 조절) ----
+        # ---- 몸통: 왼쪽 폴더 | 가운데 사진 (회색 줄로 폭 조절). 오른쪽 기능 창은 둘째 줄로 옮김 (1.8.0) ----
         self.pw = pw = tk.PanedWindow(self, orient="horizontal", bg=LINE, sashwidth=4, bd=0, sashrelief="flat")
         pw.pack(fill="both", expand=True)
         self.left = self._build_left(pw)
         self.mid = self._build_mid(pw)
-        self.right = self._build_right(pw)
         pw.add(self.left, minsize=170, width=240)
         pw.add(self.mid, minsize=420, stretch="always")
-        pw.add(self.right, minsize=230, width=262)
         self._refresh_descs()
 
     # ---- 왼쪽: 폴더 나무 (윈도우 탐색기처럼) ----
@@ -712,6 +741,11 @@ class App(fileui.FileUI, tk.Tk):
         self.lbl_name.pack(side="left")
         self.lbl_zoom = tk.Label(tb, bg=BG, fg="#777", font=("Malgun Gothic", 9))
         self.lbl_zoom.pack(side="right")
+        # 사진 정보 (예전 오른쪽 창) — 단추에 마우스를 올리면 그 자리에 단추 설명이 나온다
+        self.lbl_info = tk.Label(tb, bg=BG, fg=SUB, font=("Malgun Gothic", 9), anchor="w", cursor="hand2")
+        self.lbl_info.pack(side="left", fill="x", expand=True, padx=(14, 0))
+        self.lbl_info.bind("<Button-1>", lambda e: self._info_click())
+        self.tool_hint = tk.Label(tb, bg=BG, fg=ACCENT, font=("Malgun Gothic", 9, "bold"), anchor="w")
         self.view = tk.Canvas(f, bg=VIEW_BG, highlightthickness=0, cursor="arrow")
         self.view.pack(fill="both", expand=True)
         self.view.bind("<Configure>", lambda e: self.render())
@@ -757,12 +791,6 @@ class App(fileui.FileUI, tk.Tk):
         self.strip.configure(xscrollincrement=20)
         return f
 
-    # ---- 오른쪽: 기능 ----
-    def _build_right(self, pw):
-        f = tk.Frame(pw, bg=BG, padx=10, pady=6)
-        self._fill_right(f)
-        return f
-
     @property
     def work(self) -> works.Work:
         return works.WORKS[self.v_work.get()]
@@ -771,52 +799,73 @@ class App(fileui.FileUI, tk.Tk):
         m = tk.Menu(self, tearoff=0)
         for w in works.WORKS:
             m.add_radiobutton(label=w, value=w, variable=self.v_work, command=self._work_changed)
-        m.tk_popup(self.work_btn.winfo_rootx(), self.work_btn.winfo_rooty() + self.work_btn.winfo_height())
+        btn = self._btns.get("work") or self
+        m.tk_popup(btn.winfo_rootx(), btn.winfo_rooty() + btn.winfo_height())
 
     def _work_changed(self):
         self.cfg["work"] = self.v_work.get()
-        for w in self.right.winfo_children():
-            w.destroy()
-        self._fill_right(self.right)
+        self._build_edit_bar()
         self._refresh_descs()
-        self._show_info(self.files[self.cur] if 0 <= self.cur < len(self.files) else None)
         self._msg(f"{self.v_work.get()}에 맞게 바꿨습니다. 기능 이름, 사진대지 제목, 자주 쓰는 말이 달라집니다.")
 
-    def _fill_right(self, f):
-        name, w = self.v_work.get(), self.work
-        hd = tk.Frame(f, bg=BG)
-        hd.pack(fill="x", pady=(0, 4))
-        ttk.Label(hd, text="사진 기능" if name == works.DEFAULT else f"{name} 기능", style="Head.TLabel").pack(side="left")
-        self.work_btn = tk.Label(hd, text="업종 ▾", bg=BG, fg="#222", font=("Malgun Gothic", 8, "bold"), cursor="hand2")
-        self.work_btn.pack(side="right")
-        self.work_btn.bind("<Button-1>", self._work_menu)
-        self._row(f, "organize", "organize", w.organize, "", self.dlg_organize, "orange", long=self.pop_organize)
-        self._row(f, "rename", "rename", "이름 일괄 바꾸기", "", self.dlg_rename, "orange", long=self.pop_rename)
-        self._row(f, "sheet", "sheet", f"{w.sheet} 만들기", "", self.dlg_sheet, "orange", long=self.pop_sheet)
-        tk.Frame(f, bg=LINE, height=1).pack(fill="x", pady=6)
-        if name != works.DEFAULT:
-            ttk.Label(f, text="일반 기능", style="Head.TLabel").pack(anchor="w", pady=(0, 4))
-        self._row(f, "mark", "mark", "사진에 표시하기", "화살표·글씨·모자이크, 자르기", self.dlg_mark, "orange")
-        self._row(f, "resize", "resize", "크기·형식 바꾸기", "", self.dlg_resize, long=self.pop_resize)
-        self._row(f, "video", "video", "동영상 만들기", "고른 사진으로 짧은 영상 (MP4·AVI·GIF)",
-                  self.dlg_video, "orange")
-        self._row(f, "map", "map", "찍은 위치 지도 보기", "사진의 GPS 위치를 카카오맵에서", self.open_map)
-        tk.Frame(f, bg=LINE, height=1).pack(fill="x", pady=6)
-        ttk.Label(f, text="사진 정보", style="Head.TLabel").pack(anchor="w", pady=(0, 2))
-        self.info_box = tk.Frame(f, bg=BG)
-        self.info_box.pack(fill="x")
-        self._info_vals = {}
-        for key, icon in (("파일", "open_file"), ("크기", "resize"), ("촬영", "calendar"), ("카메라", "info"),
-                          ("위치", "map")):
-            r = tk.Frame(self.info_box, bg=BG)
-            r.pack(fill="x", pady=1)
-            tk.Label(r, image=self.icons.flat_icon(icon, "gray"), bg=BG).pack(side="left", anchor="n")
-            tk.Label(r, text=key, bg=BG, fg="#555", font=("Malgun Gothic", 8, "bold"), width=5, anchor="w").pack(
-                side="left", anchor="n", pady=2)
-            v = tk.StringVar(value="-")
-            tk.Label(r, textvariable=v, bg=BG, fg="#333", font=("Malgun Gothic", 8), anchor="w", justify="left",
-                     wraplength=170).pack(side="left", fill="x", anchor="n", pady=2)
-            self._info_vals[key] = v
+    def _build_edit_bar(self):
+        """둘째 줄 기능 단추 (B급PDF 1.9 편집 줄과 같은 모양: 꽉 찬 그림 + 아래 이름, 세로줄 묶음).
+        창 폭이 좁으면 다음 줄로 넘어간다. 업종을 바꾸면 다시 만든다."""
+        for w in self.edit_box.winfo_children():
+            w.destroy()
+        self._btns = {}
+        w = self.work
+        bar = tk.Frame(self.edit_box, bg=BG, height=52)
+        bar.pack(fill="x", pady=(0, 3))
+        short = {"현장별 정리": "현장별 정리"}
+        cells: list[tuple[tk.Frame, bool]] = []
+
+        def cell(key, icon, label, cmd, color="gray", long=None, desc="", gap=False):
+            cells.append((self._tool_cell(bar, key, icon, label, cmd, color, long, desc), gap))
+
+        # ① 정리하기
+        cell("organize", "organize", short.get(w.organize, w.organize.replace(" 정리하기", " 정리")),
+             self.dlg_organize, "orange", self.pop_organize)
+        cell("rename", "rename", "이름 바꾸기", self.dlg_rename, "orange", self.pop_rename)
+        # ② 사진 고치기
+        cell("rot_left", "rot_left", "왼쪽 회전", lambda: self.rotate(False), desc="지금 사진을 왼쪽으로 돌려 파일에 저장", gap=True)
+        cell("rot_right", "rot_right", "오른쪽 회전", lambda: self.rotate(True), desc="지금 사진을 오른쪽으로 돌려 파일에 저장")
+        cell("crop", "crop", "자르기", lambda: self.dlg_mark("crop"), desc="필요한 부분만 남기기")
+        cell("mark", "mark", "표시하기", self.dlg_mark, desc="화살표·글씨·네모·모자이크")
+        cell("resize", "resize", "크기·형식", self.dlg_resize, long=self.pop_resize)
+        # ③ 만들기
+        cell("sheet", "sheet", w.sheet, self.dlg_sheet, "orange", self.pop_sheet, gap=True)
+        cell("video", "video", "동영상", self.dlg_video, "orange")
+        # ④ 위치·도면
+        cell("map", "map", "지도", self.open_map, desc="사진의 GPS 위치를 카카오맵에서", gap=True)
+        cell("cad", "cad", "도면", self.ask_cad, long=self.pop_cad)
+        # ⑤ 업종
+        cell("work", "work", f"{self.v_work.get()} ▾" if self.v_work.get() != works.DEFAULT else "업종 ▾",
+             self._work_menu, desc=f"지금: {self.v_work.get()} · 업종에 맞게 기능 이름·사진대지 제목이 바뀝니다", gap=True)
+
+        seps = [ttk.Separator(bar, orient="vertical") if g else None for _f, g in cells]
+
+        def reflow(_e=None):
+            if not bar.winfo_exists():
+                return
+            width = max(bar.winfo_width(), 200)
+            x = y = 0
+            row_h = max(f.winfo_reqheight() for f, _ in cells) + 2
+            for (f, gap), sep in zip(cells, seps):
+                wd = f.winfo_reqwidth() + 6 + (GAP if gap else 0)
+                if x + wd > width and x > 0:
+                    x, y, gap = 0, y + row_h, False
+                f.place(x=x + (GAP if gap else 0), y=y)
+                if sep is not None:
+                    if gap:
+                        sep.place(x=x + GAP // 2, y=y + 6, height=row_h - 12)
+                    else:
+                        sep.place_forget()
+                x += wd
+            if int(bar.cget("height")) != y + row_h:
+                bar.configure(height=y + row_h)
+        bar.bind("<Configure>", reflow)
+        self.after(30, reflow)
 
     def _refresh_descs(self):
         d = self._descs
@@ -873,8 +922,10 @@ class App(fileui.FileUI, tk.Tk):
 
     def ask_file(self):
         exts = " ".join(f"*{e}" for e in sorted(P.IMAGE_EXTS))
+        cad = " ".join(f"*{e}" for e in sorted(P.CAD_EXTS))
         f = filedialog.askopenfilename(title="사진 열기", initialdir=str(self.folder or Path.home()),
-                                       filetypes=[("사진", exts), ("모든 파일", "*.*")])
+                                       filetypes=[("사진·도면", f"{exts} {cad}"), ("사진", exts),
+                                                  ("캐드 도면 (DWG·DXF)", cad), ("모든 파일", "*.*")])
         if f:
             self.open_path(Path(f))
 
@@ -890,7 +941,7 @@ class App(fileui.FileUI, tk.Tk):
         self.folder = Path(folder)
         self.v_path.set(str(self.folder))
         self.cfg["folder"] = str(self.folder)
-        self.files = self._sorted(P.list_images(self.folder))
+        self.files = self._sorted(P.list_images(self.folder, cad=self.cfg.get("show_cad", True)))
         if self.files:
             self._recent_add(self.folder)
         self._tree_reveal(self.folder)
@@ -914,7 +965,8 @@ class App(fileui.FileUI, tk.Tk):
             self._show_info(None)
         self._update_count()
         self._start_thumbs()
-        self._msg(f"{self.folder}  ·  사진 {len(self.files)}장")
+        nc = sum(1 for f in self.files if P.is_cad(f))
+        self._msg(f"{self.folder}  ·  사진 {len(self.files) - nc}장" + (f" · 도면 {nc}개" if nc else ""))
 
     def _sorted(self, files):
         mode = self.v_sort.get()
@@ -944,11 +996,17 @@ class App(fileui.FileUI, tk.Tk):
         idx = max(0, min(idx, len(self.files) - 1))
         self.cur = idx
         f = self.files[idx]
-        try:
-            self.img = P.open_image(f)
-        except Exception as e:  # noqa: BLE001
+        self._cad_job += 1
+        self._img_lo = None
+        if P.is_cad(f):
             self.img = None
-            self._draw_empty(f"이 사진을 열 수 없습니다\n{e}")
+            self._show_cad(f)
+        else:
+            try:
+                self.img = P.open_image(f)
+            except Exception as e:  # noqa: BLE001
+                self.img = None
+                self._draw_empty(f"이 사진을 열 수 없습니다\n{e}")
         self.zoom = None
         self.pan = [0.0, 0.0]
         self.render()
@@ -984,18 +1042,25 @@ class App(fileui.FileUI, tk.Tk):
         x0 = (cw - dw) / 2 if dw <= cw else min(0, max(cw - dw, self.pan[0]))
         y0 = (ch - dh) / 2 if dh <= ch else min(0, max(ch - dh, self.pan[1]))
         self.pan = [x0, y0]
-        sx0, sy0 = max(0.0, -x0 / s), max(0.0, -y0 / s)
-        sx1, sy1 = min(iw, (cw - x0) / s), min(ih, (ch - y0) / s)
-        box = (int(sx0), int(sy0), int(min(iw, sx1 + 1)), int(min(ih, sy1 + 1)))
-        tw, th = max(1, round((box[2] - box[0]) * s)), max(1, round((box[3] - box[1]) * s))
-        crop = self.img.crop(box)
-        rs = Image.Resampling.LANCZOS if s < 1 else (Image.Resampling.NEAREST if s >= 3 else Image.Resampling.BILINEAR)
-        crop = crop.resize((tw, th), rs, reducing_gap=2.0 if s < 0.5 else None)
+        # 도면을 작게 볼 때는 작게 따로 그린 그림을 쓴다 (큰 그림을 줄이면 가는 선이 흐려짐)
+        src, sc = self.img, s
+        lo = self._img_lo
+        if lo is not None and s * iw <= lo.width * 1.1:
+            src, sc = lo, s * iw / lo.width
+        siw, sih = src.size
+        sx0, sy0 = max(0.0, -x0 / sc), max(0.0, -y0 / sc)
+        sx1, sy1 = min(siw, (cw - x0) / sc), min(sih, (ch - y0) / sc)
+        box = (int(sx0), int(sy0), int(min(siw, sx1 + 1)), int(min(sih, sy1 + 1)))
+        tw, th = max(1, round((box[2] - box[0]) * sc)), max(1, round((box[3] - box[1]) * sc))
+        crop = src.crop(box)
+        rs = Image.Resampling.LANCZOS if sc < 1 else (Image.Resampling.NEAREST if sc >= 3 else Image.Resampling.BILINEAR)
+        crop = crop.resize((tw, th), rs, reducing_gap=2.0 if sc < 0.5 else None)
         self._ph = ImageTk.PhotoImage(crop)
-        v.create_image(x0 + box[0] * s, y0 + box[1] * s, image=self._ph, anchor="nw")
+        v.create_image(x0 + box[0] * sc, y0 + box[1] * sc, image=self._ph, anchor="nw")
         v.configure(cursor="fleur" if dw > cw or dh > ch else "arrow")
-        self.lbl_zoom.configure(text=f"{iw}×{ih}  ·  {s * 100:.0f}%{' (화면 맞춤)' if not self.zoom else ''}")
         f = self.files[self.cur]
+        dims = "" if P.is_cad(f) else f"{iw}×{ih}  ·  "   # 도면은 그림 크기가 의미 없음
+        self.lbl_zoom.configure(text=f"{dims}{s * 100:.0f}%{' (화면 맞춤)' if not self.zoom else ''}")
         self.lbl_name.configure(text=f"{f.name}    ({self.cur + 1} / {len(self.files)})")
 
     def _draw_empty(self, text=None):
@@ -1003,7 +1068,7 @@ class App(fileui.FileUI, tk.Tk):
         v.delete("all")
         cw, ch = max(v.winfo_width(), 200), max(v.winfo_height(), 200)
         v.create_image(cw / 2, ch / 2 - 30, image=self.icons.get("open_folder", "orange", "small"))
-        v.create_text(cw / 2, ch / 2 + 18, text=text or "왼쪽에서 폴더를 고르거나 [폴더 열기]를 누르세요\n"
+        v.create_text(cw / 2, ch / 2 + 18, text=text or "왼쪽에서 폴더를 고르거나 [폴더]를 누르세요\n"
                       "사진 파일을 이 프로그램으로 열어도 됩니다", fill="#777", font=("Malgun Gothic", 10),
                       justify="center")
         self.lbl_name.configure(text="")
@@ -1153,14 +1218,16 @@ class App(fileui.FileUI, tk.Tk):
         self._thumb_job = threading.Thread(target=run, daemon=True)
         self._thumb_job.start()
 
-    def targets(self) -> list[Path]:
-        """고른 사진(고른 순서) — 없으면 폴더 전체."""
+    def targets(self, cad: bool = False) -> list[Path]:
+        """고른 사진(고른 순서) — 없으면 폴더 전체. 캐드 도면은 사진 기능에서 뺀다 (cad=True: 이름 바꾸기)."""
         if self.sel:
-            return [self.files[i] for i in self.sel if 0 <= i < len(self.files)]
-        return list(self.files)
+            t = [self.files[i] for i in self.sel if 0 <= i < len(self.files)]
+        else:
+            t = list(self.files)
+        return t if cad else [f for f in t if not P.is_cad(f)]
 
-    def _need_files(self) -> list[Path] | None:
-        t = self.targets()
+    def _need_files(self, cad: bool = False) -> list[Path] | None:
+        t = self.targets(cad)
         if not t:
             messagebox.showinfo(APP_NAME, "먼저 사진이 있는 폴더를 여세요.", parent=self)
             return None
@@ -1168,17 +1235,168 @@ class App(fileui.FileUI, tk.Tk):
 
     # ------------------------------------------------------------ 사진 정보
     def _show_info(self, f: Path | None):
-        v = self._info_vals
+        """사진 위 줄: 크기 · 촬영 · 카메라 · 위치 (도면은 종류·버전·레이어·크기)."""
+        self._info_gps = False
         if f is None:
-            for x in v.values():
-                x.set("-")
+            self.lbl_info.configure(text="")
             return
         i = self._info(f)
-        v["파일"].set(f"{f.name}\n{human_size(i.size)}")
-        v["크기"].set(f"{i.width} × {i.height} px" if i.width else "-")
-        v["촬영"].set(i.taken.strftime("%Y.%m.%d  %H:%M") if i.taken else "기록 없음 (파일 날짜 " + i.when.strftime("%Y.%m.%d") + ")")
-        v["카메라"].set(i.camera or "-")
-        v["위치"].set(f"{i.lat:.5f}, {i.lon:.5f}" if i.has_gps else "기록 없음")
+        if P.is_cad(f):
+            ci = self._cad_info.get(f)
+            parts = [f"도면 {f.suffix.upper().lstrip('.')}", human_size(i.size)]
+            if ci:
+                parts += [x for x in (ci.version, f"레이어 {ci.layers}개" if ci.layers else "",
+                                      f"범위 {ci.width:,.0f} × {ci.height:,.0f} {ci.units}".strip() if ci.width else "") if x]
+            self.lbl_info.configure(text="   ·   ".join(parts))
+            return
+        parts = [human_size(i.size)]
+        if i.width:
+            parts.append(f"{i.width}×{i.height}")
+        parts.append("촬영 " + i.taken.strftime("%Y.%m.%d %H:%M") if i.taken else "촬영일 없음")
+        if i.camera:
+            parts.append(i.camera)
+        if i.has_gps:
+            parts.append(f"📍 {i.lat:.5f}, {i.lon:.5f} (누르면 지도)")
+            self._info_gps = True
+        else:
+            parts.append("위치 없음")
+        self.lbl_info.configure(text="   ·   ".join(parts))
+
+    def _info_click(self):
+        if getattr(self, "_info_gps", False):
+            self.open_map()
+
+    # ------------------------------------------------------------ 캐드 도면 (DXF·DWG)
+    def ask_cad(self):
+        f = filedialog.askopenfilename(title="캐드 도면 열기", initialdir=str(self.folder or Path.home()),
+                                       filetypes=[("캐드 도면 (DWG·DXF)", "*.dwg *.dxf"), ("모든 파일", "*.*")])
+        if f:
+            if not self.cfg.get("show_cad", True):
+                self.cfg["show_cad"] = True
+            self.open_path(Path(f))
+
+    def pop_cad(self, btn):
+        pop, body, close, place = self._popup(btn, "캐드 도면 보기")
+        self._sub(body, "바탕·선 색")
+        v = tk.StringVar(value=P.CAD_STYLE)
+        self._choices(body, v, cadcore.STYLES, width=11, cols=3)
+        v.trace_add("write", lambda *a: self._cad_style(v.get()))
+        self._sub(body, "폴더에서")
+        sc = tk.BooleanVar(value=self.cfg.get("show_cad", True))
+        ttk.Checkbutton(body, text="사진과 함께 도면(DWG·DXF)도 보이기", variable=sc,
+                        command=lambda: self._cad_show(sc.get())).pack(anchor="w")
+        self._sub(body, "DWG 바꾸는 도구")
+        tool = ("ODA File Converter (깔려 있음)" if cadcore._oda_converter() else
+                "LibreDWG (받아 둠)" if cadcore.find_dwg2dxf() else
+                f"아직 없음 — 처음 DWG를 열 때 한 번 받습니다 (약 {cadcore.TOOL_SIZE_MB}MB)")
+        tk.Label(body, text=tool, bg="white", fg=INK2, font=("Malgun Gothic", 9)).pack(anchor="w")
+        tk.Label(body, text="DXF는 바로 그립니다. DWG는 파일 안 작은 그림을 먼저 보이고 전체를 그립니다.",
+                 bg="white", fg=SUB, font=("Malgun Gothic", 8)).pack(anchor="w", pady=(4, 0))
+        place()
+
+    def _cad_style(self, style):
+        if style not in cadcore.STYLES or style == P.CAD_STYLE:
+            return
+        P.CAD_STYLE = self.cfg["cad_style"] = style
+        save_settings(self.cfg)
+        for i, f in enumerate(self.files):
+            if P.is_cad(f):
+                self._thumbs.pop(i, None)
+        self._draw_strip()
+        self._start_thumbs()
+        if 0 <= self.cur < len(self.files) and P.is_cad(self.files[self.cur]):
+            self.show(self.cur)
+
+    def _cad_show(self, on: bool):
+        self.cfg["show_cad"] = on
+        save_settings(self.cfg)
+        if self.folder:
+            keep = self.files[self.cur] if 0 <= self.cur < len(self.files) else None
+            self.load_folder(self.folder, select=keep)
+
+    def _cad_note(self, text):
+        v = self.view
+        v.delete("note")
+        cw = max(v.winfo_width(), 200)
+        t = v.create_text(cw / 2, 26, text=text, fill="#333", font=("Malgun Gothic", 10, "bold"), tags="note")
+        x0, y0, x1, y1 = v.bbox(t)
+        v.tag_lower(v.create_rectangle(x0 - 12, y0 - 6, x1 + 12, y1 + 6, fill="#fff8e8", outline="#e9c46a",
+                                       tags="note"), t)
+
+    def _show_cad(self, f: Path):
+        """도면은 그리는 데 시간이 걸리므로 뒤에서 그린다. DWG 는 파일 안 작은 그림을 먼저 보여 준다."""
+        job = self._cad_job
+        dwg = f.suffix.lower() == ".dwg"
+        quick = cadcore.dwg_thumbnail(f) if dwg else None
+        self.img = quick
+        self.after_idle(self.render)
+        if quick is None:
+            self.after_idle(lambda: self._draw_empty("도면을 그리는 중입니다…"))
+        if dwg and not cadcore.has_dwg_tool():
+            self.after(50, lambda: self._cad_need_tool(f, job))
+            return
+        self.after(30, lambda: self._cad_note("전체 도면을 그리는 중… (처음 한 번만 걸립니다)") if job == self._cad_job and self.img else None)
+        style = P.CAD_STYLE
+
+        def run():
+            try:
+                lo = cadcore.render(f, style, long=1800)
+                self.q.put(("call", lambda: self._cad_done(f, job, lo, None, None, final=False)))
+                im = cadcore.render(f, style)
+                ci = cadcore.info(f)
+                self.q.put(("call", lambda: self._cad_done(f, job, im, ci, None, lo=lo)))
+            except Exception as e:  # noqa: BLE001
+                self.q.put(("call", lambda e=e: self._cad_done(f, job, None, None, e)))
+        threading.Thread(target=run, daemon=True).start()
+
+    def _cad_done(self, f, job, im, ci, err, final=True, lo=None):
+        if ci:
+            self._cad_info[f] = ci
+        if job != self._cad_job or not (0 <= self.cur < len(self.files)) or self.files[self.cur] != f:
+            return
+        if im is not None:
+            first = self.img is None or self._img_lo is None and not final
+            if self.img is not None and self.zoom:  # 그림 크기가 바뀌어도 보던 배율 그대로
+                self.zoom *= self.img.width / im.width
+            self.img = im
+            self._img_lo = lo if final else None
+            if first or not final:
+                self.zoom = None
+                self.pan = [0.0, 0.0]
+            self.render()
+            if not final:
+                self._cad_note("확대용 큰 그림을 그리는 중…")
+        elif self.img is not None:
+            self.render()
+            self._cad_note(f"전체 도면을 그리지 못해 파일 안 작은 그림을 보여 줍니다  ({str(err).splitlines()[0][:60]})")
+        else:
+            self._draw_empty(f"이 도면을 그릴 수 없습니다\n{err}")
+        self._show_info(f)
+
+    def _cad_need_tool(self, f, job):
+        if job != self._cad_job:
+            return
+        if self._cad_asked:
+            if self.img is not None:
+                self._cad_note("작은 미리보기입니다. 전체 도면은 DWG 바꾸는 도구를 받아야 보입니다 ([도면] 길게 누르기)")
+            else:
+                self._draw_empty("DWG 를 그리려면 바꾸는 도구가 필요합니다\n[도면] 단추를 누르면 받을 수 있습니다")
+            return
+        self._cad_asked = True
+        if not messagebox.askyesno(APP_NAME, "DWG 도면 전체를 보려면 무료 변환 도구(LibreDWG, 약 "
+                                   f"{cadcore.TOOL_SIZE_MB}MB)를 한 번 받아야 합니다.\n"
+                                   "받은 뒤에는 다시 받지 않습니다. 지금 받을까요?\n\n"
+                                   "(DXF 도면은 도구 없이 바로 보입니다)", parent=self):
+            self._cad_need_tool(f, job)
+            return
+
+        def got(_p):
+            self.configure(cursor="")
+            self._msg("DWG 바꾸는 도구를 받았습니다.")
+            if 0 <= self.cur < len(self.files) and self.files[self.cur] == f:
+                self.show(self.cur)
+        self._run_bg(lambda prog: cadcore.download_tool(lambda a, b: prog(f"{a / 1048576:.0f}MB", f"{b / 1048576:.0f}MB")),
+                     got, "DWG 바꾸는 도구 받는 중…")
 
     def open_map(self):
         if not (0 <= self.cur < len(self.files)):
@@ -1195,6 +1413,9 @@ class App(fileui.FileUI, tk.Tk):
         if not (0 <= self.cur < len(self.files)):
             return
         f = self.files[self.cur]
+        if P.is_cad(f):
+            self._msg("캐드 도면은 돌려 저장하지 않습니다 (보기 전용).")
+            return
         try:
             P.rotate_file(f, clockwise)
         except P.MultiPageError as e:
@@ -1247,10 +1468,9 @@ class App(fileui.FileUI, tk.Tk):
             self.exit_full()
             return
         self._full = True
-        for w in (self.bar, self.bar_line, self.status_box, self.title_bar, self.strip_box):
+        for w in (self.bar, self.edit_box, self.bar_line, self.status_box, self.title_bar, self.strip_box):
             w.pack_forget()
         self.pw.forget(self.left)
-        self.pw.forget(self.right)
         self.view.configure(bg="black")
         self.attributes("-fullscreen", True)
         self.after(50, self.render)
@@ -1266,13 +1486,13 @@ class App(fileui.FileUI, tk.Tk):
         self.view.configure(bg=VIEW_BG)
         self.pw.pack_forget()
         self.bar.pack(fill="x")
+        self.edit_box.pack(fill="x")
         self.bar_line.pack(fill="x")
         self.status_box.pack(fill="x", side="bottom")
         self.pw.pack(fill="both", expand=True)
         self.pw.forget(self.mid)
         self.pw.add(self.left, minsize=170, width=240)
         self.pw.add(self.mid, minsize=420, stretch="always")
-        self.pw.add(self.right, minsize=230, width=262)
         self.title_bar.pack(fill="x", before=self.view)
         self.strip_box.pack(fill="x", side="bottom")
         self.after(50, self.render)
@@ -1589,6 +1809,9 @@ class App(fileui.FileUI, tk.Tk):
             messagebox.showinfo(APP_NAME, "먼저 사진을 여세요.", parent=self)
             return None
         f = self.files[self.cur]
+        if P.is_cad(f):
+            messagebox.showinfo(APP_NAME, "캐드 도면은 보기만 됩니다. 표시하기·자르기는 사진에서 쓰세요.", parent=self)
+            return None
         try:
             self._marking = markdlg.MarkDialog(self, f, tool, BG, APP_NAME, self.work.marks)
             return self._marking
@@ -1713,7 +1936,7 @@ class App(fileui.FileUI, tk.Tk):
 
     # ------------------------------------------------------------ 2. 이름 일괄 바꾸기
     def dlg_rename(self):
-        files = self._need_files()
+        files = self._need_files(cad=True)
         if files:
             return renamedlg.RenameDialog(self, files, BG, APP_NAME)
 
@@ -2327,6 +2550,32 @@ def _selftest(out_file: str) -> None:
         import photoname
         names, raw = photoname.subjects()
         lines.append(f"ai=ok subjects={len(names)} bytes={len(raw)} cpu={'CPUExecutionProvider' in onnxruntime.get_available_providers()}")
+        # 캐드 도면: ezdxf 가 설치 파일에 들어갔는지, 한글 글자까지 그려지는지, DWG 바꾸는 도구가 도는지
+        import ezdxf
+        cad_dir = tmp / "도면"
+        cad_dir.mkdir()
+        doc = ezdxf.new("R2018")
+        msp = doc.modelspace()
+        msp.add_lwpolyline([(0, 0), (10000, 0), (10000, 7000), (0, 7000)], close=True)
+        msp.add_text("거실 평면도", height=500).set_placement((1000, 3000))
+        doc.saveas(cad_dir / "평면.dxf")
+        old_ad = os.environ.get("APPDATA")
+        os.environ["APPDATA"] = str(tmp / "appdata")
+        try:
+            im = cadcore.render(cad_dir / "평면.dxf", cadcore.DEFAULT_STYLE, long=1200)
+            dark = sum(im.convert("L").histogram()[:128])
+            cad = f"cad=ok dxf={im.width == 1200 and dark > 2000}"
+            dwg = os.environ.get("BVIEW_SAMPLE_DWG")
+            if dwg and Path(dwg).exists():
+                th = cadcore.dwg_thumbnail(Path(dwg))
+                im = cadcore.render(Path(dwg), cadcore.DEFAULT_STYLE, long=1200)
+                cad += f" dwg={im.width > 500} thumb={th is not None}"
+            lines.append(cad)
+        finally:
+            if old_ad is None:
+                os.environ.pop("APPDATA", None)
+            else:
+                os.environ["APPDATA"] = old_ad
         app = App(str(src))
         app.update()
         app.after(100, app.update)

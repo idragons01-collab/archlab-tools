@@ -560,7 +560,57 @@ def run() -> str:
     captions_fit()
     window_fits()
     folder_icons()
+    rename_rules_and_undo(tmp / "빠른이름")
+    cad_preview(tmp / "도면")
     return f"core=ok sites={len(sites)} sheet_pages={pages}"
+
+
+def rename_rules_and_undo(tmp: Path):
+    """이름 빠르게 고치기(찾아 바꾸기·앞뒤 붙이기·띄어쓰기)와 되돌리기."""
+    import os
+    tmp.mkdir(parents=True, exist_ok=True)
+    os.environ["APPDATA"] = str(tmp / "appdata")
+    assert P.apply_rules("현장 사진 01", {"find": "사진", "repl": "공정", "prefix": "A_", "suffix": "_끝",
+                                        "space": "_ 로"}) == "A_현장_공정_01_끝"
+    assert P.apply_rules("a b", {"space": "없애기"}) == "ab"
+    for n in ("x 1.jpg", "x 2.jpg"):
+        Image.new("RGB", (40, 30), "white").save(tmp / n)
+    infos = [P.read_info(tmp / n) for n in ("x 1.jpg", "x 2.jpg")]
+    plan = P.plan_rename(infos, "{원래이름}", sort_by_time=False, rules={"prefix": "[1층] ", "space": "_ 로"})
+    assert [b.name for _a, b in plan] == ["[1층]_x_1.jpg", "[1층]_x_2.jpg"], plan
+    assert P.plan_rename(infos, "{폴더}_{번호}", sort_by_time=False)[0][1].name == f"{tmp.name}_001.jpg"
+    P.apply_rename(plan)
+    P.save_undo(plan)
+    assert P.load_undo(tmp) and P.undo_rename() == 2
+    assert (tmp / "x 1.jpg").exists() and not (tmp / "[1층]_x_1.jpg").exists()
+    assert P.load_undo(tmp) is None
+
+
+def cad_preview(tmp: Path):
+    """캐드 도면: DXF 를 그림으로 그리고, 폴더 목록에 함께 보이고, 사진 기능에서는 빠진다."""
+    import os
+    import cadcore
+    tmp.mkdir(parents=True, exist_ok=True)
+    os.environ["APPDATA"] = str(tmp / "appdata")
+    try:
+        import ezdxf
+    except ImportError:
+        return
+    doc = ezdxf.new("R2018")
+    msp = doc.modelspace()
+    msp.add_lwpolyline([(0, 0), (10000, 0), (10000, 7000), (0, 7000)], close=True)
+    msp.add_text("거실", height=600).set_placement((1000, 3000))
+    doc.saveas(tmp / "평면.dxf")
+    Image.new("RGB", (40, 30), "white").save(tmp / "a.jpg")
+    assert [p.name for p in P.list_images(tmp)] == ["a.jpg"]
+    assert sorted(p.name for p in P.list_images(tmp, cad=True)) == ["a.jpg", "평면.dxf"]
+    im = cadcore.render(tmp / "평면.dxf", cadcore.DEFAULT_STYLE, long=800)
+    assert im.width == 800 and im.convert("L").getextrema()[0] < 60
+    assert list(cadcore.cache_dir().glob("*.png"))          # 다시 열 때는 저장한 그림
+    assert P.thumbnail(tmp / "평면.dxf", 92).width <= 92
+    ci = cadcore.info(tmp / "평면.dxf")
+    assert ci.kind == "DXF" and ci.width > 9000
+    assert cadcore.dwg_thumbnail(tmp / "평면.dxf") is None
 
 
 if __name__ == "__main__":

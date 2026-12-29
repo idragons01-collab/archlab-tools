@@ -20,22 +20,27 @@ def _asset_dir() -> str:
 
 
 class IconSet:
-    def __init__(self, root: tk.Misc):
+    def __init__(self, root: tk.Misc, style: str | None = None):
+        """style="solid": B급PDF 1.9의 꽉 찬 그림 아이콘 (solid_*.png). 없으면 예전 그림 (B급stamp·B급뷰)."""
         d = _asset_dir()
-        with open(os.path.join(d, "index.json"), encoding="utf-8") as f:
+        self.solid = style == "solid" and os.path.exists(os.path.join(d, "solid.json"))
+        pre = "solid_" if self.solid else ""
+        with open(os.path.join(d, "solid.json" if self.solid else "index.json"), encoding="utf-8") as f:
             self.idx = json.load(f)
         try:
             want = root.winfo_fpixels("1i") / 96.0
         except Exception:
             want = 1.0
         self.scale = min(self.idx["scales"], key=lambda s: abs(s - want))
-        self.flat = Image.open(os.path.join(d, f"flat@{self.scale}.png")).convert("RGBA")
+        self.flat = Image.open(os.path.join(d, f"{pre}flat@{self.scale}.png")).convert("RGBA")
         # B급stamp 는 small·square 만 쓴다 (설치 파일 크기를 줄이려고 round 시트는 넣지 않음)
-        self.sheets = {k: Image.open(os.path.join(d, f"{k}@{self.scale}.png")).convert("RGBA")
-                       for k in ("round", "small", "square") if os.path.exists(os.path.join(d, f"{k}@{self.scale}.png"))}
+        self.sheets = {k: Image.open(os.path.join(d, f"{pre}{k}@{self.scale}.png")).convert("RGBA")
+                       for k in ("round", "small", "square") if os.path.exists(os.path.join(d, f"{pre}{k}@{self.scale}.png"))}
+        if self.solid:
+            self.sheets.setdefault("round", self.sheets["small"])
         self.cells = {"round": round(self.idx["cell"] * self.scale), "small": round(self.idx["small_cell"] * self.scale),
                       "square": round(self.idx["square_cell"] * self.scale)}
-        mp = os.path.join(d, f"small_mask@{self.scale}.png")
+        mp = os.path.join(d, f"{pre}small_mask@{self.scale}.png")
         self.mask = Image.open(mp).convert("RGBA") if os.path.exists(mp) else None
         self.names = self.idx["names"]
         self._cache: dict[tuple, ImageTk.PhotoImage] = {}
@@ -44,9 +49,16 @@ class IconSet:
 
     def get(self, name: str, variant: str, kind: str = "round") -> ImageTk.PhotoImage:
         """kind: round(둥근), small(작은 둥근), square(모서리 둥근 사각)"""
+        line = kind == "square" and lineicon.has(name)  # 맨 윗줄은 얇은 선 아이콘 (B급PDF 1.9.2에서 되돌림)
+        if self.solid and not line and variant.startswith("black"):  # 꽉 찬 그림은 처음부터 진한 색
+            variant = "gray" + variant[5:]
         key = (kind, name, variant)
         if key not in self._cache:
-            if kind == "square" and lineicon.has(name):
+            if line:
+                im = self._line(name, variant)
+            elif self.solid and name in self.names:
+                im = self._crop(self.sheets[kind], kind, name, variant)
+            elif kind == "square" and lineicon.has(name):
                 im = self._line(name, variant)
             elif name not in self.names and lineicon.has(name):
                 im = self._line_round(name, variant, kind)
@@ -90,15 +102,18 @@ class IconSet:
         n = self.cells[kind]
         return sheet.crop((c * n, r * n, (c + 1) * n, (r + 1) * n))
 
-    def get_colored(self, name: str, variant: str, color: str, kind: str = "small") -> ImageTk.PhotoImage:
-        """아이콘 선을 color 로 칠한 작은 둥근 단추 (편집 도구의 현재 색 표시)."""
+    def get_colored(self, name: str, variant: str, color: str, kind: str = "small",
+                    zoom: float = 1.0) -> ImageTk.PhotoImage:
+        """아이콘 선을 color 로 칠한 작은 둥근 단추 (편집 도구의 현재 색 표시). zoom: 크게 (강조 단추)."""
         if self.mask is None or kind != "small" or "blank" not in self.names:
             return self.get(name, variant, kind)
-        key = (kind, name, variant, color)
+        key = (kind, name, variant, color, zoom)
         if key not in self._cache:
             base = self._crop(self.sheets[kind], kind, "blank", variant)
             a = self._crop(self.mask, kind, name, variant).getchannel("A")
             rgb = tuple(int(color.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
+            if self.solid:  # 가장자리 흐림을 줄여 또렷하게 (반투명 가장자리를 1픽셀 안쪽으로 모은다)
+                a = a.point(lambda v: max(0, min(255, (v - 128) * 17 // 10 + 128)) if v else 0)
             if variant == "disabled":
                 a = a.point(lambda v: v * 45 // 100)
             lay = Image.new("RGBA", base.size, rgb + (0,))
@@ -110,7 +125,10 @@ class IconSet:
                 shadow = Image.new("RGBA", base.size, (90, 90, 90, 0))
                 shadow.putalpha(edge)
                 base = Image.alpha_composite(base, shadow)
-            self._cache[key] = ImageTk.PhotoImage(Image.alpha_composite(base, lay))
+            im = Image.alpha_composite(base, lay)
+            if zoom != 1.0:
+                im = im.resize((round(im.width * zoom), round(im.height * zoom)), Image.LANCZOS)
+            self._cache[key] = ImageTk.PhotoImage(im)
         return self._cache[key]
 
     def flat_icon(self, name: str, color: str = "orange") -> ImageTk.PhotoImage:
@@ -162,13 +180,16 @@ class IconButton(tk.Label):
             setattr(self, f"_{k}", v)  # _hover, _down, _active
         v = self._variant()
         if self._ib_tint:
-            img = self._ib_icons.get_colored(self._ib_name, v, self._ib_tint, self._ib_kind)
+            img = self._ib_icons.get_colored(self._ib_name, v, self._ib_tint, self._ib_kind,
+                                             getattr(self, "_ib_zoom", 1.0))
         else:
             img = self._ib_icons.get(self._ib_name, v, self._ib_kind)
         super().configure(image=img)
 
-    def set_tint(self, color: str | None):
+    def set_tint(self, color: str | None, zoom: float | None = None):
         self._ib_tint = color
+        if zoom:
+            self._ib_zoom = zoom
         self._set()
 
     def _press(self, _e):

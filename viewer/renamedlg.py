@@ -36,6 +36,10 @@ class RenameDialog(PhotoReader):
             app.v_site.set(app.folder.name)
         self.v_mode = tk.StringVar(value="내용" if "{내용}" in app.v_pattern.get() else "형식")
         self.v_start, self.v_dig, self.v_time = tk.IntVar(value=1), tk.IntVar(value=3), tk.BooleanVar(value=True)
+        rc = app.cfg.get("rename_rules", {})
+        self.v_find, self.v_repl = tk.StringVar(value=rc.get("find", "")), tk.StringVar(value=rc.get("repl", ""))
+        self.v_pre, self.v_suf = tk.StringVar(value=rc.get("prefix", "")), tk.StringVar(value=rc.get("suffix", ""))
+        self.v_space = tk.StringVar(value=rc.get("space", "그대로") if rc.get("space") in P.SPACE_MODES else "그대로")
         r = tk.Frame(body, bg=bg)
         r.pack(fill="x", pady=(0, 10))
         app._choices(r, self.v_mode, ("형식", "내용"), width=14, cols=2, labels=["형식으로", "사진 내용으로"]).pack(side="left")
@@ -56,6 +60,16 @@ class RenameDialog(PhotoReader):
         self.pat_row = r = app._label_row(nc, "이름 형식")
         self.cb = ttk.Combobox(r, textvariable=app.v_pattern, font=F10)
         self.cb.pack(side="left", fill="x", expand=True)
+        save = tk.Label(r, text="형식 저장", bg="white", fg="#2F64AD", font=F9, cursor="hand2")
+        save.pack(side="left", padx=(8, 0))
+        save.bind("<Button-1>", lambda e: self._save_preset())
+        # 넣을 말 단추: 누르면 이름 형식 칸의 글자 놓는 자리에 들어간다 ({날짜}를 직접 칠 필요 없음)
+        self.chips = tk.Frame(nc, bg="white")
+        tk.Label(self.chips, text="", bg="white", width=12).pack(side="left")
+        for label, tok in P.TOKEN_CHIPS:
+            c = tk.Label(self.chips, text=f"+ {label}", bg="#eef3fa", fg="#2F64AD", font=F9, padx=6, pady=1, cursor="hand2")
+            c.pack(side="left", padx=(4, 0))
+            c.bind("<Button-1>", lambda e, t=tok: self._insert(t))
         self.pat_tip = app._hint(nc, f"넣을 수 있는 말: {P.RENAME_TOKENS}")
         self.num_row = r = app._label_row(nc, "번호")   # 평소에는 한 줄 요약, [바꾸기]를 누르면 칸이 열린다
         self.num_sum = tk.Label(r, bg="white", fg="#202936", font=F9)
@@ -70,7 +84,37 @@ class RenameDialog(PhotoReader):
         ttk.Spinbox(self.num_box, from_=1, to=6, textvariable=self.v_dig, width=4).pack(side="left", padx=(2, 10))
         tk.Checkbutton(self.num_box, text="찍은 순서대로 번호", variable=self.v_time, bg="white", activebackground="white", font=F9).pack(side="left")
         self._num_open = False
-        self._name_rows = [self.site_row, self.pat_row, self.pat_tip, self.num_row, self.num_box]
+        # 빠르게 고치기: 찾아 바꾸기 · 앞뒤에 붙이기 · 띄어쓰기 (평소에는 한 줄 요약)
+        self.rule_row = r = app._label_row(nc, "더 고치기")
+        self.rule_sum = tk.Label(r, bg="white", fg="#202936", font=F9)
+        self.rule_sum.pack(side="left")
+        self.rule_link = tk.Label(r, text="열기", bg="white", fg="#2F64AD", font=F9, cursor="hand2")
+        self.rule_link.pack(side="left", padx=(10, 0))
+        self.rule_link.bind("<Button-1>", lambda e: self._toggle_rule())
+        self.rule_box = tk.Frame(nc, bg="white")
+        r1 = tk.Frame(self.rule_box, bg="white")
+        r1.pack(fill="x", pady=1)
+        tk.Label(r1, text="찾을 말", bg="white", font=F9, width=12, anchor="e").pack(side="left")
+        ttk.Entry(r1, textvariable=self.v_find, width=14, font=F9).pack(side="left", padx=(4, 4))
+        tk.Label(r1, text="→ 바꿀 말", bg="white", font=F9).pack(side="left")
+        ttk.Entry(r1, textvariable=self.v_repl, width=14, font=F9).pack(side="left", padx=(4, 0))
+        r2 = tk.Frame(self.rule_box, bg="white")
+        r2.pack(fill="x", pady=1)
+        tk.Label(r2, text="앞에 붙이기", bg="white", font=F9, width=12, anchor="e").pack(side="left")
+        ttk.Entry(r2, textvariable=self.v_pre, width=14, font=F9).pack(side="left", padx=(4, 4))
+        tk.Label(r2, text="뒤에 붙이기", bg="white", font=F9).pack(side="left")
+        ttk.Entry(r2, textvariable=self.v_suf, width=14, font=F9).pack(side="left", padx=(4, 0))
+        r3 = tk.Frame(self.rule_box, bg="white")
+        r3.pack(fill="x", pady=(1, 2))
+        tk.Label(r3, text="띄어쓰기", bg="white", font=F9, width=12, anchor="e").pack(side="left", padx=(0, 4))
+        app._choices(r3, self.v_space, P.SPACE_MODES, width=7, cols=3)
+        clear = tk.Label(r3, text="모두 비우기", bg="white", fg="#2F64AD", font=F9, cursor="hand2")
+        clear.pack(side="left", padx=(12, 0))
+        clear.bind("<Button-1>", lambda e: [v.set("") for v in (self.v_find, self.v_repl, self.v_pre, self.v_suf)]
+                   + [self.v_space.set("그대로")])
+        self._rule_open = any(rc.get(k) for k in ("find", "prefix", "suffix")) or rc.get("space", "그대로") != "그대로"
+        self._name_rows = [self.site_row, self.pat_row, self.chips, self.pat_tip, self.num_row, self.num_box,
+                           self.rule_row, self.rule_box]
         pc = app._card(low, "미리보기", expand=True)
         self.head = pc.title
         app._hint(pc, "줄을 두 번 누르면 사진을 보며 고칩니다.")
@@ -89,8 +133,12 @@ class RenameDialog(PhotoReader):
         app._btn(foot, "이름 바꾸기", self.go, primary=True)
         app._btn(foot, "하나씩 확인하기", lambda: self.open_review())
         app._btn(foot, "닫기", self.d.destroy)
+        undo = P.load_undo(app.folder)
+        if undo:  # 마지막으로 바꾼 이름을 원래대로 (한 번)
+            self.undo_btn = app._btn(foot, f"되돌리기 ({len(undo[1])}장)", self.undo, side="left")
         watch = [(app.v_pattern, self.refresh), (app.v_site, self.refresh), (self.v_start, self.refresh), (self.v_dig, self.refresh),
-                 (self.v_time, self.refresh), (self.v_mode, self._mode_changed)]
+                 (self.v_time, self.refresh), (self.v_mode, self._mode_changed), (self.v_find, self.refresh),
+                 (self.v_repl, self.refresh), (self.v_pre, self.refresh), (self.v_suf, self.refresh), (self.v_space, self.refresh)]
         ids = [(v, v.trace_add("write", lambda *_a, f=f: self.d.winfo_exists() and f())) for v, f in watch]
 
         def forget(e):  # 창을 닫으면 프로그램이 계속 쓰는 값에서 떼어 낸다
@@ -106,8 +154,60 @@ class RenameDialog(PhotoReader):
             self.ai.pack(fill="x", pady=(0, 10), before=self.after_ai)
         else:
             self.ai.pack_forget()
-        self.cb.configure(values=[p for p in P.PATTERNS if ("{내용}" in p) == on])
+        mine = [p for p in self.app.cfg.get("rename_presets", []) if ("{내용}" in p) == on]
+        self.cb.configure(values=mine + [p for p in P.PATTERNS if ("{내용}" in p) == on and p not in mine])
         super()._show_ai()
+
+    def _insert(self, tok: str):
+        """넣을 말 단추: 형식 칸의 글자 놓는 자리에 넣고, 앞에 글자가 있으면 _ 로 잇는다."""
+        e = self.cb
+        try:
+            i = e.index("insert")
+        except tk.TclError:
+            i = len(e.get())
+        text = e.get()
+        before = text[:i]
+        add = ("_" if before and not before.endswith(("_", "-", " ")) else "") + tok
+        e.insert(i, add)
+        e.icursor(i + len(add))
+        e.focus_set()
+
+    def _save_preset(self):
+        pat = self.app.v_pattern.get().strip()
+        if not pat:
+            return
+        ps = [p for p in self.app.cfg.get("rename_presets", []) if p != pat]
+        self.app.cfg["rename_presets"] = [pat] + ps[:9]
+        self._show_ai()
+        self.app._msg(f"이름 형식 '{pat}' 을(를) 저장했습니다. 다음에는 형식 목록 맨 위에 있습니다.")
+
+    def _toggle_rule(self):
+        self._rule_open = not self._rule_open
+        self._name_layout()
+
+    def _rules(self) -> dict:
+        return {"find": self.v_find.get(), "repl": self.v_repl.get(), "prefix": self.v_pre.get(),
+                "suffix": self.v_suf.get(), "space": self.v_space.get()}
+
+    def undo(self):
+        got = P.load_undo(self.app.folder)
+        if not got:
+            messagebox.showinfo(self.title, "되돌릴 이름 바꾸기가 없습니다.", parent=self.d)
+            return
+        when, pairs = got
+        ex = "\n".join(f"{a.name}  →  {b.name}" for a, b in pairs[:6]) + (f"\n… 외 {len(pairs) - 6}장" if len(pairs) > 6 else "")
+        if not messagebox.askyesno(self.title, f"{when}에 바꾼 {len(pairs)}장의 이름을 원래대로 돌릴까요?\n\n{ex}", parent=self.d):
+            return
+        try:
+            n = P.undo_rename()
+        except Exception as e:  # noqa: BLE001
+            messagebox.showerror(self.title, f"되돌리지 못했습니다.\n\n{e}", parent=self.d)
+            return
+        app = self.app
+        self.d.destroy()
+        app._info_cache.clear()
+        app.load_folder(app.folder)
+        app._msg(f"{n}장의 이름을 원래대로 돌렸습니다.")
 
     def _toggle_num(self):
         self._num_open = not self._num_open
@@ -116,8 +216,9 @@ class RenameDialog(PhotoReader):
     def _name_layout(self):
         """이름 형식에 쓰지 않는 칸은 숨긴다: {현장}이 없으면 현장 이름, {번호}가 없으면 번호."""
         pat = self.app.v_pattern.get()
-        show = {self.site_row: "{현장}" in pat, self.pat_row: True, self.pat_tip: self.v_mode.get() == "형식",
-                self.num_row: "{번호}" in pat, self.num_box: "{번호}" in pat and self._num_open}
+        show = {self.site_row: "{현장}" in pat, self.pat_row: True, self.chips: self.v_mode.get() == "형식",
+                self.pat_tip: False, self.num_row: "{번호}" in pat, self.num_box: "{번호}" in pat and self._num_open,
+                self.rule_row: True, self.rule_box: self._rule_open}
         for w in self._name_rows:
             w.pack_forget()
         for w in self._name_rows:
@@ -130,6 +231,13 @@ class RenameDialog(PhotoReader):
         order = "찍은 순서" if self.v_time.get() else "지금 순서"
         self.num_sum.configure(text=f"{str(start).zfill(dig)}부터  ·  {order}")
         self.num_link.configure(text="접기" if self._num_open else "바꾸기")
+        r = self._rules()
+        bits = [f"'{r['find']}' → '{r['repl']}'" if r["find"] else "", f"앞에 '{r['prefix']}'" if r["prefix"] else "",
+                f"뒤에 '{r['suffix']}'" if r["suffix"] else "", f"띄어쓰기 {r['space']}" if r["space"] != "그대로" else ""]
+        bits = [b for b in bits if b]
+        self.rule_sum.configure(text="  ·  ".join(bits) if bits else "찾아 바꾸기 · 앞뒤에 붙이기 · 띄어쓰기",
+                                fg="#202936" if bits else "#8a93a0")
+        self.rule_link.configure(text="접기" if self._rule_open else "열기")
         if self.classing:
             self.pat_tip.configure(text="같은 번호가 여럿이면 1.1(1), 1.1(2)처럼 뒤에 번호를 붙입니다.")
             self.pat_tip.pack(fill="x", pady=(0, 2), after=self.pat_row)
@@ -192,7 +300,8 @@ class RenameDialog(PhotoReader):
             skip |= {p.path for p in self.infos if not contents.get(p.path) and p.path not in self.manual}
         return P.plan_rename(self.infos, self.app.v_pattern.get(), self.app.v_site.get().strip(), int(self.v_start.get()),
                              int(self.v_dig.get()), bool(self.v_time.get()),
-                             contents=contents, names=self.manual, skip=skip, by_content=self.classing)
+                             contents=contents, names=self.manual, skip=skip, by_content=self.classing,
+                             rules=self._rules())
 
     def refresh(self):
         try:
@@ -207,14 +316,16 @@ class RenameDialog(PhotoReader):
             weak = self.v_mode.get() == "내용" and s is not None and not s.sure and st is None
             mark = "✓ " if st == "ok" else "–  " if st == "skip" else "?  " if weak else "    "
             none = self.classing and bool(self.contents) and a not in self.manual and not (s and s.name)
-            self.lb.insert("end", f"{mark}{a.name}   →   {'(그대로)' if st == 'skip' else '(분류 안 함 - 그대로)' if none else b.name}")
-            if st or weak:
-                self.lb.itemconfigure("end", foreground="#1d7a3a" if st == "ok" else "#999" if st == "skip" else "#b35c00")
+            same = a == b and not st
+            self.lb.insert("end", f"{mark}{a.name}   →   {'(그대로)' if st == 'skip' else '(분류 안 함 - 그대로)' if none else '(같은 이름)' if same else b.name}")
+            if st or weak or same:
+                self.lb.itemconfigure("end", foreground="#1d7a3a" if st == "ok" else "#999" if st == "skip" or same else "#b35c00")
         self.lb.yview_moveto(top)
         for i in sel:
             self.lb.selection_set(i)
         n = sum(v == "ok" for v in self.state.values())
-        self.head.configure(text=f"미리보기 {len(self.plan)}장" + (f"  ·  확인함 {n}장" if n else ""))
+        ch = sum(a != b for a, b in self.plan)
+        self.head.configure(text=f"미리보기 {len(self.plan)}장  ·  바뀌는 것 {ch}장" + (f"  ·  확인함 {n}장" if n else ""))
         self._name_layout()
 
 
@@ -268,6 +379,7 @@ class RenameDialog(PhotoReader):
 
     def apply(self, plan):
         app = self.app
+        app.cfg["rename_rules"] = self._rules()
         try:
             n = P.apply_rename(plan)
         except Exception as e:  # noqa: BLE001
@@ -277,11 +389,12 @@ class RenameDialog(PhotoReader):
                 app._info_cache.clear()
                 app.load_folder(app.folder)
             return
+        P.save_undo(plan)
         self.d.destroy()
         app._info_cache.clear()
         cur = dict(plan).get(app.files[app.cur]) if 0 <= app.cur < len(app.files) else None
         app.load_folder(app.folder, select=cur)
-        app._msg(f"{n}장의 이름을 바꿨습니다.")
+        app._msg(f"{n}장의 이름을 바꿨습니다. 잘못 바꿨으면 [이름 바꾸기] 창의 [되돌리기]로 원래대로 돌릴 수 있습니다.")
 
 
 class Review(PhotoReview):

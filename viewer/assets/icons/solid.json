@@ -1,0 +1,49 @@
+{
+ "names": [
+  "open_file",
+  "open_folder",
+  "organize",
+  "rename",
+  "sheet",
+  "rot_left",
+  "rot_right",
+  "crop",
+  "mark",
+  "resize",
+  "video",
+  "map",
+  "cad",
+  "work",
+  "play",
+  "stop",
+  "info",
+  "calendar",
+  "sort",
+  "select_all",
+  "select_none",
+  "update",
+  "blank"
+ ],
+ "variants": [
+  "gray",
+  "gray_hover",
+  "orange",
+  "orange_hover",
+  "active",
+  "disabled"
+ ],
+ "cell": 42,
+ "small_cell": 42,
+ "square_cell": 44,
+ "flat_cell": 24,
+ "flat_variants": [
+  "gray",
+  "orange"
+ ],
+ "scales": [
+  1,
+  1.25,
+  1.5,
+  2
+ ]
+}

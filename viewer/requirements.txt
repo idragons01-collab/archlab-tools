@@ -5,3 +5,4 @@ numpy>=2.0
 onnxruntime>=1.20
 pypdf>=4.0
 pypdfium2>=4.30
+ezdxf>=1.3

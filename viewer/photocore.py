@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import shutil
 import sys
 from dataclasses import dataclass, field
@@ -23,6 +24,11 @@ IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff", ".webp"}
 if HEIC:
     IMAGE_EXTS |= {".heic", ".heif"}
 
+import cadcore  # 캐드 도면(DXF·DWG) 미리보기 (ezdxf 는 도면을 열 때만 불러온다)
+
+CAD_EXTS = cadcore.CAD_EXTS
+CAD_STYLE = cadcore.DEFAULT_STYLE   # 화면에서 고른 도면 바탕·색 (App 이 바꾼다)
+
 Progress = Callable[[int, int], None] | None
 
 
@@ -41,9 +47,14 @@ def is_image(p: Path) -> bool:
     return p.suffix.lower() in IMAGE_EXTS
 
 
-def list_images(folder: Path) -> list[Path]:
+def is_cad(p: Path) -> bool:
+    return p.suffix.lower() in CAD_EXTS
+
+
+def list_images(folder: Path, cad: bool = False) -> list[Path]:
+    """폴더의 사진 (cad=True 면 캐드 도면 DXF·DWG 도 함께)."""
     try:
-        items = [p for p in Path(folder).iterdir() if p.is_file() and is_image(p)]
+        items = [p for p in Path(folder).iterdir() if p.is_file() and (is_image(p) or (cad and is_cad(p)))]
     except OSError:
         return []
     return sorted(items, key=lambda p: _natural(p.name))
@@ -108,6 +119,8 @@ def read_info(path: Path) -> PhotoInfo:
         info.size = info.path.stat().st_size
     except OSError:
         pass
+    if is_cad(info.path):  # 도면: 크기·버전은 cadcore.info 로 (그릴 때 함께 읽음)
+        return info
     try:
         with Image.open(path) as im:
             info.width, info.height = im.size
@@ -136,7 +149,9 @@ def read_info(path: Path) -> PhotoInfo:
 
 
 def open_image(path: Path) -> Image.Image:
-    """회전 정보(EXIF)를 반영해 연다."""
+    """회전 정보(EXIF)를 반영해 연다. 캐드 도면은 그림으로 그려서."""
+    if is_cad(Path(path)):
+        return cadcore.render(Path(path), CAD_STYLE)
     im = Image.open(path)
     try:
         im = ImageOps.exif_transpose(im)
@@ -148,6 +163,8 @@ def open_image(path: Path) -> Image.Image:
 
 
 def thumbnail(path: Path, size: int) -> Image.Image:
+    if is_cad(Path(path)):
+        return cadcore.thumbnail(Path(path), size, CAD_STYLE)
     im = Image.open(path)
     try:
         im.draft("RGB", (size * 2, size * 2))  # JPEG는 줄여서 읽어 빠름
@@ -344,7 +361,68 @@ def organize(sites: list[Site], dest: Path, by_site: bool = True, by_date: bool 
 
 
 # ------------------------------------------------------------------ 이름 일괄 바꾸기
-RENAME_TOKENS = "{현장} {날짜} {시각} {번호} {원래이름} {내용}"
+RENAME_TOKENS = "{현장} {날짜} {시각} {번호} {원래이름} {폴더} {내용}"
+TOKEN_CHIPS = (("현장", "{현장}"), ("날짜", "{날짜}"), ("시각", "{시각}"), ("번호", "{번호}"),
+               ("원래 이름", "{원래이름}"), ("폴더 이름", "{폴더}"))
+SPACE_MODES = ("그대로", "_ 로", "없애기")
+
+
+def apply_rules(name: str, rules: dict | None) -> str:
+    """이름 빠르게 고치기 (Advanced Renamer·PowerRename 의 규칙처럼 차례로):
+    찾아 바꾸기 → 앞에 붙이기 → 뒤에 붙이기 → 띄어쓰기 처리."""
+    if not rules:
+        return name
+    find = rules.get("find", "")
+    if find:
+        name = name.replace(find, rules.get("repl", ""))
+    name = rules.get("prefix", "") + name + rules.get("suffix", "")
+    sp = rules.get("space", "그대로")
+    if sp == "_ 로":
+        name = re.sub(r"\s+", "_", name.strip())
+    elif sp == "없애기":
+        name = re.sub(r"\s+", "", name)
+    return name
+
+
+def undo_file() -> Path:
+    return app_data_dir() / "이름되돌리기.json"
+
+
+def save_undo(plan: list[tuple[Path, Path]]) -> None:
+    """마지막 이름 바꾸기를 적어 둔다 (되돌리기용). 바뀐 것만."""
+    import json
+    pairs = [[str(b), str(a)] for a, b in plan if a != b]
+    try:
+        undo_file().write_text(json.dumps({"when": datetime.now().strftime("%Y-%m-%d %H:%M"), "pairs": pairs},
+                                          ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def load_undo(folder: Path | None = None) -> tuple[str, list[tuple[Path, Path]]] | None:
+    """되돌릴 수 있는 마지막 이름 바꾸기 (지금 이름, 원래 이름). 파일이 옮겨졌으면 None."""
+    import json
+    try:
+        d = json.loads(undo_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    pairs = [(Path(a), Path(b)) for a, b in d.get("pairs", [])]
+    pairs = [(a, b) for a, b in pairs if a.exists() and not b.exists()]
+    if not pairs or (folder and all(a.parent != Path(folder) for a, _b in pairs)):
+        return None
+    return d.get("when", ""), pairs
+
+
+def undo_rename() -> int:
+    got = load_undo()
+    if not got:
+        return 0
+    n = apply_rename(got[1])
+    try:
+        undo_file().unlink()
+    except OSError:
+        pass
+    return n
 PATTERNS = ("{현장}_{날짜}_{번호}", "{날짜}_{현장}_{번호}", "{현장}_{번호}", "{날짜}_{시각}", "{원래이름}_{날짜}",
             "{날짜}_{내용}_{번호}", "{현장}_{내용}_{번호}", "{내용}_{번호}", "{내용}")  # {내용} = 사진에 찍힌 것
 
@@ -352,8 +430,9 @@ PATTERNS = ("{현장}_{날짜}_{번호}", "{날짜}_{현장}_{번호}", "{현장
 def plan_rename(infos: list[PhotoInfo], pattern: str, site: str = "", start: int = 1,
                 digits: int = 3, sort_by_time: bool = True, contents: dict[Path, str] | None = None,
                 names: dict[Path, str] | None = None, skip: set[Path] | None = None,
-                by_content: bool = False) -> list[tuple[Path, Path]]:
-    """contents: 사진 내용, names: 직접 정한 이름(확장자 빼고), skip: 이름을 그대로 둘 사진, by_content: 내용마다 번호를 새로."""
+                by_content: bool = False, rules: dict | None = None) -> list[tuple[Path, Path]]:
+    """contents: 사진 내용, names: 직접 정한 이름(확장자 빼고), skip: 이름을 그대로 둘 사진, by_content: 내용마다 번호를 새로.
+    rules: 빠르게 고치기 (apply_rules)."""
     contents, names, skip = contents or {}, names or {}, skip or set()
     items = sorted(infos, key=lambda x: x.when) if sort_by_time else list(infos)
     out: list[tuple[Path, Path]] = []
@@ -370,7 +449,7 @@ def plan_rename(infos: list[PhotoInfo], pattern: str, site: str = "", start: int
         w = p.when
         name = (pattern.replace("{현장}", site).replace("{날짜}", w.strftime("%Y%m%d"))
                 .replace("{시각}", w.strftime("%H%M%S")).replace("{번호}", str(start + i).zfill(digits))
-                .replace("{원래이름}", p.path.stem))
+                .replace("{원래이름}", p.path.stem).replace("{폴더}", p.path.parent.name))
         if "{내용}" in name:
             c = contents.get(p.path, "")
             name = name.replace("{내용}", c)
@@ -378,7 +457,7 @@ def plan_rename(infos: list[PhotoInfo], pattern: str, site: str = "", start: int
                 while "__" in name:
                     name = name.replace("__", "_")
                 name = name.strip("_")
-        out.append((p.path, p.path.with_name(safe_name(names.get(p.path) or name) + p.path.suffix.lower())))
+        out.append((p.path, p.path.with_name(safe_name(names.get(p.path) or apply_rules(name, rules)) + p.path.suffix.lower())))
     # 같은 이름이 여러 장이면 첫 장부터 뒤에 (1), (2)… (띄어쓰기 없이). 한 장뿐이면 그대로.
     many: dict[str, int] = {}
     for a, b in out:
