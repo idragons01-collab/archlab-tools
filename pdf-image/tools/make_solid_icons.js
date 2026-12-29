@@ -5,7 +5,7 @@ const fs = require('fs'); const path = require('path'); const { chromium } = req
 const I = require('./icons_solid.js');
 const names = Object.keys(I);
 const VARIANTS = ['gray', 'gray_hover', 'orange', 'orange_hover', 'active', 'disabled'];
-const SIZES = { small: [44, 38, 22, 0, '7px'], square: [44, 40, 24, 0, '7px'] }; // 칸, 바탕 크기, 아이콘, (안 씀), 모서리
+const SIZES = { small: [42, 36, 21, 0, '7px'], square: [44, 40, 24, 0, '7px'] }; // 칸, 바탕 크기, 아이콘, (안 씀), 모서리
 const FCELL = 24, FS = 20;
 const OUT = path.join(__dirname, '..', 'assets', 'icons');
 // 꽉 찬 그림 아이콘 · 둥근 단추 테두리 없음. 마우스를 올리면 옅은 사각 바탕, 고른 도구는 주황빛 사각 바탕.
@@ -19,7 +19,7 @@ body{margin:0;background:transparent}
 .active{background:rgba(255,106,31,.17);color:${INK_H};box-shadow:inset 0 0 0 1px rgba(255,106,31,.35)}
 .disabled{opacity:.33}
 .mask .btn{background:none!important;box-shadow:none!important;color:#000!important}
-svg.ic{width:${IC}px;height:${IC}px;fill:currentColor;stroke:none}
+svg.ic{width:${IC}px;height:${IC}px;fill:currentColor;stroke:none;shape-rendering:geometricPrecision}
 svg .s{fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:2.2}
 svg .w24{stroke-width:2.4} svg .w26{stroke-width:2.6} svg .w28{stroke-width:2.8} svg .w3{stroke-width:3} svg .w34{stroke-width:3.4}
 .fgrid{display:grid;grid-template-columns:repeat(2,${FCELL}px);grid-auto-rows:${FCELL}px}

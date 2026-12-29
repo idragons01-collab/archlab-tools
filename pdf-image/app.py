@@ -30,7 +30,7 @@ import updater
 import winpos
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.9.4"
+APP_VERSION = "1.9.5"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -248,7 +248,7 @@ def _merge_line_boxes(boxes):
 
 BG = "#f6f7f9"  # 화면 바탕 (예전보다 밝게)
 STAMP_BG, STAMP_LINE, STAMP_INK = "#fdecea", "#efb3ac", "#c8281e"  # 서명·도장 강조 (인주색)
-EDIT_ZOOM = 0.95  # 편집 줄 아이콘 크기 (사용자 요청: 95%)
+EDIT_ZOOM = 1.0  # 편집 줄 아이콘: 그림 파일을 95% 크기(21px)로 바로 그려 둠 → 다시 줄이지 않아 번지지 않는다
 GAP = 16       # 편집 줄 묶음 사이 간격
 HEAD_H = 24     # 열린 파일·미리보기 머리줄 높이 (두 창 윗선 맞춤)
 

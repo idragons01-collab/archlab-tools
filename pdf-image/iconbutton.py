@@ -112,6 +112,8 @@ class IconSet:
             base = self._crop(self.sheets[kind], kind, "blank", variant)
             a = self._crop(self.mask, kind, name, variant).getchannel("A")
             rgb = tuple(int(color.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
+            if self.solid:  # 가장자리 흐림을 줄여 또렷하게 (반투명 가장자리를 1픽셀 안쪽으로 모은다)
+                a = a.point(lambda v: max(0, min(255, (v - 128) * 17 // 10 + 128)) if v else 0)
             if variant == "disabled":
                 a = a.point(lambda v: v * 45 // 100)
             lay = Image.new("RGBA", base.size, rgb + (0,))
