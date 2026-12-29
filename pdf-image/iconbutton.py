@@ -99,11 +99,12 @@ class IconSet:
         n = self.cells[kind]
         return sheet.crop((c * n, r * n, (c + 1) * n, (r + 1) * n))
 
-    def get_colored(self, name: str, variant: str, color: str, kind: str = "small") -> ImageTk.PhotoImage:
-        """아이콘 선을 color 로 칠한 작은 둥근 단추 (편집 도구의 현재 색 표시)."""
+    def get_colored(self, name: str, variant: str, color: str, kind: str = "small",
+                    zoom: float = 1.0) -> ImageTk.PhotoImage:
+        """아이콘 선을 color 로 칠한 작은 둥근 단추 (편집 도구의 현재 색 표시). zoom: 크게 (강조 단추)."""
         if self.mask is None or kind != "small" or "blank" not in self.names:
             return self.get(name, variant, kind)
-        key = (kind, name, variant, color)
+        key = (kind, name, variant, color, zoom)
         if key not in self._cache:
             base = self._crop(self.sheets[kind], kind, "blank", variant)
             a = self._crop(self.mask, kind, name, variant).getchannel("A")
@@ -119,7 +120,10 @@ class IconSet:
                 shadow = Image.new("RGBA", base.size, (90, 90, 90, 0))
                 shadow.putalpha(edge)
                 base = Image.alpha_composite(base, shadow)
-            self._cache[key] = ImageTk.PhotoImage(Image.alpha_composite(base, lay))
+            im = Image.alpha_composite(base, lay)
+            if zoom != 1.0:
+                im = im.resize((round(im.width * zoom), round(im.height * zoom)), Image.LANCZOS)
+            self._cache[key] = ImageTk.PhotoImage(im)
         return self._cache[key]
 
     def flat_icon(self, name: str, color: str = "orange") -> ImageTk.PhotoImage:
@@ -171,13 +175,16 @@ class IconButton(tk.Label):
             setattr(self, f"_{k}", v)  # _hover, _down, _active
         v = self._variant()
         if self._ib_tint:
-            img = self._ib_icons.get_colored(self._ib_name, v, self._ib_tint, self._ib_kind)
+            img = self._ib_icons.get_colored(self._ib_name, v, self._ib_tint, self._ib_kind,
+                                             getattr(self, "_ib_zoom", 1.0))
         else:
             img = self._ib_icons.get(self._ib_name, v, self._ib_kind)
         super().configure(image=img)
 
-    def set_tint(self, color: str | None):
+    def set_tint(self, color: str | None, zoom: float | None = None):
         self._ib_tint = color
+        if zoom:
+            self._ib_zoom = zoom
         self._set()
 
     def _press(self, _e):

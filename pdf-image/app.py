@@ -30,7 +30,7 @@ import updater
 import winpos
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.9.0"
+APP_VERSION = "1.9.1"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -233,7 +233,21 @@ RECENT_MAX = 8  # 최근에 연 파일·폴더를 몇 개까지 보여 줄지
 TOOL_CURSOR = {"select": "arrow", "text": "xterm", "pen": "pencil", "stamp": "hand2"}
 
 
+def _merge_line_boxes(boxes):
+    """글자 상자들을 줄마다 하나로 합친다 (검색 표시용)."""
+    out = []
+    for b in boxes:
+        if out and abs((out[-1][1] + out[-1][3]) / 2 - (b[1] + b[3]) / 2) < max(2.0, (b[3] - b[1]) * 0.6) \
+                and b[0] >= out[-1][0] - 2:
+            o = out[-1]
+            out[-1] = (min(o[0], b[0]), min(o[1], b[1]), max(o[2], b[2]), max(o[3], b[3]))
+        else:
+            out.append(tuple(b))
+    return out
+
+
 BG = "#f6f7f9"  # 화면 바탕 (예전보다 밝게)
+STAMP_BG, STAMP_LINE, STAMP_INK = "#fdecea", "#efb3ac", "#c8281e"  # 서명·도장 강조 (인주색)
 GAP = 16       # 편집 줄 묶음 사이 간격
 HEAD_H = 24     # 열린 파일·미리보기 머리줄 높이 (두 창 윗선 맞춤)
 
@@ -293,7 +307,7 @@ class App(_BaseTk):
         self._thumb_queue: list[int] = []
         self._thumb_doc = None
         self.thumb_job = None
-        self.preview_img = None
+        self.preview_imgs: list = []
         self._preview_job = None
         self.q: queue.Queue = queue.Queue()
         self.busy = False
@@ -303,7 +317,7 @@ class App(_BaseTk):
         self.sel_annot: dict | None = None
         self.pending_stamp: Path | None = None
         self._drag = None
-        self._base_cache = (None, None)
+        self._base_cache = {}
         self._scale = 1.0
         self._origin = (0.0, 0.0)
         # 도구마다 따로 쓰는 색·선 굵기 (한 도구의 색을 바꿔도 다른 도구는 그대로)
@@ -314,6 +328,9 @@ class App(_BaseTk):
         self.tool_fonts: dict[str, str | None] = {"text": None, "retext": None}
         self.tool_aligns = {"text": "left", "retext": "left"}
         self.stamp_scope = ("cur", "")  # 서명·도장 넣을 페이지
+        self.two_up = False  # 미리보기 두 쪽 보기
+        self._layout: list[tuple[int, float, float]] = []  # 보이는 쪽: (쪽, x, y)
+        self._find = {"q": "", "hits": [], "i": -1, "doc": None}  # 글자 검색
         self.rot_turns, self.rot_scope = 1, "cur"  # 회전 단추: 오른쪽 90°, 지금 쪽
         self.protocol("WM_DELETE_WINDOW", self.on_close)
 
@@ -370,7 +387,7 @@ class App(_BaseTk):
         put("clear", "비우기", self.clear_page_edits)
         self.action_buttons.append(put("save", "저장", self.save_edits, "orange"))
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=4, pady=8)
-        put("prev", "이전", lambda: self.goto(self.cur_page - 1))
+        put("prev", "이전", lambda: self.page_step(-1))
         # 페이지 칸: 아이콘 칸과 같은 높이에 세로 가운데 맞춤, 아래에 이름
         pg = tk.Frame(bar, bg=self._bg)
         pg.pack(side="left", padx=3)
@@ -389,11 +406,33 @@ class App(_BaseTk):
         self.page_total.pack(side="left", padx=(3, 0))
         inner.update_idletasks()
         row.configure(width=max(inner.winfo_reqwidth() + 4, 70))
-        put("next", "다음", lambda: self.goto(self.cur_page + 1))
+        put("next", "다음", lambda: self.page_step(1))
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=4, pady=8)
         put("zoom_out", "축소", lambda: self.set_zoom(self.zoom / 1.25))
         put("zoom_in", "확대", lambda: self.set_zoom(self.zoom * 1.25))
         put("fit", "화면 맞춤", lambda: self.set_zoom(1.0))
+        self.view_btn = put("one_page", "한 쪽", self.toggle_two_up)
+        self.view_lbl = self.view_btn.master.winfo_children()[0]
+        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=4, pady=8)
+        # 글자 검색: 이름 위, 칸과 단추 아래
+        sf = tk.Frame(bar, bg=self._bg)
+        sf.pack(side="left", padx=3)
+        tk.Label(sf, text="검색", bg=self._bg, fg=INK, font=("Malgun Gothic", 8, "bold")).pack()
+        srow = tk.Frame(sf, bg=self._bg, height=self.icons.cells["square"])
+        srow.pack(fill="x")
+        sin = tk.Frame(srow, bg=self._bg)
+        sin.place(relx=0, rely=0.5, anchor="w")
+        self.find_var = tk.StringVar()
+        self.find_ent = ttk.Entry(sin, textvariable=self.find_var, width=16)
+        self.find_ent.pack(side="left")
+        self.find_ent.bind("<Return>", lambda e: self.find_step(-1 if e.state & 0x0001 else 1))
+        self.find_ent.bind("<Escape>", lambda e: self.find_clear())
+        IconButton(sin, self.icons, "search", lambda: self.find_step(1), color="gray", bg=self._bg,
+                   kind="square").pack(side="left")
+        self.find_lbl = tk.Label(sin, text="", bg=self._bg, fg="#666", font=("Malgun Gothic", 8))
+        self.find_lbl.pack(side="left", padx=(2, 0))
+        sin.update_idletasks()
+        srow.configure(width=sin.winfo_reqwidth() + 70)
         f, self.upd_btn = self._icon_cell(bar, "update", "업데이트", lambda: self.check_update(manual=True),
                                           kind="square", label_top=True)
         f.pack(side="right")
@@ -480,8 +519,8 @@ class App(_BaseTk):
         pf.columnconfigure(0, weight=1)
         self.prev_cv.bind("<Configure>", lambda e: self._schedule_preview())
         self.prev_cv.bind("<MouseWheel>", self._on_preview_wheel)
-        self.prev_cv.bind("<Button-4>", lambda e: self.goto(self.cur_page - 1))
-        self.prev_cv.bind("<Button-5>", lambda e: self.goto(self.cur_page + 1))
+        self.prev_cv.bind("<Button-4>", lambda e: self.page_step(-1))
+        self.prev_cv.bind("<Button-5>", lambda e: self.page_step(1))
         self.prev_cv.bind("<ButtonPress-1>", self._p_down)
         self.prev_cv.bind("<B1-Motion>", self._p_move)
         self.prev_cv.bind("<ButtonRelease-1>", self._p_up)
@@ -690,8 +729,10 @@ class App(_BaseTk):
     def _bind_keys(self):
         self.bind("<Control-o>", lambda e: self.open_files())
         self.bind("<Control-a>", lambda e: self._ctrl_a(e))
-        self.bind("<Prior>", lambda e: self.goto(self.cur_page - 1))
-        self.bind("<Next>", lambda e: self.goto(self.cur_page + 1))
+        self.bind("<Prior>", lambda e: self.page_step(-1))
+        self.bind("<Next>", lambda e: self.page_step(1))
+        self.bind("<Control-f>", lambda e: (self.find_ent.focus_set(), self.find_ent.select_range(0, "end")))
+        self.bind("<F3>", lambda e: self.find_step(-1 if e.state & 0x0001 else 1))
         for key, step in (("<Left>", -1), ("<Up>", -1), ("<Right>", 1), ("<Down>", 1)):
             self.bind(key, lambda e, s=step: self._key_nav(e, s))
         self.bind("<Delete>", self.delete_selected)
@@ -900,7 +941,7 @@ class App(_BaseTk):
     # ================= 미리보기 =================
     def show_doc(self, doc: Doc | None, refresh_list=True):
         self.sel_annot = None
-        self._base_cache = (None, None)
+        self._base_cache = {}
         self.cur = doc
         self.cur_page = 0
         self.selected = {0} if doc else set()
@@ -1041,7 +1082,7 @@ class App(_BaseTk):
         elif self.zoom > 1.0:
             self.prev_cv.yview_scroll(int(-e.delta / 120) * 3, "units")
         else:
-            self.goto(self.cur_page + (-1 if e.delta > 0 else 1))
+            self.page_step(-1 if e.delta > 0 else 1)
 
     def _schedule_preview(self):
         if self._preview_job:
@@ -1065,31 +1106,188 @@ class App(_BaseTk):
         if self.busy:
             c.create_text(W / 2, H / 2, fill="#e6e9ef", text="작업 중입니다… 끝나면 미리보기가 다시 나옵니다")
             return
-        pad = 16
-        w, h = doc.page_size(self.cur_page)
-        scale = min((W - 2 * pad) * self.zoom / w, (H - 2 * pad) * self.zoom / h)
-        key = (id(doc), self.cur_page, round(scale, 4))
+        pad, gap = 16, 14
+        pages = self.visible_pages()
+        sizes = [doc.page_size(p) for p in pages]
+        tw = sum(sw for sw, _ in sizes)
+        th = max(sh for _, sh in sizes)
+        avail_w = W - 2 * pad - gap * (len(pages) - 1)
+        scale = min(avail_w * self.zoom / tw, (H - 2 * pad) * self.zoom / th)
+        imgs = []
         try:
-            if self._base_cache[0] != key:
-                self._base_cache = (key, doc.render_base(self.cur_page, scale))
-            img = self._base_cache[1]
-            if doc.annots.get(self.cur_page):
-                img = E.draw_overlay(img, doc.annots[self.cur_page], scale)
+            for p in pages:
+                key = (id(doc), p, round(scale, 4))
+                if key not in self._base_cache:
+                    if len(self._base_cache) > 6:
+                        self._base_cache.clear()
+                    self._base_cache[key] = doc.render_base(p, scale)
+                img = self._base_cache[key]
+                if doc.annots.get(p):
+                    img = E.draw_overlay(img, doc.annots[p], scale)
+                imgs.append(img)
         except Exception as e:  # noqa: BLE001
             c.create_text(W / 2, H / 2, fill="white", text=f"미리보기를 만들 수 없습니다\n{e}")
             return
-        self.preview_img = ImageTk.PhotoImage(img)
-        cw, ch = max(W, img.width + 2 * pad), max(H, img.height + 2 * pad)
-        x, y = (cw - img.width) / 2, (ch - img.height) / 2
-        self._scale, self._origin = scale, (x, y)
-        c.create_rectangle(x + 4, y + 4, x + img.width + 4, y + img.height + 4, fill="#3b404a", outline="")
-        c.create_image(x, y, image=self.preview_img, anchor="nw")
+        self.preview_imgs = [ImageTk.PhotoImage(im) for im in imgs]
+        totw = sum(im.width for im in imgs) + gap * (len(imgs) - 1)
+        toth = max(im.height for im in imgs)
+        cw, ch = max(W, totw + 2 * pad), max(H, toth + 2 * pad)
+        x = (cw - totw) / 2
+        self._scale = scale
+        self._layout = []
+        for p, im, ph in zip(pages, imgs, self.preview_imgs):
+            y = (ch - im.height) / 2
+            c.create_rectangle(x + 4, y + 4, x + im.width + 4, y + im.height + 4, fill="#3b404a", outline="")
+            c.create_image(x, y, image=ph, anchor="nw")
+            if len(pages) > 1 and p == self.cur_page:  # 두 쪽 보기: 편집하는 쪽 표시
+                c.create_rectangle(x - 3, y - 3, x + im.width + 3, y + im.height + 3, outline="#ff8a3d", width=2)
+            self._layout.append((p, x, y, im.width, im.height))
+            if p == self.cur_page:
+                self._origin = (x, y)
+            x += im.width + gap
         c.configure(scrollregion=(0, 0, cw, ch))
+        self._draw_find()
+        w, h = doc.page_size(self.cur_page)
         self._draw_selection()
         size = f"{w / 72 * 25.4:.0f}×{h / 72 * 25.4:.0f} mm"
         edited = " · ✎편집 중" if doc.has_edits() else ""
-        self.prev_title.configure(text=f"미리보기 · {doc.path.name} · {self.cur_page + 1}쪽 · {size}"
+        shown = "·".join(str(p + 1) for p, *_ in self._layout) if len(self._layout) > 1 else str(self.cur_page + 1)
+        self.prev_title.configure(text=f"미리보기 · {doc.path.name} · {shown}쪽 · {size}"
                                        f"{'' if abs(self.zoom - 1) < 1e-6 else f' · {int(self.zoom * 100)}%'}{edited}")
+
+    # ---------- 한 쪽 / 두 쪽 보기 ----------
+    def visible_pages(self) -> list[int]:
+        doc = self.cur
+        if not doc:
+            return []
+        if not self.two_up or doc.count < 2:
+            return [self.cur_page]
+        s = self.cur_page - self.cur_page % 2
+        return [p for p in (s, s + 1) if p < doc.count]
+
+    def toggle_two_up(self):
+        self.two_up = not self.two_up
+        name, label = ("two_page", "두 쪽") if self.two_up else ("one_page", "한 쪽")
+        self.view_btn._ib_name = name
+        self.view_btn._set()
+        self.view_lbl.configure(text=label)
+        self._schedule_preview()
+
+    def page_step(self, step):
+        """이전·다음: 두 쪽 보기에서는 두 쪽씩 넘긴다."""
+        if not self.cur:
+            return
+        if self.two_up and self.cur.count > 1:
+            s = self.cur_page - self.cur_page % 2
+            self.goto(max(0, s + 2 * step))
+        else:
+            self.goto(self.cur_page + step)
+
+    def _pick_page_at(self, e):
+        """두 쪽 보기에서 누른 쪽을 편집할 쪽으로 (다시 그리지 않고 좌표만 바꾼다)."""
+        if len(self._layout) < 2:
+            return
+        cx, cy = self.prev_cv.canvasx(e.x), self.prev_cv.canvasy(e.y)
+        for p, x, y, w, h in self._layout:
+            if x - 7 <= cx <= x + w + 7 and p != self.cur_page:
+                self.cur_page = p
+                self._origin = (x, y)
+                self.selected = {p}
+                self.anchor = p
+                self.sel_annot = None
+                self._paint_selection()
+                self._update_info()
+                self._schedule_preview()
+                return
+
+    # ---------- 글자 검색 ----------
+    def _find_build(self, q):
+        """문서 모든 쪽에서 q 를 찾는다 (띄어쓰기·대소문자 무시). [(쪽, [상자...])]"""
+        doc = self.cur
+        key = q.replace(" ", "").lower()
+        hits = []
+        if not key or not doc or not doc.is_pdf:
+            return hits, False
+        any_text = False
+        self.configure(cursor="watch")
+        self.update_idletasks()
+        try:
+            for p in range(doc.count):
+                chars = [c for c in doc.chars(p) if str(c[0]).strip()]
+                if chars:
+                    any_text = True
+                text = "".join(str(c[0]) for c in chars).lower()
+                start = text.find(key)
+                while start >= 0:
+                    boxes = [c[1:] for c in chars[start:start + len(key)]]
+                    hits.append((p, _merge_line_boxes(boxes)))
+                    start = text.find(key, start + max(1, len(key)))
+        finally:
+            self.configure(cursor="")
+        return hits, any_text
+
+    def find_step(self, step=1):
+        doc = self.cur
+        q = self.find_var.get().strip()
+        if not doc or not q:
+            self.find_clear()
+            return
+        f = self._find
+        if f["q"] != q or f["doc"] is not doc:
+            if not doc.is_pdf:
+                self.find_lbl.configure(text="이미지 파일은 검색 안 됨")
+                return
+            hits, any_text = self._find_build(q)
+            f.update(q=q, hits=hits, doc=doc, i=-1)
+            if not any_text:
+                self.find_lbl.configure(text="글자 없는 PDF(스캔본)")
+                self.tool_hint.configure(text="이 PDF에는 글자 정보가 없습니다 (스캔한 그림). 검색할 수 없습니다.")
+                return
+            # 지금 보는 쪽부터 찾는다
+            f["i"] = next((k - 1 for k, (p, _b) in enumerate(hits) if p >= self.cur_page), len(hits) - 1) \
+                if step > 0 else next((k + 1 for k in range(len(hits) - 1, -1, -1) if hits[k][0] <= self.cur_page), 0)
+        if not f["hits"]:
+            self.find_lbl.configure(text="찾는 글자 없음")
+            self._schedule_preview()
+            return
+        f["i"] = (f["i"] + step) % len(f["hits"])
+        p = f["hits"][f["i"]][0]
+        self.find_lbl.configure(text=f"{f['i'] + 1}/{len(f['hits'])}")
+        if p not in self.visible_pages() or p != self.cur_page:
+            self.goto(p)
+        else:
+            self._schedule_preview()
+
+    def find_clear(self):
+        self._find.update(q="", hits=[], i=-1, doc=None)
+        self.find_lbl.configure(text="")
+        self._schedule_preview()
+
+    def _draw_find(self):
+        f = self._find
+        if not f["hits"] or f["doc"] is not self.cur:
+            return
+        c = self.prev_cv
+        sc = self._scale
+        for k, (p, boxes) in enumerate(f["hits"]):
+            lay = next((l for l in self._layout if l[0] == p), None)
+            if not lay:
+                continue
+            _p, ox, oy, _w, _h = lay
+            cur = k == f["i"]
+            for x0, y0, x1, y1 in boxes:
+                c.create_rectangle(ox + x0 * sc - 2, oy + y0 * sc - 2, ox + x1 * sc + 2, oy + y1 * sc + 2,
+                                   outline="#ff6a1f" if cur else "#f5a623", width=3 if cur else 2,
+                                   fill="#ff6a1f" if cur else "", stipple="gray25" if cur else "", tags="find")
+        if 0 <= f["i"] < len(f["hits"]) and self.zoom > 1.0:  # 확대 중이면 찾은 곳이 보이게
+            p, boxes = f["hits"][f["i"]]
+            lay = next((l for l in self._layout if l[0] == p), None)
+            if lay:
+                x0, y0 = lay[1] + boxes[0][0] * sc, lay[2] + boxes[0][1] * sc
+                sr = [float(v) for v in str(c.cget("scrollregion")).split()]
+                if len(sr) == 4 and sr[2] > 0:
+                    c.xview_moveto(max(0, (x0 - c.winfo_width() / 2) / sr[2]))
+                    c.yview_moveto(max(0, (y0 - c.winfo_height() / 2) / sr[3]))
 
     # ================= 편집 =================
     def _build_edit_bar(self, parent):
@@ -1121,11 +1319,12 @@ class App(_BaseTk):
             return b
 
         for key, icon, label, tip in EDIT_TOOLS:
-            if key == "stamp":  # 펜과 서명·도장 사이: 쪽 돌리기 (도구가 아니라 바로 실행)
+            if key == "stamp":  # 펜 다음: 쪽 돌리기. 서명·도장은 줄 맨 끝에 따로 (강조)
                 f, rb = self._icon_cell(bar, "rotate", "회전", self.rotate_click, "gray", kind="small",
                                         long_press=lambda btn: self.pop_rotate(btn))
                 cells.append((f, False))
                 self.rotate_btn = rb
+                continue
             cell(key, key, label, tip, lambda k=key: self.set_tool(k))
         # 서명·도장과 인쇄 사이: 편집한 PDF 저장
         b = cell(None, "save", "저장", "편집한 PDF를 새 파일로 저장 (Ctrl+S)", self.save_edits, gap=True, color="orange")
@@ -1146,6 +1345,21 @@ class App(_BaseTk):
                 self._out_btn = b
             else:
                 self.action_buttons.append(b)
+        # 서명·도장: B급stamp와 이어지는 중요한 단추 → 맨 끝에 따로, 인주색 바탕·큰 그림
+        sf = tk.Frame(bar, bg=STAMP_BG, highlightthickness=1, highlightbackground=STAMP_LINE, padx=8, pady=1)
+        sb = IconButton(sf, self.icons, "stamp", lambda: self.set_tool("stamp"), color="gray", bg=STAMP_BG,
+                        kind="small", long_ms=LONG_PRESS_MS)
+        sb.pack()
+        sb.set_tint(STAMP_INK, zoom=1.25)
+        sl = tk.Label(sf, text="서명·도장", bg=STAMP_BG, fg=STAMP_INK, font=("Malgun Gothic", 9, "bold"))
+        sl.pack()
+        sl.bind("<ButtonPress-1>", sb._press)
+        sl.bind("<ButtonRelease-1>", lambda e, b=sb: b._release(self._fake_inside(b)))
+        for w in (sb, sl):
+            w.bind("<Enter>", lambda e: self._hover_hint(self.HINTS.get("stamp")), add="+")
+            w.bind("<Leave>", lambda e: self._hover_hint(None), add="+")
+        self.tool_btns["stamp"] = sb
+        cells.append((sf, True))
 
         def reflow(_e=None):
             width = max(bar.winfo_width(), 200)
@@ -1519,6 +1733,7 @@ class App(_BaseTk):
         self.prev_cv.focus_set()
         if not self.cur:
             return
+        self._pick_page_at(e)
         x, y = self._to_pt(e)
         t = self.tool
         if t == "select":
@@ -2644,6 +2859,34 @@ def _selftest_body(out_file, files, log):
         app.stamp_scope = ("cur", "")
         log.append(f"stampmulti={multi} pages={doc.count}")
         log.append(f"editsave={getattr(app, 'edit_save_btn', None) is not None}")
+        # 두 쪽 보기 + 글자 검색
+        try:
+            app.show_doc(app.docs[0])
+            app.toggle_two_up()
+            app._render_preview()
+            app.update()
+            two = len(app._layout) == min(2, app.cur.count)
+            app.toggle_two_up()
+            from reportlab.pdfgen import canvas as _rc2
+            fp = Path(tmp) / "검색.pdf"
+            cc = _rc2.Canvas(str(fp), pagesize=(600, 800))
+            for k in range(3):
+                cc.setFont("Helvetica", 14)
+                cc.drawString(80, 700, f"page {k + 1} permit")
+                cc.showPage()
+            cc.save()
+            app.add_paths([str(fp)])
+            app.find_var.set("permit")
+            app.find_step(1)
+            app.find_step(1)
+            found = len(app._find["hits"]) == 3 and app.cur_page == 1
+            app.find_clear()
+            extra = app.docs.pop()
+            extra.close()
+            app.show_doc(app.docs[0])
+            log.append(f"twoup={two} find={found} stampend={'stamp' in app.tool_btns}")
+        except Exception as ex:  # noqa: BLE001
+            log.append(f"twoup=error {ex}")
         app.set_tool("select")
         kinds = sorted({a["kind"] for a in doc.annots[0]})
         out_pdf = Path(tmp) / "편집.pdf"
@@ -2667,7 +2910,7 @@ def _selftest_body(out_file, files, log):
     log.append("update:" + upd)
     Path(out_file).write_text(
         f"ok dnd={HAS_DND} docs={len(app.docs)} thumbs={len(app.thumb_imgs)} "
-        f"preview={app.preview_img is not None} actions={','.join(results)} files={made}\n" + "\n".join(log),
+        f"preview={bool(app.preview_imgs)} actions={','.join(results)} files={made}\n" + "\n".join(log),
         encoding="utf-8")
     app.destroy()
 

@@ -38,5 +38,8 @@ module.exports = {
  img_to_pdf: `<path ${E} d="M2.8 4.5h8.4a1.3 1.3 0 0 1 1.3 1.3v7.4a1.3 1.3 0 0 1-1.3 1.3H2.8a1.3 1.3 0 0 1-1.3-1.3V5.8a1.3 1.3 0 0 1 1.3-1.3zM3.3 6.4v5.7l2.5-2.6 1.9 2 1.3-1.3 1.9 1.9V6.4z"/><path ${E} d="M15 6h4.6l3 3v12a1 1 0 0 1-1 1H15a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zM15.8 12.4v1.5h5v-1.5zm0 3v1.5h5v-1.5zm0 3v1.5h3.4v-1.5z"/><path d="M5.6 16.5h3.4v-1.7l3.3 3-3.3 3V19.1H5.6z"/>`,
  capture: '<path class="s w28" d="M6.5 2.5v15h15"/><path class="s w28" d="M2.5 6.5h15v15"/><rect x="9.5" y="9.5" width="5" height="5" rx=".6"/>',
  rotate: '<rect x="7.5" y="9" width="9.5" height="12.5" rx="1.3"/><path class="s w26" d="M4.2 10.2A8.2 8.2 0 0 1 16.8 4.6"/><path d="M20.3 1.4v7h-7z"/>',
+ one_page: '<rect x="6" y="2.5" width="12" height="19" rx="1.4"/>',
+ two_page: '<rect x="2" y="3.5" width="9.2" height="17" rx="1.2"/><rect x="12.8" y="3.5" width="9.2" height="17" rx="1.2"/>',
+ search: '<circle class="s w28" cx="10" cy="10" r="6.6"/><path class="s w34" d="M15.2 15.2 20.8 20.8"/>',
  blank: '',
 };

@@ -36,6 +36,9 @@
   "img_to_pdf",
   "capture",
   "rotate",
+  "one_page",
+  "two_page",
+  "search",
   "blank"
  ],
  "variants": [
