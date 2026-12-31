@@ -22,10 +22,14 @@ import winpos
 from iconbutton import INK, IconButton, IconSet
 
 APP_NAME = "B급stamp"
-APP_VERSION = "1.5.8"
+APP_VERSION = "1.6.0"
 FONT_UI = ("Malgun Gothic", 10)
-PREVIEW = 360
-BG = "#f4f5f7"
+PREVIEW = 440
+BG = "#f6f7f9"  # 화면 바탕 (B급PDF 1.9와 같게)
+STAMP_BG, STAMP_INK = "#fdecea", "#c8281e"  # B급PDF로 보내는 단추 강조 (인주색)
+PREVIEW_BG = "#5b6070"  # 미리보기 바탕 (B급PDF와 같은 어두운 회색)
+GAP = 16  # 편집 줄 묶음 사이 간격
+HEAD_H = 24  # 왼쪽·미리보기 머리줄 높이
 ACCENT = "#1f5aa6"
 LONG_PRESS_MS = 500
 
@@ -70,14 +74,14 @@ class App(tk.Tk):
         k = max(1.0, self.winfo_fpixels("1i") / 96)
         w, h = winpos.place(self, int(1180 * k), int(800 * k))
         self.minsize(min(int(1080 * k), w), min(int(640 * k), h))
-        self.configure(bg="#f4f5f7")
+        self.configure(bg=BG)
         self.q: queue.Queue = queue.Queue()
         self.fonts: list[fontscan.FontInfo] = []
         self.cfg = load_settings()
         self._ph = None
         self._after = None
         self._style()
-        self.icons = IconSet(self)
+        self.icons = IconSet(self, style="solid")
         self._build()
         self._load_cfg()
         self.after(60, self._poll)
@@ -100,45 +104,25 @@ class App(tk.Tk):
         st.configure("Sub.TLabel", font=("Malgun Gothic", 9), foreground="#666", background=BG)
         st.configure("Head.TLabel", font=("Malgun Gothic", 10, "bold"), foreground=ACCENT, background=BG)
 
-    def _icon_cell(self, parent, name, label, command, color="black", kind="square", long_press=None):
-        """아이콘 단추 + 아래 이름 (B급PDF 맨 윗줄과 같은 모양)."""
-        f = tk.Frame(parent, bg=BG)
-        b = IconButton(f, self.icons, name, command, color=color, bg=BG, kind=kind,
+    def _icon_cell(self, parent, name, label, command, color="gray", kind="square", long_press=None,
+                   label_top=False, bg=None, fg=None):
+        """아이콘 단추 + 이름 (B급PDF 1.9.6과 같은 모양). label_top: 이름이 위, 그림이 아래 (맨 윗줄)."""
+        bg = bg or BG
+        f = tk.Frame(parent, bg=bg)
+        lab = tk.Label(f, text=label, bg=bg, fg=fg or INK, font=("Malgun Gothic", 8, "bold"))
+        if label_top:
+            lab.pack()
+        b = IconButton(f, self.icons, name, command, color=color, bg=bg, kind=kind,
                        long_press=long_press, long_ms=LONG_PRESS_MS, long_runs=False)
         b.pack()
-        tk.Label(f, text=label, bg=BG, fg=INK, font=("Malgun Gothic", 8, "bold")).pack()
-        return f, b
-
-    def _vsep(self, parent):
-        tk.Frame(parent, bg="#c9ccd3", width=1).pack(side="left", fill="y", padx=6, pady=8)
-
-    def _hsep(self, parent):
-        tk.Frame(parent, bg="#c9ccd3", height=1).pack(fill="x", pady=5)
-
-    def _row(self, parent, key, icon, name, desc, cmd, color="gray", long=None, pack=True):
-        """작은 둥근 아이콘 + 굵은 이름 + 옆에 작은 설명 (B급PDF 오른쪽 창과 같은 모양)."""
-        f = tk.Frame(parent, bg=BG)
-        if pack:
-            f.pack(fill="x", pady=1)
-        b = IconButton(f, self.icons, icon, cmd, color=color, bg=BG, kind="small",
-                       long_press=long, long_ms=LONG_PRESS_MS, long_runs=False)
-        b.pack(side="left")
-        t = tk.Frame(f, bg=BG)
-        t.pack(side="left", fill="x", expand=True, padx=(6, 0))
-        n = tk.Label(t, text=name, bg=BG, fg="#222", font=("Malgun Gothic", 9, "bold"), anchor="w", cursor="hand2")
-        n.pack(fill="x")
-        v = tk.StringVar(value=desc)
-        self._descs[key] = v
-        d = tk.Label(t, textvariable=v, bg=BG, fg="#777", font=("Malgun Gothic", 8), anchor="w",
-                     justify="left", wraplength=230, cursor="hand2")
-        d.pack(fill="x")
-        for w in (n, d, t):  # 글씨를 눌러도 단추와 같게 (길게 누르기 포함)
-            w.bind("<ButtonPress-1>", b._press)
-            w.bind("<ButtonRelease-1>", lambda e, b=b: b._release(self._fake_inside()))
-        self._rows[key] = f
-        self._names[key] = n
-        self._btns[key] = b
-        return b
+        if not label_top:
+            lab.pack()
+        lab.bind("<ButtonPress-1>", b._press)  # 이름을 눌러도 단추와 같게 (길게 누르기 포함)
+        lab.bind("<ButtonRelease-1>", lambda e, b=b: b._release(self._fake_inside()))
+        if kind == "small":
+            b._ib_zoom = 1.0
+            b.set_tint(INK)  # 색을 고르는 단추(색)만 나중에 그 색으로 칠한다
+        return f, b, lab
 
     @staticmethod
     def _fake_inside():
@@ -152,136 +136,52 @@ class App(tk.Tk):
         self._btns: dict[str, IconButton] = {}
         self._names: dict[str, tk.Label] = {}
         self._vars()
+        self._build_toolbar()
+        self._build_edit_bar()
+        self.status_box, self.status = appframe.make_status(self)
 
-        # ---- 맨 윗줄: 외곽 없는 아이콘 + 이름 ----
-        bar = tk.Frame(self, bg=BG, padx=8, pady=2)
-        bar.pack(fill="x")
-        for icon, label, cmd, long in (("png", "PNG 저장", self.save_png, self.pop_png),
-                                       ("pdf", "PDF 저장", self.save_pdf, self.pop_pdf),
-                                       ("to_bpdf", "B급PDF 보관함", self.to_bpdf, None)):
-            f, _b = self._icon_cell(bar, icon, label, cmd, long_press=long)
-            f.pack(side="left", padx=3)
-        self._vsep(bar)
-        f, _b = self._icon_cell(bar, "font_add", "글꼴 추가", self.add_font)
-        f.pack(side="left", padx=3)
-        f, _b = self._icon_cell(bar, "reseed", "다시 찍기", self._reseed)
-        f.pack(side="left", padx=3)
-        f, self.upd_btn = self._icon_cell(bar, "update", "업데이트", lambda: self.check_update(True))
-        f.pack(side="right")
-        tk.Label(bar, text="단추를 길게 누르면 설정 창이 열립니다", bg=BG, fg=INK,
-                 font=("Malgun Gothic", 8)).pack(side="right", padx=10)
-        tk.Frame(self, bg="#c9ccd3", height=1).pack(fill="x")
+        body = tk.Frame(self, bg=BG, padx=8)
+        body.pack(fill="both", expand=True, pady=(0, 6))
 
-        body = tk.Frame(self, bg=BG, padx=10, pady=8)
-        body.pack(fill="both", expand=True)
-
-        # ---- 왼쪽: 도장 종류 ----
-        left = tk.Frame(body, bg=BG, width=230)
-        left.pack(side="left", fill="y")
-        ttk.Label(left, text="도장 종류", style="Head.TLabel").pack(anchor="w", pady=(0, 4))
-        self._kind_btns = {}
-        for key, icon, tip in ((S.KIND_NAME, "k_mak", "목도장 · 이름 세 글자"),
-                               (S.KIND_ROUND, "k_round", "이름 + 인 · 네 글자"),
-                               (S.KIND_OFFICE, "k_office", "상호 + 가운데 글자"),
-                               (S.KIND_COPY, "k_copy", "51×11mm 스탬프"),
-                               (S.KIND_PLATE, "k_plate", "사업자 정보 여러 줄"),
-                               (S.KIND_REUSE, "k_reuse", "크기·각도 조정")):
-            self._kind_btns[key] = self._row(left, "kind:" + key, icon, key, tip,
-                                             lambda k=key: self._set_kind(k))
-        self._hsep(left)
-        tk.Label(left, text="종류를 누르면 글자 칸과 오른쪽 설정이\n그 도장에 맞게 바뀝니다.", bg=BG, fg="#999",
-                 font=("Malgun Gothic", 8), justify="left").pack(anchor="w")
-
-        tk.Frame(body, bg="#c9ccd3", width=1).pack(side="left", fill="y", padx=10)
-
-        # ---- 오른쪽: 설정 (아이콘 + 설명, 길게 누르면 설정 창) ----
-        rholder = tk.Frame(body, bg=BG)
-        rholder.pack(side="right", fill="y")
-        rc = tk.Canvas(rholder, highlightthickness=0, bg=BG, width=270)
-        rsb = ttk.Scrollbar(rholder, orient="vertical", command=rc.yview)
-        rc.configure(yscrollcommand=rsb.set)
-        rc.pack(side="left", fill="y", expand=True)
-        r = tk.Frame(rc, bg=BG)
-        win = rc.create_window(0, 0, window=r, anchor="nw")
-
-        def on_conf(_e=None):
-            rc.configure(scrollregion=(0, 0, r.winfo_reqwidth(), r.winfo_reqheight()),
-                         width=max(270, r.winfo_reqwidth()))
-            rc.itemconfigure(win, width=rc.winfo_width())
-            need = r.winfo_reqheight() > rc.winfo_height() + 2
-            if need and not rsb.winfo_ismapped():
-                rsb.pack(side="left", fill="y")
-            elif not need and rsb.winfo_ismapped():
-                rsb.pack_forget()
-                rc.yview_moveto(0)
-        r.bind("<Configure>", on_conf)
-        rc.bind("<Configure>", on_conf)
-
-        def wheel(e):
-            if r.winfo_reqheight() > rc.winfo_height() and str(e.widget).startswith(str(rholder)):
-                rc.yview_scroll(int(-e.delta / 120) or (-1 if getattr(e, "num", 0) == 4 else 1), "units")
-        for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
-            self.bind_all(seq, wheel, add="+")
-        tk.Frame(body, bg="#c9ccd3", width=1).pack(side="right", fill="y", padx=10)
-
-        ttk.Label(r, text="도장 설정", style="Head.TLabel").pack(anchor="w", pady=(0, 4))
-        self.opt_box = tk.Frame(r, bg=BG)
-        self.opt_box.pack(fill="x")
-        ob = self.opt_box
-        self._row(ob, "style", "font", "글씨체", "", self._next_style, long=self.pop_style, pack=False)
-        self._row(ob, "size", "size", "크기", "", lambda: self.pop_size(self._btns["size"]),
-                  long=self.pop_size, pack=False)
-        self._row(ob, "angle", "angle", "각도", "", lambda: self.pop_angle(self._btns["angle"]),
-                  long=self.pop_angle, pack=False)
-        self._row(ob, "shape", "shape", "모양", "", lambda: self.pop_shape(self._btns["shape"]),
-                  long=self.pop_shape, pack=False)
-        self._row(ob, "layout", "layout", "글자 배치", "", lambda: self._cycle(self.layout, S.LAYOUTS),
-                  long=self.pop_layout, pack=False)
-        self._row(ob, "mark", "mark", "맨 위 표시", "", lambda: self._cycle(self.mark, S.MARKS),
-                  long=self.pop_mark, pack=False)
-        self._row(ob, "order", "order", "읽는 순서", "", lambda: self._cycle(self.order, S.ORDERS),
-                  long=self.pop_order, pack=False)
-        self._row(ob, "add_in", "add_in", "'인' 붙이기", "", lambda: self._toggle(self.add_in), pack=False)
-        self._row(ob, "border", "border", "테두리 굵기", "", lambda: self.pop_border(self._btns["border"]),
-                  long=self.pop_border, pack=False)
-        self._row(ob, "color", "color", "색", "", lambda: self._cycle(self.color, list(S.COLORS.values())),
-                  long=self.pop_color, pack=False)
-        self._row(ob, "worn", "worn", "인주 느낌", "", lambda: self._toggle(self.worn), long=self.pop_worn,
-                  pack=False)
-        self._hsep(r)
-        ttk.Label(r, text="저장", style="Head.TLabel").pack(anchor="w", pady=(0, 4))
-        self._row(r, "png", "png", "PNG 그림 저장", "", self.save_png, "orange", long=self.pop_png)
-        self._row(r, "pdf", "pdf", "PDF 저장", "", self.save_pdf, "orange", long=self.pop_pdf)
-        self._row(r, "bpdf", "to_bpdf", "B급PDF 보관함에 넣기", "B급PDF [서명·도장]에서 바로 고르기",
-                  self.to_bpdf, "orange")
-
-        # ---- 가운데: 미리보기 + 도장 글자 ----
-        mid = tk.Frame(body, bg=BG)
-        mid.pack(side="left", fill="both", expand=True)
-        # 아래쪽(글자 칸, 실제 크기)을 먼저 놓아 창이 낮아도 잘리지 않게 한다
-        self.txt_frame = tk.Frame(mid, bg=BG)
-        self.txt_frame.pack(side="bottom", fill="x", pady=(8, 0))
-        self.txt_head = ttk.Label(self.txt_frame, style="Head.TLabel")
-        self.txt_head.pack(anchor="w")
+        # ---- 왼쪽: 도장 글자 (B급PDF의 '열린 파일' 자리) ----
+        left = tk.Frame(body, bg=BG)
+        left.pack(side="left", fill="y", padx=(0, 8))
+        hdr = tk.Frame(left, bg=BG, height=HEAD_H)
+        hdr.pack(fill="x")
+        hdr.pack_propagate(False)
+        self.txt_head = ttk.Label(hdr, style="Head.TLabel")
+        self.txt_head.pack(side="left")
+        self.txt_frame = tk.Frame(left, bg=BG)
+        self.txt_frame.pack(fill="x")
         self._build_text_inputs()
-        rs = tk.Frame(mid, bg=BG)
-        rs.pack(side="bottom", fill="x")
-        tk.Label(rs, image=self.icons.flat_icon("real_size", "gray"), bg=BG).pack(side="left")
-        self.small_lbl = tk.Label(rs, bg=BG, fg="#777", font=("Malgun Gothic", 8))
+        tk.Frame(left, bg="#dcdfe5", height=1).pack(fill="x", pady=8)
+        rs = tk.Frame(left, bg=BG)
+        rs.pack(fill="x")
+        rh = tk.Frame(rs, bg=BG)
+        rh.pack(fill="x")
+        tk.Label(rh, image=self.icons.flat_icon("real_size", "gray"), bg=BG).pack(side="left")
+        self.small_lbl = tk.Label(rh, bg=BG, fg=ACCENT, font=("Malgun Gothic", 9))
         self.small_lbl.pack(side="left", padx=(2, 6))
         self.small = tk.Label(rs, bg=BG)
-        self.small.pack(side="left")
+        self.small.pack(anchor="w", pady=(4, 0))
         self._small_ph = None
-        info = tk.Frame(mid, bg=BG)
-        info.pack(side="bottom", fill="x", pady=(4, 0))
-        self.real_lbl = tk.Label(info, bg=BG, fg="#555", font=("Malgun Gothic", 9), anchor="w", justify="left")
-        self.real_lbl.pack(side="left", fill="x", expand=True)
-        card = tk.Frame(mid, bg="white", highlightthickness=1, highlightbackground="#d5d8de")
-        card.pack(side="top", fill="both", expand=True)
-        self.prev = tk.Label(card, bg="white")
-        self.prev.pack(expand=True)
 
-        self.status_box, self.status = appframe.make_status(self)
+        # ---- 오른쪽: 미리보기 (어두운 바탕 위 흰 종이) ----
+        mid = tk.Frame(body, bg=BG)
+        mid.pack(side="left", fill="both", expand=True)
+        mh = tk.Frame(mid, bg=BG, height=HEAD_H)  # 왼쪽 머리줄과 같은 높이 → 윗선이 맞는다
+        mh.pack(fill="x")
+        mh.pack_propagate(False)
+        # 안내 줄을 먼저 놓아 창이 좁으면 미리보기 설명 쪽이 줄어든다
+        self.tool_hint = tk.Label(mh, bg=BG, fg=ACCENT, font=("Malgun Gothic", 9), anchor="e")
+        self.tool_hint.pack(side="right", padx=(12, 0))
+        self.real_lbl = tk.Label(mh, bg=BG, fg=ACCENT, font=("Malgun Gothic", 10), anchor="w")
+        self.real_lbl.pack(side="left", fill="x", expand=True)
+        card = tk.Frame(mid, bg=PREVIEW_BG)
+        card.pack(fill="both", expand=True)
+        self.prev = tk.Label(card, bg=PREVIEW_BG)
+        self.prev.pack(expand=True)
+        self._hover_hint(None)
 
         for v in (self.name, self.ring, self.center, self.layout, self.size, self.mark, self.mark_n,
                   self.order, self.add_in, self.color, self.worn, self.oval, self.fill, self.double,
@@ -292,6 +192,137 @@ class App(tk.Tk):
                   self.plate_w, self.plate_h, self.reuse_w, self.angle, self.png_dpi, self.a4, self.font_var, self.style_var):
             v.trace_add("write", lambda *a: self._refresh_descs())
         self._kind_changed(first=True)
+
+    # ---- 맨 윗줄: 얇은 선 아이콘, 이름이 위 ----
+    def _build_toolbar(self):
+        bar = tk.Frame(self, bg=BG, padx=8, pady=2)
+        bar.pack(fill="x")
+
+        def put(name, label, cmd, long=None):
+            f, b, _l = self._icon_cell(bar, name, label, cmd, "black", kind="square", long_press=long,
+                                       label_top=True)
+            f.pack(side="left", padx=3)
+            return b
+        put("png", "PNG", self.save_png, self.pop_png)
+        put("pdf", "PDF", self.save_pdf, self.pop_pdf)
+        put("to_bpdf", "B급PDF", self.to_bpdf)
+        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=4, pady=8)
+        put("font_add", "글꼴 추가", self.add_font)
+        put("reseed", "다시 찍기", self._reseed)
+        f, self.upd_btn, _l = self._icon_cell(bar, "update", "업데이트", lambda: self.check_update(True), "black",
+                                              kind="square", label_top=True)
+        f.pack(side="right")
+
+    # ---- 편집 줄: 빛·그림자 입체 아이콘, 이름이 아래 ----
+    KIND_ITEMS = ((S.KIND_NAME, "k_mak", "막도장", "막도장 (목도장) · 이름 세 글자, 세로 타원"),
+                  (S.KIND_ROUND, "k_round", "원형", "원형 도장 · 이름 + 인, 네 글자"),
+                  (S.KIND_OFFICE, "k_office", "사무소", "사무소 원형 도장 · 바깥에 상호, 가운데 글자"),
+                  (S.KIND_COPY, "k_copy", "원본대조필", "원본대조필 · 51×11mm 스탬프"),
+                  (S.KIND_PLATE, "k_plate", "명판", "명판 · 사업자 정보 여러 줄"),
+                  (S.KIND_REUSE, "k_reuse", "이면지", "이면지 재활용 도장 · 크기·각도 조정"))
+
+    def _build_edit_bar(self):
+        outer = tk.Frame(self, bg=BG, padx=8)
+        outer.pack(fill="x")
+        bar = tk.Frame(outer, bg=BG, height=60)
+        bar.pack(fill="x", pady=(2, 4))
+        self._cells: list[tuple[str, tk.Frame, bool]] = []
+
+        def cell(key, icon, label, cmd, long=None, gap=False, hint=None):
+            f, b, lab = self._icon_cell(bar, icon, label, cmd, "gray", kind="small", long_press=long)
+            self._descs.setdefault(key, tk.StringVar(value=hint or ""))
+            for w in (b, lab):
+                w.bind("<Enter>", lambda e, k=key: self._hover_hint(self._descs[k].get()), add="+")
+                w.bind("<Leave>", lambda e: self._hover_hint(None), add="+")
+            self._rows[key], self._btns[key], self._names[key] = f, b, lab
+            self._cells.append((key, f, gap))
+            return b
+
+        self._kind_btns = {}
+        for i, (k, icon, label, hint) in enumerate(self.KIND_ITEMS):
+            self._kind_btns[k] = cell("kind:" + k, icon, label, lambda k=k: self._set_kind(k), gap=False,
+                                      hint=hint)
+        first = True
+        for key, icon, label, cmd, long in (
+                ("style", "font", "글씨체", self._next_style, self.pop_style),
+                ("size", "size", "크기", lambda: self.pop_size(self._btns["size"]), self.pop_size),
+                ("angle", "angle", "각도", lambda: self.pop_angle(self._btns["angle"]), self.pop_angle),
+                ("shape", "shape", "모양", lambda: self.pop_shape(self._btns["shape"]), self.pop_shape),
+                ("layout", "layout", "배치", lambda: self._cycle(self.layout, S.LAYOUTS), self.pop_layout),
+                ("mark", "mark", "맨 위 표시", lambda: self._cycle(self.mark, S.MARKS), self.pop_mark),
+                ("order", "order", "읽는 순서", lambda: self._cycle(self.order, S.ORDERS), self.pop_order),
+                ("add_in", "add_in", "'인' 붙이기", lambda: self._toggle(self.add_in), None),
+                ("border", "border", "테두리", lambda: self.pop_border(self._btns["border"]), self.pop_border),
+                ("color", "color", "색", lambda: self._cycle(self.color, list(S.COLORS.values())), self.pop_color),
+                ("worn", "worn", "인주 느낌", lambda: self._toggle(self.worn), self.pop_worn)):
+            cell(key, icon, label, cmd, long, gap=first)
+            first = False
+        cell("png", "png", "PNG 저장", self.save_png, self.pop_png, gap=True)
+        cell("pdf", "pdf", "PDF 저장", self.save_pdf, self.pop_pdf)
+        # B급PDF 보관함: B급PDF와 이어지는 중요한 단추 → 맨 끝에 따로, 인주색 바탕 (B급PDF의 서명·도장과 같게)
+        f, b, lab = self._icon_cell(bar, "to_bpdf", "B급PDF에 넣기", self.to_bpdf, "gray", kind="small",
+                                    bg=STAMP_BG, fg=STAMP_INK)
+        f.configure(padx=7)
+        b.set_tint(STAMP_INK)
+        self._descs["bpdf"] = tk.StringVar(value="B급PDF 서명·도장 보관함에 넣기 · B급PDF [서명·도장]에서 바로 고릅니다")
+        for w in (b, lab):
+            w.bind("<Enter>", lambda e: self._hover_hint(self._descs["bpdf"].get()), add="+")
+            w.bind("<Leave>", lambda e: self._hover_hint(None), add="+")
+        self._rows["bpdf"], self._btns["bpdf"] = f, b
+        self._cells.append(("bpdf", f, True))
+        self._seps = {key: ttk.Separator(bar, orient="vertical") for key, _f, g in self._cells if g}
+        self._edit_bar = bar
+        bar.bind("<Configure>", lambda e: self._reflow())
+        self.after(50, self._reflow)
+        tk.Frame(self, bg="#dcdfe5", height=1).pack(fill="x", padx=8, pady=(0, 4))
+
+    def _reflow(self):
+        """창 폭에 맞춰 편집 줄 단추를 놓는다 (넘치면 다음 줄). 이 도장에 없는 설정은 숨긴다."""
+        bar = self._edit_bar
+        show = set(self.ROWS_BY_KIND.get(self.kind.get(), ()))
+        width = max(bar.winfo_width(), 200)
+        cells = [(k, f, g) for k, f, g in self._cells
+                 if not (k in self.OPT_KEYS and k not in show)]
+        for k, f, g in self._cells:
+            if (k, f, g) not in cells:
+                f.place_forget()
+        for s in self._seps.values():
+            s.place_forget()
+        row_h = max(f.winfo_reqheight() for _k, f, _g in cells) + 4
+        x = y = 0
+        last_group = None
+        for k, f, g in cells:
+            group = self._group(k)
+            gap = last_group is not None and group != last_group
+            last_group = group
+            w = f.winfo_reqwidth() + (GAP if gap else 0)
+            if x + w > width and x > 0:
+                x, y, gap = 0, y + row_h, False
+                w = f.winfo_reqwidth()
+            f.place(x=x + (GAP if gap else 0), y=y)
+            if gap:
+                sep = self._seps.get(k) or self._seps.setdefault(k, ttk.Separator(bar, orient="vertical"))
+                sep.place(x=x + GAP // 2, y=y + 6, height=row_h - 14)
+            x += w
+        bar.configure(height=y + row_h)
+
+    OPT_KEYS = ("style", "size", "angle", "shape", "layout", "mark", "order", "add_in", "border", "color", "worn")
+
+    def _group(self, key):
+        if key.startswith("kind:"):
+            return "kind"
+        if key in self.OPT_KEYS:
+            return "opt"
+        return "save" if key in ("png", "pdf") else key
+
+    def _hover_hint(self, text):
+        """단추에 마우스를 올리면 무엇을 하는지 안내 줄에 보여 준다 (떼면 기본 안내로)."""
+        if not hasattr(self, "tool_hint"):
+            return
+        if text:
+            self.tool_hint.configure(text=text, fg="#555")
+        else:
+            self.tool_hint.configure(text="누르면 바로 바뀌고, 길게 누르면 설정 창", fg=ACCENT)
 
     def _vars(self):
         self.kind = tk.StringVar(value=S.KIND_NAME)
@@ -342,7 +373,7 @@ class App(tk.Tk):
         self.center_tip = tk.Label(tf, bg=BG, fg="#888", font=("Malgun Gothic", 8),
                                    text="가운데 글자에 / 를 넣으면 줄을 나눕니다 (예: 대표/이사인)")
         self.copy_tip = tk.Label(tf, bg=BG, fg="#555", font=("Malgun Gothic", 9),
-                                 text="글자는 '원본대조필'로 정해져 있습니다. 오른쪽에서 글씨체와 색만 고르세요.")
+                                 text="글자는 '원본대조필'로 정해져 있습니다. 위 줄에서 글씨체와 색만 고르세요.")
         rf = self.reuse_frame = tk.Frame(tf, bg=BG)
         self._slider(rf, "크기", self.reuse_w, *S.REUSE_W_MM, "mm").pack(fill="x", pady=2)
         self._slider(rf, "각도", self.angle, -90, 90, "도").pack(fill="x", pady=2)
@@ -490,7 +521,6 @@ class App(tk.Tk):
         self.txt_head.configure(text="크기와 각도" if self._is_reuse else "도장 글자")
         for kk, b in self._kind_btns.items():
             b.set_active(kk == k)
-            self._names["kind:" + kk].configure(fg=ACCENT if kk == k else "#222")
         for w in (self.plate_frame, self.reuse_frame, self.copy_tip, self.name_row, self.ring_row, self.center_row, self.center_tip):
             w.pack_forget()
         if copy:
@@ -505,10 +535,8 @@ class App(tk.Tk):
             self.center_tip.pack(anchor="w", padx=(72, 0))
         else:
             self.name_row.pack(fill="x", pady=2)
-        for f in self._rows_in_opt():
-            f.pack_forget()
-        for key in self.ROWS_BY_KIND.get(k, ()):
-            self._rows[key].pack(fill="x", pady=1)
+        if hasattr(self, "_edit_bar"):
+            self._reflow()
         if not first:
             cur = self._size()
             if office and cur < 16:
@@ -519,9 +547,6 @@ class App(tk.Tk):
                 self.size.set(12.0)
         self._refresh_descs()
         self.refresh_preview()
-
-    def _rows_in_opt(self):
-        return [f for f in self._rows.values() if f.master is self.opt_box]
 
     def _cycle(self, var, values):
         values = list(values)
@@ -622,13 +647,9 @@ class App(tk.Tk):
                      font=("Malgun Gothic", 7)).pack(anchor="e", pady=(8, 0))
             pop.update_idletasks()
             pw, ph = pop.winfo_reqwidth(), pop.winfo_reqheight()
-            bx, by = btn.winfo_rootx(), btn.winfo_rooty()
-            if by - self.winfo_rooty() < 90:  # 맨 윗줄 단추: 아래에
-                x, y = bx - 10, by + btn.winfo_height() + 4
-            else:  # 오른쪽 창: 단추 왼쪽에
-                x, y = bx - pw - 10, by - 10
-                if x < self.winfo_rootx():
-                    x = bx + btn.winfo_width() + 10
+            x = btn.winfo_rootx()  # 단추 바로 아래에 (B급PDF 1.9와 같게)
+            x = max(self.winfo_rootx(), min(x, self.winfo_rootx() + self.winfo_width() - pw - 4))
+            y = btn.winfo_rooty() + btn.winfo_height() + 4
             y = max(self.winfo_rooty(), min(y, self.winfo_rooty() + self.winfo_height() - ph))
             pop.geometry(f"+{x}+{y}")
 
@@ -960,7 +981,7 @@ class App(tk.Tk):
             sbg.paste(sm, ((84 - sm.width) // 2, (119 - sm.height) // 2), sm)
         else:  # 화면에서 대략 실제 크기 (96dpi 기준)
             sm = S.render(sp, 96 / 25.4 * 1.0)
-            sbg = Image.new("RGB", (sm.width + 6, sm.height + 6), "#f4f5f7")
+            sbg = Image.new("RGB", (sm.width + 6, sm.height + 6), BG)
             sbg.paste(sm, (3, 3), sm)
         self.small_lbl.configure(text="A4에 찍으면" if sp.kind == S.KIND_REUSE else "실제 크기 느낌")
         self._small_ph = ImageTk.PhotoImage(sbg)
@@ -975,7 +996,7 @@ class App(tk.Tk):
             shape, dim = "사각", f"{sp.plate_w:g} × {sp.plate_h:g} mm"
         if sp.kind == S.KIND_REUSE:
             shape, dim = "사각", f"{sp.reuse_w:g} × {sp.reuse_w * S.REUSE_RATIO:.1f} mm · {self._angle_text(sp.angle)}"
-        self.real_lbl.configure(text=f"{sp.kind} · {shape} {dim} · {sp.style} · {fname}")
+        self.real_lbl.configure(text=f"미리보기 · {sp.kind} · {shape} {dim} · {sp.style} · {fname}")
 
     # ------------------------------------------------------------ 저장
     def _label(self) -> str:
