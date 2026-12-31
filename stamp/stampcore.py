@@ -64,7 +64,10 @@ PLATE_SIZE_MM = (65.0, 30.0)
 
 KIND_COPY = "원본대조필"
 KIND_REUSE = "이면지 재활용"
-KINDS = (KIND_NAME, KIND_ROUND, KIND_OFFICE, KIND_COPY, KIND_PLATE, KIND_REUSE)
+KIND_SQUARE = "사각 도장"
+KIND_SEAL = "서예 도장"
+KIND_FRAME = "내 도장틀"
+KINDS = (KIND_NAME, KIND_ROUND, KIND_OFFICE, KIND_COPY, KIND_PLATE, KIND_REUSE, KIND_SQUARE, KIND_SEAL, KIND_FRAME)
 COPY_TEXT = "원본대조필"
 COPY_SIZE_MM = (51.0, 11.0)  # 가로, 세로
 REUSE_TEXT = "이면지 재활용"
@@ -127,6 +130,14 @@ class StampSpec:
     color: str = "#c8161d"
     worn: bool = False                   # 실제 찍은 듯한 인주 느낌
     seed: int = 7
+    grid: int = 0                        # 사각·서예 도장 칸 수 (0이면 글자 수에 맞춰, 2=2×2 …)
+    grid_lines: bool = False             # 칸 나눔 선
+    seal_shape: str = "사각"             # 서예 도장 틀 모양
+    seal_style: str = "주문 (테두리 + 붉은 글자)"
+    seal_rough: bool = True              # 돌 도장처럼 거친 가장자리
+    frame_path: str = ""                 # 내 도장틀 그림 파일
+    frame_box: tuple = (50.0, 50.0, 62.0, 62.0)  # 글자 자리: 가운데 x, y, 너비, 높이 (%)
+    frame_knock: bool = False            # 글자를 비워 흰 글자로 (꽉 찬 틀)
     extra: dict = field(default_factory=dict)
 
     def copy(self, **kw) -> "StampSpec":
@@ -360,6 +371,12 @@ def render_mask(spec: StampSpec, ppm: float = 40.0) -> Image.Image:
         return _render_plate(spec, ppm)
     if spec.kind == KIND_REUSE:
         return _render_reuse(spec, ppm)
+    if spec.kind == KIND_SQUARE:
+        return _render_square(spec, ppm)
+    if spec.kind == KIND_SEAL:
+        return _render_seal(spec, ppm)
+    if spec.kind == KIND_FRAME:
+        return _render_frame(spec, ppm)
     return _render_name(spec, ppm)
 
 
@@ -833,6 +850,365 @@ def _worn(mask: Image.Image, seed: int, ppm: float) -> Image.Image:
     m = mask.filter(ImageFilter.GaussianBlur(max(0.4, ppm * 0.025)))
     m = ImageChops.multiply(m, shade)
     return ImageChops.multiply(m, dots)
+
+
+# ---------------------------------------------------------------- 사각 도장 · 서예 도장 · 내 도장틀 (1.7.0)
+def _text_chars(spec: StampSpec, dflt: str = "인") -> list[str]:
+    return [c for c in (spec.name or "").strip() if not c.isspace()] or [dflt]
+
+
+def square_grid(n: int, grid: int = 0) -> tuple[int, int]:
+    """글자 수 → (줄 수, 줄마다 글자 수). 4자=2×2, 9자=3×3, 16자=4×4. grid를 주면 그 칸 수."""
+    if grid:
+        return grid, grid
+    g = max(1, math.ceil(math.sqrt(n)))
+    cols = math.ceil(n / g)  # 6자 = 세로 3자씩 2줄
+    return cols, g
+
+
+def _grid_cells(chars, x0, y0, x1, y1, order, grid=0, gap=0.0):
+    """네모 안을 칸으로 나눠 글자 자리를 정한다. 세로로 읽기는 오른쪽 줄부터(도장 전통), 가로는 위 줄부터."""
+    n = len(chars)
+    ncol, nrow = square_grid(n, grid)
+    if order == ORDER_ROW:
+        nrow, ncol = ncol, nrow
+    cw, rh = (x1 - x0) / ncol, (y1 - y0) / nrow
+    cells = []
+    for i, ch in enumerate(chars[:ncol * nrow]):
+        if order == ORDER_ROW:
+            r, c = divmod(i, ncol)
+        else:
+            c, r = divmod(i, nrow)
+            c = ncol - 1 - c
+        cells.append((ch, x0 + c * cw + gap, y0 + r * rh + gap, x0 + (c + 1) * cw - gap, y0 + (r + 1) * rh - gap))
+    return cells, ncol, nrow, cw, rh
+
+
+def _draw_glyphs(layer: Image.Image, spec: StampSpec, cells, value: int = 255) -> None:
+    for ch, a0, b0, a1, b1 in cells:
+        w, h = int(a1 - a0), int(b1 - b0)
+        if w >= 2 and h >= 2:
+            layer.paste(value, (int(a0), int(b0)), glyph_mask(ch, spec, w, h, stretch_limit=1.35))
+
+
+def _grid_lines(d, x0, y0, x1, y1, ncol, nrow, lw, value=255):
+    for c in range(1, ncol):
+        x = x0 + (x1 - x0) * c / ncol
+        d.rectangle([x - lw / 2, y0, x + lw / 2, y1], fill=value)
+    for r in range(1, nrow):
+        y = y0 + (y1 - y0) * r / nrow
+        d.rectangle([x0, y - lw / 2, x1, y + lw / 2], fill=value)
+
+
+def _render_square(spec: StampSpec, ppm: float) -> Image.Image:
+    """사각 도장: 4자(2×2)·9자(3×3)·16자(4×4) 등. 오른쪽 위부터 세로로 읽는다."""
+    W = mm_to_px(spec.size_mm, ppm)
+    pad = max(2, int(ppm * 0.3))
+    im = Image.new("L", (W + 2 * pad, W + 2 * pad), 0)
+    d = ImageDraw.Draw(im)
+    bw = max(1, round((spec.border_mm or _auto_border(spec.size_mm)) * ppm))
+    x0, y0, x1, y1 = pad, pad, pad + W - 1, pad + W - 1
+    d.rounded_rectangle([x0, y0, x1, y1], radius=W * 0.04, outline=255, width=bw)
+    inset = bw
+    if spec.double_ring:
+        g2 = bw * 1.2
+        d.rounded_rectangle([x0 + bw + g2, y0 + bw + g2, x1 - bw - g2, y1 - bw - g2], radius=W * 0.03,
+                            outline=255, width=max(1, bw // 2))
+        inset = bw + g2 + max(1, bw // 2)
+    m = inset + ppm * 0.35
+    ix0, iy0, ix1, iy1 = x0 + m, y0 + m, x1 - m, y1 - m
+    chars = _text_chars(spec, "인")
+    gap = ppm * 0.12
+    cells, ncol, nrow, cw, rh = _grid_cells(chars, ix0, iy0, ix1, iy1, spec.order, spec.grid, gap)
+    if spec.grid_lines:
+        _grid_lines(d, x0 + inset, y0 + inset, x1 - inset, y1 - inset, ncol, nrow, max(1, bw * 0.6))
+        cells = [(c, a0 + ppm * 0.2, b0 + ppm * 0.2, a1 - ppm * 0.2, b1 - ppm * 0.2) for c, a0, b0, a1, b1 in cells]
+    _draw_glyphs(im, spec, cells)
+    return im
+
+
+SEAL_SQUARE = "사각"
+SEAL_CIRCLE = "원"
+SEAL_OVAL = "타원"
+SEAL_HEX = "육각"
+SEAL_TALL = "세로 네모"
+SEAL_WIDE = "가로 네모"
+SEAL_GOURD = "호리병"
+SEAL_STONE = "자연석"
+SEAL_SHAPES = (SEAL_SQUARE, SEAL_CIRCLE, SEAL_OVAL, SEAL_HEX, SEAL_TALL, SEAL_WIDE, SEAL_GOURD, SEAL_STONE)
+SEAL_RATIO = {SEAL_SQUARE: 1.0, SEAL_CIRCLE: 1.0, SEAL_OVAL: 1.35, SEAL_HEX: 0.88, SEAL_TALL: 2.6,
+              SEAL_WIDE: 0.42, SEAL_GOURD: 1.65, SEAL_STONE: 1.0}  # 세로/가로
+SEAL_RED = "주문 (테두리 + 붉은 글자)"
+SEAL_WHITE = "백문 (붉은 바탕 + 흰 글자)"
+SEAL_STYLES = (SEAL_RED, SEAL_WHITE)
+
+
+def seal_size(spec: StampSpec) -> tuple[float, float]:
+    return spec.size_mm, spec.size_mm * SEAL_RATIO.get(spec.seal_shape, 1.0)
+
+
+def _seal_shape(shape: str, W: int, H: int, inset: float, seed: int) -> Image.Image:
+    """틀 모양 마스크 (속이 찬). inset 만큼 안으로 줄인 모양."""
+    k = 4  # 크게 그려 줄여 매끈하게
+    im = Image.new("L", (W * k, H * k), 0)
+    d = ImageDraw.Draw(im)
+    i = inset * k
+    x0, y0, x1, y1 = i, i, W * k - 1 - i, H * k - 1 - i
+    w, h = x1 - x0, y1 - y0
+    if w > 2 and h > 2:
+        if shape in (SEAL_CIRCLE, SEAL_OVAL):
+            d.ellipse([x0, y0, x1, y1], fill=255)
+        elif shape == SEAL_HEX:
+            q = w * 0.25
+            d.polygon([(x0, y0 + h / 2), (x0 + q, y0), (x1 - q, y0), (x1, y0 + h / 2), (x1 - q, y1), (x0 + q, y1)],
+                      fill=255)
+        elif shape == SEAL_GOURD:
+            # 위는 작은 둥근 머리, 아래는 큰 몸통 (서로 이어진 호리병)
+            bl = w * 0.04  # 이음새를 매끈하게 흐린 만큼 안쪽에 그린다 (가장자리가 납작해지지 않게)
+            ww = w - 2 * bl
+            rt, rb = ww * 0.37, ww * 0.5
+            ct = y0 + bl + rt
+            cb = y1 - bl - rb
+            mx = x0 + w / 2
+            d.ellipse([mx - rt, ct - rt, mx + rt, ct + rt], fill=255)
+            d.ellipse([mx - rb, cb - rb, mx + rb, cb + rb], fill=255)
+            neck = ww * 0.27
+            d.rectangle([mx - neck, ct, mx + neck, cb], fill=255)
+            im = im.filter(ImageFilter.GaussianBlur(bl)).point(lambda v: 255 if v > 100 else 0)
+        elif shape == SEAL_STONE:
+            rnd = random.Random(seed * 31 + 5)
+            cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+            amps = [rnd.uniform(0.03, 0.07) for _ in range(4)]
+            phs = [rnd.uniform(0, 6.28) for _ in range(4)]
+            pts = []
+            for t in range(180):
+                a = 2 * math.pi * t / 180
+                r = 1 - sum(am * (1 + math.sin(a * (f + 2) + ph)) / 2 for am, f, ph in zip(amps, range(4), phs))
+                pts.append((cx + w / 2 * r * math.cos(a), cy + h / 2 * r * math.sin(a)))
+            d.polygon(pts, fill=255)
+        else:  # 사각·세로 네모·가로 네모: 모서리를 살짝 둥글게
+            d.rounded_rectangle([x0, y0, x1, y1], radius=min(w, h) * 0.06, fill=255)
+    return im.resize((W, H), Image.LANCZOS)
+
+
+def _rough(mask: Image.Image, seed: int, ppm: float, amount: float = 1.0) -> Image.Image:
+    """돌 도장을 찍은 듯 가장자리를 거칠게 하고 군데군데 인주가 빠지게."""
+    if amount <= 0:
+        return mask
+    rnd = random.Random(seed * 7 + 1)
+    w, h = mask.size
+    cell = max(2, int(ppm * 0.18))
+    small = Image.new("L", (max(2, w // cell), max(2, h // cell)))
+    small.putdata([rnd.randint(0, 255) for _ in range(small.width * small.height)])
+    noise = small.resize((w, h), Image.BICUBIC)
+    m = mask.filter(ImageFilter.GaussianBlur(max(0.6, ppm * 0.09 * amount)))
+    # 문턱값을 흔들어 가장자리를 들쭉날쭉하게
+    m = ImageChops.add(m, noise.point(lambda v: int((v - 128) * 0.55 * amount) + 128), scale=1.0, offset=-128)
+    m = m.point(lambda v: 255 if v > 128 else 0)
+    # 큰 얼룩: 인주가 덜 묻은 곳 (흰 긁힘)
+    holes = Image.new("L", (w, h), 255)
+    hd = ImageDraw.Draw(holes)
+    for _ in range(int(w * h / (ppm * ppm) * 0.05 * amount)):
+        x, y = rnd.uniform(0, w), rnd.uniform(0, h)
+        r = rnd.uniform(0.05, 0.25) * ppm
+        if rnd.random() < 0.5:
+            hd.ellipse([x - r, y - r, x + r, y + r], fill=0)
+        else:
+            a = rnd.uniform(0, 3.14)
+            L = r * rnd.uniform(3, 8)
+            hd.line([x, y, x + L * math.cos(a), y + L * math.sin(a)], fill=0, width=max(1, int(r * 0.5)))
+    holes = holes.filter(ImageFilter.GaussianBlur(max(0.5, ppm * 0.03)))
+    return ImageChops.multiply(m.filter(ImageFilter.GaussianBlur(max(0.4, ppm * 0.02))), holes)
+
+
+def _seal_text_cells(spec: StampSpec, shape: str, W: int, H: int, inset: float, ppm: float):
+    chars = _text_chars(spec, "印")
+    n = len(chars)
+    m = inset
+    x0, y0, x1, y1 = m, m, W - m, H - m
+    if shape in (SEAL_CIRCLE, SEAL_OVAL, SEAL_STONE):  # 둥근 틀: 네모를 안쪽으로
+        k = 0.15
+        x0, x1 = x0 + (x1 - x0) * k, x1 - (x1 - x0) * k
+        y0, y1 = y0 + (y1 - y0) * k, y1 - (y1 - y0) * k
+    elif shape == SEAL_HEX:
+        x0, x1 = x0 + (x1 - x0) * 0.17, x1 - (x1 - x0) * 0.17
+        y0, y1 = y0 + (y1 - y0) * 0.06, y1 - (y1 - y0) * 0.06
+    elif shape == SEAL_GOURD:  # 몸통 한가운데에
+        y0 = y0 + (y1 - y0) * 0.12
+        x0, x1 = x0 + (x1 - x0) * 0.2, x1 - (x1 - x0) * 0.2
+        y1 = y1 - (y1 - y0) * 0.08
+    grid = spec.grid
+    order = spec.order
+    if shape == SEAL_TALL and not grid:  # 긴 틀은 한 줄로
+        return _grid_cells(chars, x0, y0, x1, y1, ORDER_COL, 0, ppm * 0.1)[0] if n == 1 else \
+            _cells_line(chars, x0, y0, x1, y1, vertical=True, gap=ppm * 0.1)
+    if shape == SEAL_WIDE and not grid:
+        return _cells_line(chars, x0, y0, x1, y1, vertical=False, gap=ppm * 0.1)
+    return _grid_cells(chars, x0, y0, x1, y1, order, grid, ppm * 0.1)[0]
+
+
+def _cells_line(chars, x0, y0, x1, y1, vertical: bool, gap: float):
+    n = len(chars)
+    out = []
+    for i, ch in enumerate(chars):
+        if vertical:
+            s = (y1 - y0) / n
+            out.append((ch, x0 + gap, y0 + i * s + gap, x1 - gap, y0 + (i + 1) * s - gap))
+        else:
+            s = (x1 - x0) / n
+            out.append((ch, x0 + i * s + gap, y0 + gap, x0 + (i + 1) * s - gap, y1 - gap))
+    return out
+
+
+def _render_seal(spec: StampSpec, ppm: float) -> Image.Image:
+    """서예 도장(낙관): 여러 틀 모양, 주문(붉은 글자)·백문(흰 글자), 칸 나눔, 거친 가장자리."""
+    wmm, hmm = seal_size(spec)
+    W, H = mm_to_px(wmm, ppm), mm_to_px(hmm, ppm)
+    pad = max(2, int(ppm * 0.4))
+    shape = spec.seal_shape if spec.seal_shape in SEAL_SHAPES else SEAL_SQUARE
+    bw = max(1, round((spec.border_mm or max(0.5, min(wmm, hmm) * 0.06)) * ppm))
+    outer = _seal_shape(shape, W, H, 0, spec.seed)
+    white = spec.seal_style == SEAL_WHITE
+    body = Image.new("L", (W, H), 0)
+    if white:
+        body.paste(outer)
+        inset = bw * 1.2 + ppm * 0.2
+        value = 0
+    else:
+        inner = _seal_shape(shape, W, H, bw, spec.seed)
+        body.paste(ImageChops.subtract(outer, inner))
+        inset = bw + ppm * 0.35
+        value = 255
+    cells = _seal_text_cells(spec, shape, W, H, inset, ppm)
+    if spec.grid_lines and len(cells) > 1:
+        d = ImageDraw.Draw(body)
+        xs = sorted({round(c[1]) for c in cells} | {round(c[3]) for c in cells})
+        lw = max(1, bw * 0.55)
+        ys = sorted({round(c[2]) for c in cells} | {round(c[4]) for c in cells})
+        clipm = outer if white else _seal_shape(shape, W, H, bw * 0.5, spec.seed)
+        lines = Image.new("L", (W, H), 0)
+        ld = ImageDraw.Draw(lines)
+        mids_x = [(a + b) / 2 for a, b in zip(xs[1::2], xs[2::2])]
+        mids_y = [(a + b) / 2 for a, b in zip(ys[1::2], ys[2::2])]
+        for x in mids_x:
+            ld.rectangle([x - lw / 2, 0, x + lw / 2, H], fill=255)
+        for y in mids_y:
+            ld.rectangle([0, y - lw / 2, W, y + lw / 2], fill=255)
+        lines = ImageChops.multiply(lines, clipm)
+        if white:
+            body = ImageChops.subtract(body, lines)
+        else:
+            body = ImageChops.lighter(body, lines)
+        _ = d
+    glyphs = Image.new("L", (W, H), 0)
+    _draw_glyphs(glyphs, spec, cells)
+    body = ImageChops.subtract(body, glyphs) if white else ImageChops.lighter(body, glyphs)
+    body = ImageChops.multiply(body, outer)  # 틀 밖으로는 나가지 않게
+    if spec.seal_rough:
+        body = _rough(body, spec.seed, ppm, 1.0)
+    im = Image.new("L", (W + 2 * pad, H + 2 * pad), 0)
+    im.paste(body, (pad, pad))
+    return im
+
+
+# ---- 내 도장틀: 사용자가 넣은 그림을 틀로 쓴다
+_FRAME_CACHE: dict = {}
+
+
+def frame_image(path: str) -> Image.Image | None:
+    """그림 파일 → 잉크 마스크(L, 255=잉크). 투명 배경 PNG는 투명도를, 아니면 흰 바탕을 빼고 진하기를 쓴다."""
+    if not path:
+        return None
+    try:
+        st = Path(path).stat()
+    except OSError:
+        return None
+    key = (path, st.st_mtime, st.st_size)
+    hit = _FRAME_CACHE.get(key)
+    if hit is not None:
+        return hit
+    src = Image.open(path)
+    src.load()
+    rgba = src.convert("RGBA")
+    big = max(rgba.size)
+    if big > 1600:
+        f = 1600 / big
+        rgba = rgba.resize((max(1, int(rgba.width * f)), max(1, int(rgba.height * f))), Image.LANCZOS)
+    a = rgba.getchannel("A")
+    rgb = Image.new("RGB", rgba.size, "white")
+    rgb.paste(rgba, (0, 0), rgba)
+    # 흰 바탕에서 얼마나 떨어졌나: 밝기 + 채도 (빨간 인주도 잘 잡히게)
+    r, g, b = rgb.split()
+    lum = Image.merge("RGB", (r, g, b)).convert("L")
+    mx = ImageChops.lighter(ImageChops.lighter(r, g), b)
+    mn = ImageChops.darker(ImageChops.darker(r, g), b)
+    sat = ImageChops.subtract(mx, mn)
+    dark = ImageChops.invert(lum)
+    ink = ImageChops.lighter(dark, sat)
+    ink = ink.point(lambda v: 0 if v < 40 else min(255, int((v - 40) * 255 / 120)))
+    if a.getextrema()[0] < 250:  # 투명한 곳이 있으면 그것도 쓴다
+        ink = ImageChops.multiply(ink, a)
+    bb = ink.point(lambda v: 255 if v > 60 else 0).getbbox()
+    if bb:
+        ink = ink.crop(bb)
+    _FRAME_CACHE.clear()
+    _FRAME_CACHE[key] = ink
+    return ink
+
+
+def frame_size(spec: StampSpec) -> tuple[float, float]:
+    ink = frame_image(spec.frame_path)
+    if ink is None:
+        return spec.size_mm, spec.size_mm
+    return spec.size_mm, spec.size_mm * ink.height / max(1, ink.width)
+
+
+def _render_frame(spec: StampSpec, ppm: float) -> Image.Image:
+    """내 도장틀: 불러온 그림을 틀로, 글자 자리(가로·세로 위치와 크기, %)에 글자를 넣는다."""
+    wmm, hmm = frame_size(spec)
+    W, H = mm_to_px(wmm, ppm), mm_to_px(hmm, ppm)
+    pad = max(2, int(ppm * 0.3))
+    ink = frame_image(spec.frame_path)
+    body = Image.new("L", (W, H), 0)
+    if ink is not None:
+        body.paste(ink.resize((W, H), Image.LANCZOS))
+    else:  # 그림이 없으면 네모 틀
+        bw = max(1, round(_auto_border(spec.size_mm) * ppm))
+        ImageDraw.Draw(body).rectangle([0, 0, W - 1, H - 1], outline=255, width=bw)
+    fx, fy, fw, fh = spec.frame_box
+    bx0, by0 = W * (fx - fw / 2) / 100, H * (fy - fh / 2) / 100
+    bx1, by1 = W * (fx + fw / 2) / 100, H * (fy + fh / 2) / 100
+    chars = _text_chars(spec, "印")
+    cells = _grid_cells(chars, bx0, by0, bx1, by1, spec.order, spec.grid, ppm * 0.1)[0]
+    glyphs = Image.new("L", (W, H), 0)
+    _draw_glyphs(glyphs, spec, cells)
+    if spec.frame_knock:  # 꽉 찬 틀이면 글자를 비워 흰 글자로
+        body = ImageChops.subtract(body, glyphs)
+    else:
+        body = ImageChops.lighter(body, glyphs)
+    if spec.seal_rough:
+        body = _rough(body, spec.seed, ppm, 0.7)
+    im = Image.new("L", (W + 2 * pad, H + 2 * pad), 0)
+    im.paste(body, (pad, pad))
+    return im
+
+
+def stamp_size_mm(spec: StampSpec) -> tuple[float, float]:
+    """도장 가로·세로 (mm, 여백 빼고)."""
+    k = spec.kind
+    if k == KIND_COPY:
+        return COPY_SIZE_MM
+    if k == KIND_PLATE:
+        return spec.plate_w, spec.plate_h
+    if k == KIND_REUSE:
+        return reuse_box(spec)
+    if k == KIND_SEAL:
+        return seal_size(spec)
+    if k == KIND_FRAME:
+        return frame_size(spec)
+    if k == KIND_NAME and spec.oval:
+        return spec.size_mm, spec.size_mm * OVAL_RATIO
+    return spec.size_mm, spec.size_mm
 
 
 def hex_rgb(h: str) -> tuple[int, int, int]:

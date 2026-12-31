@@ -22,13 +22,14 @@ import winpos
 from iconbutton import INK, IconButton, IconSet
 
 APP_NAME = "B급stamp"
-APP_VERSION = "1.6.1"
+APP_VERSION = "1.7.0"
 FONT_UI = ("Malgun Gothic", 10)
 PREVIEW = 440
 BG = "#f6f7f9"  # 화면 바탕 (B급PDF 1.9와 같게)
 STAMP_BG, STAMP_INK = "#fdecea", "#c8281e"  # B급PDF로 보내는 단추 강조 (인주색)
 PREVIEW_BG = "#5b6070"  # 미리보기 바탕 (B급PDF와 같은 어두운 회색)
 GAP = 16  # 편집 줄 묶음 사이 간격
+KIND_ZOOM = 1.18  # 도장 종류 아이콘을 조금 크게 (사용자 요청)
 HEAD_H = 24  # 왼쪽·미리보기 머리줄 높이
 ACCENT = "#1f5aa6"
 LONG_PRESS_MS = 500
@@ -185,11 +186,15 @@ class App(tk.Tk):
 
         for v in (self.name, self.ring, self.center, self.layout, self.size, self.mark, self.mark_n,
                   self.order, self.add_in, self.color, self.worn, self.oval, self.fill, self.double,
-                  self.inner, self.border, self.plate_border, self.reuse_w, self.angle):
+                  self.inner, self.border, self.plate_border, self.reuse_w, self.angle, self.sq_text, self.grid,
+                  self.grid_lines, self.seal_shape, self.seal_style, self.seal_rough, self.frame_path, self.frame_knock,
+                  *self.fbox):
             v.trace_add("write", lambda *a: self.refresh_preview())
         for v in (self.layout, self.size, self.mark, self.mark_n, self.order, self.add_in, self.color,
                   self.worn, self.oval, self.fill, self.double, self.inner, self.border, self.plate_border,
-                  self.plate_w, self.plate_h, self.reuse_w, self.angle, self.png_dpi, self.a4, self.font_var, self.style_var):
+                  self.plate_w, self.plate_h, self.reuse_w, self.angle, self.png_dpi, self.a4, self.font_var, self.style_var,
+                  self.sq_text, self.grid, self.grid_lines, self.seal_shape, self.seal_style, self.seal_rough,
+                  self.frame_path, self.frame_knock, *self.fbox):
             v.trace_add("write", lambda *a: self._refresh_descs())
         self._kind_changed(first=True)
 
@@ -219,7 +224,10 @@ class App(tk.Tk):
                   (S.KIND_OFFICE, "k_office", "사무소", "사무소 원형 도장 · 바깥에 상호, 가운데 글자"),
                   (S.KIND_COPY, "k_copy", "원본대조필", "원본대조필 · 51×11mm 스탬프"),
                   (S.KIND_PLATE, "k_plate", "명판", "명판 · 사업자 정보 여러 줄"),
-                  (S.KIND_REUSE, "k_reuse", "이면지", "이면지 재활용 도장 · 크기·각도 조정"))
+                  (S.KIND_REUSE, "k_reuse", "이면지", "이면지 재활용 도장 · 크기·각도 조정"),
+                  (S.KIND_SQUARE, "k_square", "사각", "사각 도장 · 4자(2×2)·9자(3×3)·16자(4×4), 오른쪽 위부터 세로로"),
+                  (S.KIND_SEAL, "k_seal", "서예", "서예 도장(낙관) · 사각·원·타원·육각·긴 네모·호리병·자연석, 주문/백문"),
+                  (S.KIND_FRAME, "k_frame", "내 도장틀", "내 도장틀 · 도장틀 그림을 불러와 그 안에 글자 넣기"))
 
     def _build_edit_bar(self):
         outer = tk.Frame(self, bg=BG, padx=8)
@@ -242,10 +250,17 @@ class App(tk.Tk):
         for i, (k, icon, label, hint) in enumerate(self.KIND_ITEMS):
             self._kind_btns[k] = cell("kind:" + k, icon, label, lambda k=k: self._set_kind(k), gap=False,
                                       hint=hint)
+            self._kind_btns[k].set_tint(STAMP_INK, zoom=KIND_ZOOM)  # 도장 종류는 인주색, 도장처럼 조금 크게
         first = True
         for key, icon, label, cmd, long in (
                 ("style", "font", "글씨체", self._next_style, self.pop_style),
                 ("size", "size", "크기", lambda: self.pop_size(self._btns["size"]), self.pop_size),
+                ("frame", "frame", "틀 그림", self.load_frame, self.pop_frame),
+                ("tbox", "tbox", "글자 자리", lambda: self.pop_tbox(self._btns["tbox"]), self.pop_tbox),
+                ("seal_shape", "seal_shape", "틀 모양", lambda: self._cycle(self.seal_shape, S.SEAL_SHAPES),
+                 self.pop_seal_shape),
+                ("seal_style", "seal_style", "주문/백문", lambda: self._cycle(self.seal_style, S.SEAL_STYLES), None),
+                ("grid", "grid", "칸", lambda: self.pop_grid(self._btns["grid"]), self.pop_grid),
                 ("angle", "angle", "각도", lambda: self.pop_angle(self._btns["angle"]), self.pop_angle),
                 ("shape", "shape", "모양", lambda: self.pop_shape(self._btns["shape"]), self.pop_shape),
                 ("layout", "layout", "배치", lambda: self._cycle(self.layout, S.LAYOUTS), self.pop_layout),
@@ -306,7 +321,8 @@ class App(tk.Tk):
             x += w
         bar.configure(height=y + row_h)
 
-    OPT_KEYS = ("style", "size", "angle", "shape", "layout", "mark", "order", "add_in", "border", "color", "worn")
+    OPT_KEYS = ("style", "size", "frame", "tbox", "seal_shape", "seal_style", "grid", "angle", "shape", "layout",
+                "mark", "order", "add_in", "border", "color", "worn")
 
     def _group(self, key):
         if key.startswith("kind:"):
@@ -356,6 +372,15 @@ class App(tk.Tk):
         self.reuse_w = tk.DoubleVar(value=60)
         self.angle = tk.DoubleVar(value=15)
         self.png_dpi = tk.IntVar(value=600)
+        self.sq_text = tk.StringVar(value="吉祥如意")
+        self.grid = tk.IntVar(value=0)
+        self.grid_lines = tk.BooleanVar(value=False)
+        self.seal_shape = tk.StringVar(value=S.SEAL_SQUARE)
+        self.seal_style = tk.StringVar(value=S.SEAL_RED)
+        self.seal_rough = tk.BooleanVar(value=True)
+        self.frame_path = tk.StringVar(value="")
+        self.fbox = [tk.DoubleVar(value=v) for v in (50.0, 50.0, 62.0, 62.0)]
+        self.frame_knock = tk.BooleanVar(value=False)
         self.a4 = tk.BooleanVar(value=False)
 
     def _entry(self, parent, label, var, width=26):
@@ -394,6 +419,10 @@ class App(tk.Tk):
         self.name_row = self._entry(tf, "이름", self.name)
         self.ring_row = self._entry(tf, "바깥 글자", self.ring)
         self.center_row = self._entry(tf, "가운데 글자", self.center)
+        self.sq_row = self._entry(tf, "도장 글자", self.sq_text)
+        self.sq_tip = tk.Label(tf, bg=BG, fg="#888", font=("Malgun Gothic", 8), justify="left",
+                               text="4자 = 2×2, 9자 = 3×3, 16자 = 4×4 칸 · 오른쪽 위부터 세로로 읽습니다\n"
+                                    "(가로로 읽으려면 [읽는 순서]) · 漢 단추로 한자를 그려 넣을 수 있습니다")
         self.center_tip = tk.Label(tf, bg=BG, fg="#888", font=("Malgun Gothic", 8),
                                    text="가운데 글자에 / 를 넣으면 줄을 나눕니다 (예: 대표/이사인)")
         self.copy_tip = tk.Label(tf, bg=BG, fg="#555", font=("Malgun Gothic", 9),
@@ -528,6 +557,9 @@ class App(tk.Tk):
         S.KIND_COPY: ("style", "size", "border", "color", "worn"),
         S.KIND_PLATE: ("style", "size", "shape", "color", "worn"),
         S.KIND_REUSE: ("style", "size", "angle", "border", "color", "worn"),
+        S.KIND_SQUARE: ("style", "size", "grid", "order", "shape", "border", "color", "worn"),
+        S.KIND_SEAL: ("style", "size", "seal_shape", "seal_style", "grid", "order", "border", "color", "worn"),
+        S.KIND_FRAME: ("style", "size", "frame", "tbox", "grid", "order", "color", "worn"),
     }
 
     def _set_kind(self, k):
@@ -547,9 +579,13 @@ class App(tk.Tk):
         self.txt_head.configure(text="크기와 각도" if self._is_reuse else "도장 글자")
         for kk, b in self._kind_btns.items():
             b.set_active(kk == k)
-        for w in (self.plate_frame, self.reuse_frame, self.copy_tip, self.name_row, self.ring_row, self.center_row, self.center_tip):
+        for w in (self.plate_frame, self.reuse_frame, self.copy_tip, self.name_row, self.ring_row, self.center_row,
+                  self.center_tip, self.sq_row, self.sq_tip):
             w.pack_forget()
-        if copy:
+        if k in (S.KIND_SQUARE, S.KIND_SEAL, S.KIND_FRAME):
+            self.sq_row.pack(fill="x", pady=2)
+            self.sq_tip.pack(anchor="w", padx=(72, 0))
+        elif copy:
             self.copy_tip.pack(anchor="w", pady=4)
         elif plate:
             self.plate_frame.pack(fill="x", pady=(2, 0))
@@ -571,6 +607,12 @@ class App(tk.Tk):
                 self.size.set(15.0)
             elif k == S.KIND_NAME and cur > 20:
                 self.size.set(12.0)
+            elif k == S.KIND_SQUARE and not (10 <= cur <= 40):
+                self.size.set(15.0)
+            elif k == S.KIND_SEAL and not (6 <= cur <= 40):
+                self.size.set(14.0)
+            elif k == S.KIND_FRAME and not (8 <= cur <= 60):
+                self.size.set(20.0)
         self._refresh_descs()
         self.refresh_preview()
 
@@ -620,6 +662,8 @@ class App(tk.Tk):
                    "구분 원 있음" if self.inner.get() else "구분 원 없음"]
         elif k == S.KIND_PLATE:
             shp = ["사각 테두리 있음" if self.plate_border.get() else "테두리 없음"]
+        elif k == S.KIND_SQUARE:
+            shp = ["테두리 두 줄" if self.double.get() else "테두리 한 줄"]
         else:
             shp = ["타원형" if self.oval.get() else "원형", "꽉 채우기" if self.fill.get() else "여백 두기"]
         d["shape"].set(" · ".join(shp))
@@ -633,6 +677,23 @@ class App(tk.Tk):
         d["border"].set(("자동" if b < 0.2 else f"{b:.1f} mm"))
         d["color"].set(f"{self._color_name()}{hold}")
         d["worn"].set(("켬: 실제로 찍은 느낌" if self.worn.get() else "끔: 깨끗한 선") + hold)
+        n = len([c for c in self.sq_text.get() if not c.isspace()])
+        g = int(self.grid.get() or 0)
+        if g:
+            gt = f"{g}×{g} 칸"
+        else:
+            nc, nr = S.square_grid(max(1, n))
+            gt = f"자동 ({n}자 → {nr}×{nc})"
+        d["grid"].set(gt + (" · 칸 나눔 선" if self.grid_lines.get() else "") + hold)
+        d["seal_shape"].set(f"{self.seal_shape.get()}{hold}")
+        d["seal_style"].set(f"{self.seal_style.get()} · 누르면 바뀜")
+        fp = self.frame_path.get()
+        d["frame"].set((f"{Path(fp).name}" if fp else "그림을 아직 안 넣음") + " · 눌러서 불러오기" + hold)
+        fx, fy, fw, fh = (self._num(v, 50, 5, 100) for v in self.fbox)
+        d["tbox"].set(f"가운데 {fx:g}%, {fy:g}% · 크기 {fw:g}×{fh:g}%" + (" · 흰 글자" if self.frame_knock.get() else ""))
+        sb = self._btns.get("seal_style")
+        if sb is not None:
+            sb.set_active(self.seal_style.get() == S.SEAL_WHITE)
         d["png"].set(f"투명 배경 · {self.png_dpi.get()} DPI{hold}")
         d["pdf"].set(("A4 한 장 가운데에 실제 크기" if self.a4.get() else "도장 크기 그대로") + hold)
         cb = self._btns.get("color")
@@ -777,7 +838,8 @@ class App(tk.Tk):
             self._sub(body, "가로 (mm) · 세로는 같은 비율로")
             self._choices(body, self.reuse_w, REUSE_SIZES, width=5, cols=3)
         else:
-            sizes = OFFICE_SIZES if k == S.KIND_OFFICE else ROUND_SIZES if k == S.KIND_ROUND else NAME_SIZES
+            sizes = (OFFICE_SIZES if k == S.KIND_OFFICE else ROUND_SIZES if k == S.KIND_ROUND else
+                     (12.0, 15.0, 18.0, 21.0, 24.0, 30.0) if k in (S.KIND_SQUARE, S.KIND_SEAL, S.KIND_FRAME) else NAME_SIZES)
             self._sub(body, "지름 (mm)" + (" · 세로는 1.5배 (타원)" if k == S.KIND_NAME and self.oval.get() else ""))
             f = tk.Frame(body, bg="white")
             f.pack(anchor="w")
@@ -800,8 +862,71 @@ class App(tk.Tk):
             self._checks(body, (("바깥 테두리 두 줄", self.double), ("가운데 구분 원", self.inner)))
         elif k == S.KIND_PLATE:
             self._checks(body, (("사각 테두리 넣기", self.plate_border),))
+        elif k == S.KIND_SQUARE:
+            self._checks(body, (("안쪽 테두리 한 줄 더", self.double),))
         else:
             self._checks(body, (("타원형 (세로로 길게)", self.oval), ("테두리에 꽉 채우기", self.fill)))
+        place()
+
+    def pop_grid(self, btn):
+        pop, body, close, place = self._popup(btn, "칸 나누기")
+        self._sub(body, "칸 수 (자동 = 글자 수에 맞춰: 4자 2×2, 9자 3×3, 16자 4×4)")
+        self._choices(body, self.grid, (0, 2, 3, 4, 5), width=6, cols=5, labels=("자동", "2×2", "3×3", "4×4", "5×5"))
+        self._sub(body, "선")
+        self._checks(body, (("칸 사이에 나눔 선 넣기", self.grid_lines),))
+        place()
+
+    def pop_seal_shape(self, btn):
+        pop, body, close, place = self._popup(btn, "서예 도장 틀")
+        self._sub(body, "틀 모양")
+        self._choices(body, self.seal_shape, S.SEAL_SHAPES, width=7, cols=4)
+        self._sub(body, "글자")
+        self._choices(body, self.seal_style, S.SEAL_STYLES, width=26, cols=1)
+        self._sub(body, "느낌")
+        self._checks(body, (("돌 도장처럼 거친 가장자리", self.seal_rough),))
+        tk.Label(body, text="자연석 모양은 [다시 찍기]를 누를 때마다 바뀝니다", bg="white", fg="#999",
+                 font=("Malgun Gothic", 8)).pack(anchor="w", pady=(4, 0))
+        place()
+
+    def load_frame(self):
+        init = self.cfg.get("last_dir") or str(Path.home() / "Desktop")
+        p = filedialog.askopenfilename(title="도장틀 그림 고르기", initialdir=init,
+                                       filetypes=[("그림 파일", "*.png *.jpg *.jpeg *.bmp *.gif *.webp"),
+                                                  ("모든 파일", "*.*")])
+        if not p:
+            return
+        try:
+            if S.frame_image(p) is None:
+                raise ValueError("그림을 읽지 못했습니다")
+        except Exception as e:  # noqa: BLE001
+            messagebox.showerror(APP_NAME, f"도장틀 그림을 불러오지 못했습니다.\n{e}")
+            return
+        self.cfg["last_dir"] = str(Path(p).parent)
+        self.frame_path.set(p)
+        self.status.configure(text=f"도장틀을 불러왔습니다: {Path(p).name} · [글자 자리]로 글자 위치와 크기를 맞추세요")
+
+    def pop_frame(self, btn):
+        pop, body, close, place = self._popup(btn, "내 도장틀")
+        self._sub(body, "도장틀 그림 (PNG·JPG). 흰 바탕은 빼고 진한 곳·색 있는 곳을 도장으로 씁니다.")
+        ttk.Button(body, text="그림 불러오기…", command=lambda: (close(), self.load_frame())).pack(anchor="w")
+        self._sub(body, "글자")
+        self._checks(body, (("속이 꽉 찬 틀: 글자를 비워 흰 글자로", self.frame_knock),
+                            ("돌 도장처럼 거친 가장자리", self.seal_rough)))
+        place()
+
+    def pop_tbox(self, btn):
+        pop, body, close, place = self._popup(btn, "글자 자리 (틀 안에서 %)")
+        for label, var, lo, hi in (("가로 위치", self.fbox[0], 0, 100), ("세로 위치", self.fbox[1], 0, 100),
+                                   ("너비", self.fbox[2], 5, 100), ("높이", self.fbox[3], 5, 100)):
+            row = tk.Frame(body, bg="white")
+            row.pack(fill="x", pady=1)
+            tk.Label(row, text=label, bg="white", width=7, anchor="w", font=("Malgun Gothic", 9)).pack(side="left")
+            tk.Scale(row, from_=lo, to=hi, orient="horizontal", variable=var, showvalue=True, resolution=1,
+                     length=220, bg="white", highlightthickness=0, bd=0, sliderlength=18, troughcolor="#dfe3ea",
+                     font=("Malgun Gothic", 7)).pack(side="left")
+        ttk.Button(body, text="가운데로 되돌리기",
+                   command=lambda: [v.set(d) for v, d in zip(self.fbox, (50, 50, 62, 62))]).pack(anchor="w", pady=(6, 0))
+        self._checks(body, (("글자를 비워 흰 글자로 (꽉 찬 틀)", self.frame_knock),))
         place()
 
     def pop_layout(self, btn):
@@ -894,14 +1019,20 @@ class App(tk.Tk):
         f = self._font_info()
         center = self.center.get().replace("/", "\n")
         b = float(self.border.get() or 0)
+        k = self.kind.get()
+        sq = k in (S.KIND_SQUARE, S.KIND_SEAL, S.KIND_FRAME)
         return S.StampSpec(
-            kind=self.kind.get(), name=self.name.get(), ring_text=self.ring.get(), center_text=center,
+            kind=k, name=self.sq_text.get() if sq else self.name.get(), ring_text=self.ring.get(), center_text=center,
             style=self.style_var.get(), font_path=f.path if f else "", font_index=f.index if f else 0,
             size_mm=self._size(), oval=self.oval.get(), fill_border=self.fill.get(), layout=self.layout.get(),
             border_mm=round(b, 2) if b >= 0.2 else 0.0, double_ring=self.double.get(), inner_ring=self.inner.get(), color=self.color.get(),
             worn=self.worn.get(), seed=self.seed, mark=self.mark.get(), mark_n=self._mark_n(), add_in=self.add_in.get(), order=self.order.get(),
             plate_lines=self._plate_lines(), plate_w=self._plate_dim()[0], plate_h=self._plate_dim()[1],
-            plate_border=self.plate_border.get(), reuse_w=self._reuse()[0], angle=self._reuse()[1])
+            plate_border=self.plate_border.get(), reuse_w=self._reuse()[0], angle=self._reuse()[1],
+            grid=int(self.grid.get() or 0), grid_lines=self.grid_lines.get(), seal_shape=self.seal_shape.get(),
+            seal_style=self.seal_style.get(), seal_rough=self.seal_rough.get(), frame_path=self.frame_path.get(),
+            frame_box=tuple(self._num(v, d, 5, 100) for v, d in zip(self.fbox, (50, 50, 62, 62))),
+            frame_knock=self.frame_knock.get())
 
     def _mark_n(self) -> int:
         try:
@@ -981,15 +1112,8 @@ class App(tk.Tk):
         self._after = None
         sp = self.spec()
         try:
-            h_mm = sp.size_mm * (S.OVAL_RATIO if sp.oval and sp.kind == S.KIND_NAME else 1)
-            w_mm = S.COPY_SIZE_MM[0] if sp.kind == S.KIND_COPY else sp.size_mm
-            if sp.kind == S.KIND_COPY:
-                h_mm = S.COPY_SIZE_MM[1]
-            if sp.kind == S.KIND_PLATE:
-                w_mm, h_mm = sp.plate_w, sp.plate_h
-            if sp.kind == S.KIND_REUSE:
-                w_mm, h_mm = S.reuse_box(sp)
-            wide = sp.kind in (S.KIND_COPY, S.KIND_PLATE)
+            w_mm, h_mm = S.stamp_size_mm(sp)
+            wide = sp.kind in (S.KIND_COPY, S.KIND_PLATE) or (h_mm < w_mm * 0.6)
             bw, bh = PREVIEW + 20, (int((PREVIEW + 20) * 0.62) if wide else PREVIEW + 20)
             ppm = min((bw - 40) / w_mm, (bh - 40) / h_mm)
             im = S.render(sp, ppm)
@@ -1022,6 +1146,10 @@ class App(tk.Tk):
             shape, dim = "사각", f"{sp.plate_w:g} × {sp.plate_h:g} mm"
         if sp.kind == S.KIND_REUSE:
             shape, dim = "사각", f"{sp.reuse_w:g} × {sp.reuse_w * S.REUSE_RATIO:.1f} mm · {self._angle_text(sp.angle)}"
+        if sp.kind in (S.KIND_SQUARE, S.KIND_SEAL, S.KIND_FRAME):
+            w_mm, h_mm = S.stamp_size_mm(sp)
+            shape = {S.KIND_SQUARE: "사각", S.KIND_SEAL: sp.seal_shape, S.KIND_FRAME: "내 틀"}[sp.kind]
+            dim = f"{w_mm:g} × {h_mm:.1f} mm"
         self.real_lbl.configure(text=f"미리보기 · {sp.kind} · {shape} {dim} · {sp.style} · {fname}")
 
     # ------------------------------------------------------------ 저장
@@ -1109,6 +1237,19 @@ class App(tk.Tk):
             self.png_dpi.set(int(c["png_dpi"]))
         if "a4" in c:
             self.a4.set(bool(c["a4"]))
+        for key, var in (("sq_text", self.sq_text), ("seal_shape", self.seal_shape), ("seal_style", self.seal_style),
+                         ("frame_path", self.frame_path)):
+            if c.get(key):
+                var.set(c[key])
+        for key, var in (("grid_lines", self.grid_lines), ("seal_rough", self.seal_rough),
+                         ("frame_knock", self.frame_knock)):
+            if key in c:
+                var.set(bool(c[key]))
+        if c.get("grid") in (0, 2, 3, 4, 5):
+            self.grid.set(int(c["grid"]))
+        if isinstance(c.get("fbox"), list) and len(c["fbox"]) == 4:
+            for var, v in zip(self.fbox, c["fbox"]):
+                var.set(f"{v:g}")
         if c.get("mark_n"):
             self.mark_n.set(int(c["mark_n"]))
         if c.get("size"):
@@ -1141,7 +1282,10 @@ class App(tk.Tk):
         self.cfg.update(kind=sp.kind, style=mine, reuse_style=reuse, name=self.name.get(), ring=self.ring.get(),
                         center=self.center.get(), color=sp.color, layout=sp.layout, oval=sp.oval,
                         double2=sp.double_ring, inner2=sp.inner_ring, fill=sp.fill_border, add_in=sp.add_in, order=sp.order, mark=sp.mark, mark_n=sp.mark_n, size=sp.size_mm,
-                        png_dpi=int(self.png_dpi.get() or 600), a4=bool(self.a4.get()), reuse=list(self._reuse()))
+                        png_dpi=int(self.png_dpi.get() or 600), a4=bool(self.a4.get()), reuse=list(self._reuse()),
+                        sq_text=self.sq_text.get(), grid=sp.grid, grid_lines=sp.grid_lines, seal_shape=sp.seal_shape,
+                        seal_style=sp.seal_style, seal_rough=sp.seal_rough, frame_path=sp.frame_path,
+                        fbox=list(sp.frame_box), frame_knock=sp.frame_knock)
         try:
             self.cfg["plate"] = {"n": int(self.plate_n.get()), "w": self._plate_dim()[0], "h": self._plate_dim()[1],
                                  "border": bool(self.plate_border.get()),

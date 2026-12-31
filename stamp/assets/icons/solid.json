@@ -23,6 +23,14 @@
   "reseed",
   "lines",
   "real_size",
+  "k_square",
+  "k_seal",
+  "k_frame",
+  "grid",
+  "seal_shape",
+  "seal_style",
+  "frame",
+  "tbox",
   "blank"
  ],
  "variants": [

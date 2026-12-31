@@ -25,5 +25,13 @@ module.exports = {
  reseed: '<path class="s w26" d="M19.5 12a7.5 7.5 0 0 1-12.6 5.5"/><path class="s w26" d="M4.5 12a7.5 7.5 0 0 1 12.6-5.5"/><path d="M20.6 2.6v6.8h-6.8z"/><path d="M3.4 21.4v-6.8h6.8z"/>',
  lines: '<rect x="3" y="4.5" width="18" height="2.4" rx="1"/><rect x="3" y="9.2" width="13" height="2.4" rx="1"/><rect x="3" y="13.9" width="18" height="2.4" rx="1"/><rect x="3" y="18.6" width="10" height="2.4" rx="1"/>',
  real_size: '<rect class="s w2" x="2" y="7.5" width="20" height="9" rx="1"/><path class="s w2" d="M6 7.5v3.5M10 7.5v5M14 7.5v3.5M18 7.5v5"/>',
+ k_square: '<rect class="s w24" x="2.6" y="2.6" width="18.8" height="18.8" rx="1.6"/><rect x="6" y="6" width="5" height="5" rx=".8"/><rect x="13" y="6" width="5" height="5" rx=".8"/><rect x="6" y="13" width="5" height="5" rx=".8"/><rect x="13" y="13" width="5" height="5" rx=".8"/>',
+ k_seal: `<path ${E} d="M3.6 2.4h16.8l1.2 1.4-.4 16.6-1.6 1.2H3.4l-1.1-1.5.5-16.4zM6.4 6.2v4.4h4.3V6.2zm6.9 0v4.4h4.3V6.2zM6.4 13.2v4.6h4.3v-4.6zm6.9 0v4.6h4.3v-4.6z"/>`,
+ k_frame: '<path class="s w2" d="M3 5.5h3M9 5.5h3M15 5.5h3.5a.5.5 0 0 1 .5.5v3M19 12v3M19 18v.5a.5.5 0 0 1-.5.5H15M12 19H9M6 19H3.5a.5.5 0 0 1-.5-.5V15M3 12V9"/><path d="M14.5 1.5h8v6h-8z"/><path d="M8.4 9.5h7.2v2H13v4.4h-2v-4.4H8.4z"/>',
+ grid: '<rect class="s w24" x="2.6" y="2.6" width="18.8" height="18.8" rx="1.6"/><path class="s w2" d="M12 3v18M3 12h18"/>',
+ seal_shape: '<path d="M7 2.5h10l5 9.5-5 9.5H7L2 12z"/>',
+ seal_style: `<path ${E} d="M2.5 3h19v18h-19zM7 7v10h3.5V7zm6.5 0v10H17V7z"/>`,
+ frame: `<path ${E} d="M3 4h18a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM4.4 6.4v11.2h15.2V6.4zM7 15.6l3.2-3.6 2.4 2.4 1.6-1.6 3 2.8z"/>`,
+ tbox: '<path class="s w2" d="M3 3h4M17 3h4v4M21 17v4h-4M7 21H3v-4M3 7V3"/><path d="M6.5 6.5h11v3h-2.2l-.5-1H13V16l1.5.4V18h-5v-1.6L11 16V8.5H9.2l-.5 1H6.5z"/>',
  blank: '',
 };
