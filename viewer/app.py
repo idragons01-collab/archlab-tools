@@ -34,7 +34,7 @@ import works
 from iconbutton import INK, IconButton, IconSet
 
 APP_NAME = "B급뷰"
-APP_VERSION = "1.8.0"
+APP_VERSION = "1.8.1"
 FONT_UI = ("Malgun Gothic", 10)
 BG = "#f6f7f9"   # B급PDF 1.9 와 같은 바탕
 VIEW_BG = "#e4e6ea"
@@ -50,6 +50,7 @@ SEG_LINE = "#cfd3d9"   # 단추 묶음 테두리
 BTN_LINE = "#c3c8cf"   # 보조 단추 테두리
 CARD_LINE = "#dde2e9"  # 흰 칸 테두리
 LONG_PRESS_MS = 500
+TOOL_TINT = {"map": "#d6453d"}  # 기능 줄 아이콘 색 (나머지는 먹색 → 짙은 남회색 입체)
 GAP = 16          # 기능 줄 묶음 사이 간격 (B급PDF 편집 줄과 같게)
 THUMB = 92
 CELL_W, CELL_H = 112, 124
@@ -241,7 +242,7 @@ class App(fileui.FileUI, tk.Tk):
                        long_press=long, long_ms=LONG_PRESS_MS, long_runs=False)
         b.pack()
         b._ib_zoom = 1.0
-        b.set_tint(INK)  # B급PDF 편집 줄처럼 모두 진한 먹색
+        b.set_tint(TOOL_TINT.get(key, INK))  # B급PDF 1.9.6 처럼 빛·그림자 입체 (지도 핀만 빨강)
         lab = tk.Label(f, text=label, bg=BG, fg=INK, font=("Malgun Gothic", 8, "bold"))
         lab.pack()
         lab.bind("<ButtonPress-1>", b._press)
