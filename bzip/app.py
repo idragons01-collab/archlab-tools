@@ -35,13 +35,17 @@ except ImportError:
     _Tk = tk.Tk
 
 APP_NAME = "B급zip"
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.1.0"
 FONT_UI = ("Malgun Gothic", 10)
-# 색은 B급뷰와 같다
-BG, ACCENT, ORANGE, LINE = "#f4f5f7", "#1f5aa6", "#ff7a2f", "#c9ccd3"
+# 색은 B급PDF 1.9.6과 같다
+BG, ACCENT, ORANGE, LINE = "#f6f7f9", "#1f5aa6", "#ff7a2f", "#c9ccd3"
 INK2, SUB, PICK, SOFT = "#202936", "#59677A", "#2F64AD", "#eef3fa"
 SEG_LINE, BTN_LINE, CARD_LINE, RED = "#cfd3d9", "#c3c8cf", "#dde2e9", "#c0392b"
 LONG_PRESS_MS = 500
+HEAD_H = 24     # 왼쪽·가운데 머리줄 높이 (두 창 윗선 맞춤)
+GAP = 17        # 둘째 줄 묶음 사이 (세로줄 자리)
+MAIN_BG, MAIN_INK = "#fdeee3", "#d9530b"  # 알아서 풀기 강조
+DIM = "#a9aeb7"  # 못 쓰는 단추 이름
 RECENT_MAX = 10
 SPLITS = (("안 나눔", 0), ("10MB", 10), ("25MB", 25), ("100MB", 100), ("1GB", 1024), ("직접", -1))
 DRAG_LIMIT = 500 * 1024 * 1024  # 끌어서 꺼내기: 이보다 크면 [고른 것 풀기]로
@@ -112,7 +116,7 @@ class App(_Tk):
         appframe.color_title(self)
         w, h = winpos.place(self, int(1080 * self.k), int(700 * self.k))
         self.minsize(min(int(860 * self.k), w), min(int(520 * self.k), h))
-        self.icons = IconSet(self)
+        self.icons = IconSet(self, style="solid")
         self.v_find = tk.StringVar()
         self._build()
         self._keys()
@@ -135,81 +139,157 @@ class App(_Tk):
         for el in ("TLabel", "TCheckbutton", "TEntry"):
             st.configure(el, font=FONT_UI)
         st.configure("White.TCheckbutton", background="white", font=("Malgun Gothic", 9))
-        st.configure("Head.TLabel", font=("Malgun Gothic", 10, "bold"), foreground=ACCENT, background=BG)
+        st.configure("Head.TLabel", font=("Malgun Gothic", 11, "bold"), foreground=ACCENT, background=BG)
         st.configure("Treeview", font=("Malgun Gothic", 9), rowheight=int(23 * self.k), borderwidth=0)
         st.configure("Treeview.Heading", font=("Malgun Gothic", 9))
 
-    def _icon_cell(self, parent, name, label, command, long_press=None):
+    @staticmethod
+    def _name_press(b, *widgets):
+        """그림 아래 이름을 눌러도 단추와 같게."""
+        class _In:
+            x = y = 1
+        for w in widgets:
+            w.bind("<ButtonPress-1>", b._press)
+            w.bind("<ButtonRelease-1>", lambda e: b._release(_In()))
+
+    def _icon_cell(self, parent, name, label, command, hint="", long_press=None):
+        """맨 윗줄: 이름 위, 얇은 선 아이콘 아래."""
         f = tk.Frame(parent, bg=BG)
+        n = tk.Label(f, text=label, bg=BG, fg=INK, font=("Malgun Gothic", 8, "bold"))
+        n.pack()
         b = IconButton(f, self.icons, name, command, color="black", bg=BG, kind="square",
                        long_press=long_press, long_ms=LONG_PRESS_MS, long_runs=False)
         b.pack()
-        tk.Label(f, text=label, bg=BG, fg=INK, font=("Malgun Gothic", 8, "bold")).pack()
-        f.pack(side="left", padx=2)
-        return b
+        self._name_press(b, n)
+        self._hover(hint, b, n)
+        b.name_lb, b.name_fg = n, INK
+        return f, b
 
-    def _row(self, parent, key, icon, name, desc, cmd, color="gray", long=None):
-        """작은 둥근 아이콘 + 굵은 이름 + 작은 설명 (B급PDF·B급뷰 오른쪽 창과 같은 모양)."""
-        f = tk.Frame(parent, bg=BG)
-        f.pack(fill="x", pady=1)
-        b = IconButton(f, self.icons, icon, cmd, color=color, bg=BG, kind="small", long_press=long,
+    def _tool_cell(self, parent, key, icon, label, command, color=INK, long_press=None, main=False):
+        """둘째 줄: 빛·그림자 입체 아이콘 위, 이름 아래. main: 옅은 바탕으로 강조."""
+        bg = MAIN_BG if main else BG
+        f = tk.Frame(parent, bg=bg, padx=7 if main else 3)
+        b = IconButton(f, self.icons, icon, command, bg=bg, kind="small", long_press=long_press,
                        long_ms=LONG_PRESS_MS, long_runs=False)
-        b.pack(side="left")
-        t = tk.Frame(f, bg=BG)
-        t.pack(side="left", fill="x", expand=True, padx=(6, 0))
-        n = tk.Label(t, text=name, bg=BG, fg="#222", font=("Malgun Gothic", 9, "bold"), anchor="w", cursor="hand2")
-        n.pack(fill="x")
-        v = tk.StringVar(value=desc)
-        d = tk.Label(t, textvariable=v, bg=BG, fg="#6b7280", font=("Malgun Gothic", 8), anchor="w", justify="left",
-                     wraplength=int(190 * self.k), cursor="hand2")
-        d.pack(fill="x")
+        b.pack()
+        b.set_tint(color)
+        n = tk.Label(f, text=label, bg=bg, fg=color if main else INK, font=("Malgun Gothic", 8, "bold"))
+        n.pack()
+        self._name_press(b, n)
+        self._hover(lambda: self._descs[key], b, n)
+        b.name_lb, b.name_fg = n, n["fg"]
+        self._btns[key] = b
+        return f
 
-        class _In:
-            x = y = 1
-        for w in (n, d, t):
-            w.bind("<ButtonPress-1>", b._press)
-            w.bind("<ButtonRelease-1>", lambda e, b=b: b._release(_In()))
-        self._descs[key], self._btns[key] = v, [b]
-        return b
+    def _hover(self, text, *widgets):
+        """단추에 마우스를 올리면 머리줄 오른쪽에 설명을 보여 준다 (떼면 압축 파일 정보로)."""
+        for w in widgets:
+            w.bind("<Enter>", lambda e: self._tell(text() if callable(text) else text), add="+")
+            w.bind("<Leave>", lambda e: self._tell(""), add="+")
+
+    def _tell(self, text):
+        self.tool_hint.configure(text=text or self._info, fg="#555" if text else ACCENT)
 
     def _build(self):
-        self._descs: dict[str, tk.StringVar] = {}
-        self._btns: dict[str, list[IconButton]] = {}
+        self._descs = {
+            "smart": "", "to": "원하는 폴더를 골라 모두 풉니다", "pick": "목록에서 고른 것만 풉니다",
+            "pack": "파일·폴더를 ZIP이나 7Z로 압축합니다 (암호, 나누기, 캐드 임시 파일 빼기)",
+            "convert": "알집 ALZ·EGG, RAR 등을 누구나 여는 ZIP으로 바꿉니다",
+            "add": "열려 있는 압축 파일에 파일을 넣습니다", "remove": "고른 것을 압축 파일에서 뺍니다",
+            "test": "깨진 파일이 없는지 검사합니다"}
+        self._btns: dict[str, IconButton] = {}
+        self._info = ""
+        self._build_top()
+        self._build_tools()
+        _box, self.status = appframe.make_status(self)
+        pw = tk.PanedWindow(self, orient="horizontal", bg=BG, sashwidth=6, bd=0, sashrelief="flat")
+        pw.pack(fill="both", expand=True, padx=8)
+        pw.add(self._build_left(pw), minsize=130, width=int(230 * self.k), stretch="never")
+        pw.add(self._build_mid(pw), minsize=int(360 * self.k), stretch="always")
+
+    def _build_top(self):
         bar = tk.Frame(self, bg=BG, padx=8, pady=2)
         bar.pack(fill="x")
 
-        def sep():
-            tk.Frame(bar, bg=LINE, width=1).pack(side="left", fill="y", padx=6, pady=8)
-        self._icon_cell(bar, "open_folder", "압축 열기", self.ask_open, long_press=self.pop_recent)
-        self._icon_cell(bar, "pack", "새로 압축", self.ask_pack)
-        sep()
-        top = {"smart": self._icon_cell(bar, "extract", "알아서 풀기", self.smart, long_press=self.pop_extract),
-               "pick": self._icon_cell(bar, "extract_to", "고른 것 풀기", self.extract_picked)}
-        sep()
-        top["up"] = self._icon_cell(bar, "up", "위로", self.go_up)
-        top["add"] = self._icon_cell(bar, "add", "파일 넣기", self.ask_add)
-        top["remove"] = self._icon_cell(bar, "trash", "빼기", self.remove_picked)
-        top["test"] = self._icon_cell(bar, "check", "검사", self.test)
-        f = tk.Frame(bar, bg=BG)
-        f.pack(side="right")
-        self.upd_btn = IconButton(f, self.icons, "update", lambda: self.check_update(True), color="black", bg=BG,
-                                  kind="square")
-        self.upd_btn.pack()
-        tk.Label(f, text="업데이트", bg=BG, fg=INK, font=("Malgun Gothic", 8, "bold")).pack()
-        tk.Frame(self, bg=LINE, height=1).pack(fill="x")
-        _box, self.status = appframe.make_status(self)
+        def put(*a, **kw):
+            f, b = self._icon_cell(bar, *a, **kw)
+            f.pack(side="left", padx=3)
+            return b
 
-        pw = tk.PanedWindow(self, orient="horizontal", bg=LINE, sashwidth=4, bd=0, sashrelief="flat")
-        pw.pack(fill="both", expand=True)
-        pw.add(self._build_left(pw), minsize=130, width=int(200 * self.k), stretch="never")
-        pw.add(self._build_mid(pw), minsize=int(360 * self.k), stretch="always")
-        pw.add(self._build_right(pw), minsize=int(225 * self.k), width=int(250 * self.k), stretch="never")
-        for k, b in top.items():
-            self._btns.setdefault(k, []).append(b)
+        def sep():
+            ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=4, pady=8)
+        put("open_folder", "열기", self.ask_open, "압축 파일을 엽니다 (Ctrl+O). 길게 누르면 최근 목록", long_press=self.pop_recent)
+        self._btns["up"] = put("up", "위로", self.go_up, "한 단계 위 폴더로 갑니다 (Backspace)")
+        sep()
+        # 이름 찾기: 이름 위, 칸과 그림 아래
+        sf = tk.Frame(bar, bg=BG)
+        sf.pack(side="left", padx=3)
+        tk.Label(sf, text="검색", bg=BG, fg=INK, font=("Malgun Gothic", 8, "bold")).pack()
+        row = tk.Frame(sf, bg=BG)
+        row.pack()
+        self.find = ttk.Entry(row, textvariable=self.v_find, width=18, font=FONT_UI)
+        self.find.pack(side="left")
+        b = IconButton(row, self.icons, "search", self.find.focus_set, color="black", bg=BG, kind="square")
+        b.pack(side="left")
+        self._hover("압축 파일 안에서 이름으로 찾습니다 (Ctrl+F). Esc를 누르면 지웁니다", b, self.find)
+        self.v_find.trace_add("write", lambda *a: self._fill())
+        self.find.bind("<Escape>", lambda e: self.v_find.set(""))
+        f, self.upd_btn = self._icon_cell(bar, "update", "업데이트", lambda: self.check_update(True), "새 버전이 있는지 봅니다")
+        f.pack(side="right")
+        f, _b = self._icon_cell(bar, "default", "기본 앱", self.make_default, "압축 파일을 더블클릭할 때 B급zip으로 열리게 합니다")
+        f.pack(side="right", padx=3)
+        if DND_FILES:
+            tk.Label(bar, text="파일을 창에 끌어다 놓아도 됩니다", bg=BG, fg=INK, font=FONT_UI).pack(side="right", padx=10)
+
+    def _build_tools(self):
+        """둘째 줄 (B급PDF 편집 줄과 같은 모양). 창이 좁으면 다음 줄로 넘어간다."""
+        bar = tk.Frame(self, bg=BG)
+        bar.pack(fill="x", padx=8, pady=(2, 4))
+        cells = [  # (칸, 앞에 세로줄)
+            (self._tool_cell(bar, "smart", "extract", "알아서 풀기", self.smart, MAIN_INK, self.pop_extract, main=True), False),
+            (self._tool_cell(bar, "to", "extract_to", "폴더 골라 풀기", self.extract_to), False),
+            (self._tool_cell(bar, "pick", "pick", "고른 것 풀기", self.extract_picked), False),
+            (self._tool_cell(bar, "pack", "pack", "새로 압축", self.ask_pack), True),
+            (self._tool_cell(bar, "convert", "convert", "ZIP으로 바꾸기", self.convert), False),
+            (self._tool_cell(bar, "add", "add", "파일 넣기", self.ask_add), True),
+            (self._tool_cell(bar, "remove", "remove", "빼기", self.remove_picked, "#d0201b"), False),
+            (self._tool_cell(bar, "test", "check", "검사", self.test), False)]
+        seps = [ttk.Separator(bar, orient="vertical") if g else None for _f, g in cells]
+
+        def reflow(_e=None):
+            width = max(bar.winfo_width(), 200)
+            row_h = max(f.winfo_reqheight() for f, _g in cells) + 4
+            x = y = 0
+            for (f, gap), line in zip(cells, seps):
+                w = f.winfo_reqwidth()
+                if x and x + w + (GAP if gap else 0) > width:
+                    x, y, gap = 0, y + row_h, False
+                if line:
+                    line.place_forget()
+                    if gap:
+                        line.place(x=x + GAP // 2, y=y + 6, height=row_h - 14)
+                x += GAP if gap else 0
+                f.place(x=x, y=y)
+                x += w
+            bar.configure(height=y + row_h)
+        bar.bind("<Configure>", reflow)
+        self.update_idletasks()
+        reflow()
+        tk.Frame(self, bg="#dcdfe5", height=1).pack(fill="x", padx=8, pady=(0, 4))
+
+    def _head(self, parent):
+        h = tk.Frame(parent, bg=BG, height=round(HEAD_H * self.k))
+        h.pack(fill="x")
+        h.pack_propagate(False)
+        return h
 
     def _build_left(self, pw):
-        f = tk.Frame(pw, bg=BG, padx=8, pady=6)
-        ttk.Label(f, text="압축 파일 안", style="Head.TLabel").pack(anchor="w", pady=(0, 4))
+        f = tk.Frame(pw, bg=BG)
+        h = self._head(f)
+        ttk.Label(h, text="압축 파일 안", style="Head.TLabel").pack(side="left")
+        r = tk.Label(h, text="최근 ▾", bg=BG, fg=INK, font=("Malgun Gothic", 8, "bold"), cursor="hand2")
+        r.pack(side="right", padx=(8, 2))
+        r.bind("<Button-1>", lambda e: self.pop_recent(r))
         self.tree = ttk.Treeview(f, show="tree", selectmode="browse")
         sb = ttk.Scrollbar(f, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=sb.set)
@@ -220,15 +300,11 @@ class App(_Tk):
 
     def _build_mid(self, pw):
         f = tk.Frame(pw, bg="white")
-        head = tk.Frame(f, bg=BG, padx=8, pady=5)
-        head.pack(fill="x")
-        self.path_lb = tk.Label(head, bg=BG, fg=INK2, font=("Malgun Gothic", 9, "bold"), anchor="w")
-        self.path_lb.pack(side="left", fill="x", expand=True)
-        self.find = ttk.Entry(head, textvariable=self.v_find, width=18, font=("Malgun Gothic", 9))
-        self.find.pack(side="right")
-        tk.Label(head, text="이름 찾기", bg=BG, fg=SUB, font=("Malgun Gothic", 8)).pack(side="right", padx=(8, 4))
-        self.v_find.trace_add("write", lambda *a: self._fill())
-        self.find.bind("<Escape>", lambda e: self.v_find.set(""))
+        h = self._head(f)
+        self.path_lb = ttk.Label(h, style="Head.TLabel")
+        self.path_lb.pack(side="left")
+        self.tool_hint = tk.Label(h, bg=BG, fg=ACCENT, font=("Malgun Gothic", 9), anchor="e")
+        self.tool_hint.pack(side="right", fill="x", expand=True, padx=(12, 0))
         self.body = tk.Frame(f, bg="white")
         self.body.pack(fill="both", expand=True)
         cols = (("size", "크기", 80, "e"), ("packed", "압축 크기", 80, "e"), ("kind", "종류", 70, "w"),
@@ -253,32 +329,6 @@ class App(_Tk):
         self.empty = tk.Canvas(self.body, bg="white", highlightthickness=0)
         self.empty.bind("<Configure>", lambda e: self._draw_empty())
         self.empty.bind("<Button-1>", lambda e: self.ask_open())
-        return f
-
-    def _build_right(self, pw):
-        f = tk.Frame(pw, bg=BG, padx=10, pady=6)
-        ttk.Label(f, text="풀기", style="Head.TLabel").pack(anchor="w", pady=(0, 2))
-        self._row(f, "smart", "extract", "알아서 풀기", "", self.smart, "orange", long=self.pop_extract)
-        self._row(f, "to", "extract_to", "폴더 골라 풀기", "원하는 폴더에 모두 풉니다", self.extract_to, "orange")
-        tk.Frame(f, bg=LINE, height=1).pack(fill="x", pady=6)
-        ttk.Label(f, text="압축", style="Head.TLabel").pack(anchor="w", pady=(0, 2))
-        self._row(f, "pack", "pack", "새로 압축하기", "ZIP·7Z, 암호, 나누기,\n캐드 임시 파일 빼기", self.ask_pack, "orange")
-        self._row(f, "convert", "convert", "ZIP으로 바꾸기", "알집 ALZ·EGG, RAR 등을\n누구나 여는 ZIP으로", self.convert)
-        tk.Frame(f, bg=LINE, height=1).pack(fill="x", pady=6)
-        ttk.Label(f, text="압축 파일 정보", style="Head.TLabel").pack(anchor="w", pady=(0, 2))
-        self._info = {}
-        for key in ("형식", "파일", "원래 크기", "압축 크기", "암호", "한글 이름"):
-            r = tk.Frame(f, bg=BG)
-            r.pack(fill="x")
-            tk.Label(r, text=key, bg=BG, fg="#555", font=("Malgun Gothic", 8, "bold"), width=9, anchor="w").pack(
-                side="left", anchor="n")
-            v = tk.StringVar(value="-")
-            tk.Label(r, textvariable=v, bg=BG, fg="#333", font=("Malgun Gothic", 8), anchor="w", justify="left",
-                     wraplength=int(150 * self.k)).pack(side="left", fill="x")
-            self._info[key] = v
-        d = tk.Label(f, text="더블클릭할 때 B급zip으로 열기 ›", bg=BG, fg=PICK, font=("Malgun Gothic", 8), cursor="hand2")
-        d.pack(side="bottom", anchor="w", pady=(6, 0))
-        d.bind("<Button-1>", lambda e: self.make_default())
         return f
 
     def _draw_empty(self):
@@ -404,21 +454,23 @@ class App(_Tk):
     def _refresh(self):
         """단추를 쓸 수 있는지와 설명, 아래 정보 줄."""
         a, sel = self.arc, self.picked()
-        can = {"smart": bool(a), "to": bool(a), "pick": bool(sel), "up": bool(self.cwd), "test": bool(a),
+        can = {"pick": bool(sel), "up": bool(self.cwd), "test": bool(a),
                "add": bool(a and a.can_edit), "remove": bool(a and a.can_edit and sel), "convert": bool(a and a.kind != "ZIP")}
         for k, on in can.items():
-            for b in self._btns.get(k, ()):
-                b.configure(state="normal" if on else "disabled")
+            b = self._btns[k]
+            b.configure(state="normal" if on else "disabled")
+            b.name_lb.configure(fg=b.name_fg if on else DIM)
         if a:
             d = Z.smart_dest(a)
-            self._descs["smart"].set("풀 폴더를 골라 풉니다" if self._borrowed(a.path) else
-                                     "압축 파일 옆에 바로 풉니다" if d == a.path.parent else f"'{d.name}' 폴더를 만들어 풉니다")
+            self._descs["smart"] = ("풀 폴더를 골라 풉니다" if self._borrowed(a.path) else
+                                     "압축 파일 옆에 바로 풉니다" if d == a.path.parent else f"'{d.name}' 폴더를 만들어 풉니다") + ". 길게 누르면 설정"
         else:
-            self._descs["smart"].set("하나면 바로, 여러 개면\n폴더를 만들어 풉니다")
-        where = a.path.name + ("/" + self.cwd if self.cwd else "") if a else ""
-        self.path_lb.configure(text=where.replace("/", "  ›  "))
+            self._descs["smart"] = "하나면 바로, 여러 개면 폴더를 만들어 풉니다. 길게 누르면 설정"
+        # 머리줄에는 지금 폴더만 짧게 (전체 길은 왼쪽 나무에 있다). 설명 자리를 남겨 둔다
+        where = (self.cwd.rpartition("/")[2] or a.path.name) if a else "목록"
+        self.path_lb.configure(text=where if len(where) <= 28 else where[:14] + "…" + where[-13:])
         if not a:
-            self._msg("압축 파일을 끌어다 놓거나 [압축 열기]를 누르세요")
+            self._msg("압축 파일을 끌어다 놓거나 [열기]를 누르세요")
         elif sel:
             es = [e for e in Z.select(a, sel) if not e.is_dir]
             self._msg(f"고른 것: 파일 {len(es):,}개, {Z.human(sum(e.size for e in es))}")
@@ -426,21 +478,21 @@ class App(_Tk):
             self._msg(a.warning.replace("\n", " ") or f"파일 {len(a.files):,}개, 원래 크기 {Z.human(a.total)}")
 
     def _show_info(self):
-        a, v = self.arc, self._info
-        if not a:
-            for x in v.values():
-                x.set("-")
-            return
-        try:
-            size = a.path.stat().st_size
-        except OSError:
-            size = 0
-        v["형식"].set(a.kind + (" (나눠진 파일)" if a.split else ""))
-        v["파일"].set(f"{len(a.files):,}개")
-        v["원래 크기"].set(Z.human(a.total))
-        v["압축 크기"].set("여러 조각" if a.split else Z.human(size) + (f" ({size * 100 // a.total}%)" if a.total else ""))
-        v["암호"].set("있음" if a.encrypted else "없음")
-        v["한글 이름"].set({949: "옛 윈도우 방식 (바르게 읽음)", 65001: "맥 방식 (바르게 읽음)"}.get(a.codepage, "정상"))
+        """머리줄 오른쪽의 압축 파일 정보 한 줄."""
+        a = self.arc
+        self._info = ""
+        if a:
+            try:
+                size = a.path.stat().st_size
+            except OSError:
+                size = 0
+            out = [a.kind + (" (나눠진 파일)" if a.split else ""), f"파일 {len(a.files):,}개",
+                   Z.human(a.total) if a.split else
+                   f"{Z.human(a.total)} → {Z.human(size)}" + (f" ({size * 100 // a.total}%)" if a.total else ""),
+                   "암호 있음" if a.encrypted else "암호 없음"]
+            old = {949: "옛 윈도우 한글 이름 바르게 읽음", 65001: "맥 한글 이름 바르게 읽음"}.get(a.codepage)
+            self._info = " · ".join(out + [old] * bool(old))
+        self._tell("")
 
     def _icon(self, ext: str) -> ImageTk.PhotoImage:
         n = round(16 * self.k)
@@ -566,12 +618,12 @@ class App(_Tk):
             out.append(parts[0])
         return "/".join(out)
 
-    def ask_open(self):
+    def ask_open(self, then=None):
         exts = " ".join(f"*.{e}" for e in Z.OPEN_EXTS) + " *.001"
         p = filedialog.askopenfilename(parent=self, title="압축 파일 열기", initialdir=self.cfg.get("folder") or None,
                                        filetypes=[("압축 파일", exts), ("모든 파일", "*.*")])
         if p:
-            self.open(Path(p))
+            self.open(Path(p), then=then)
 
     def open(self, path: Path, password: str | None = None, cwd: str = "", then=None):
         def done(a):
@@ -636,6 +688,8 @@ class App(_Tk):
             self.extract_to()  # 옆자리가 곧 지워질 임시 폴더라 어디에 풀지 물어본다
         elif self.arc:
             self._extract(Z.smart_dest(self.arc))
+        else:
+            self.ask_open(self.smart)
 
     def _start_dir(self) -> str:
         p = self.arc.path.parent
@@ -646,6 +700,8 @@ class App(_Tk):
             d = filedialog.askdirectory(parent=self, title="어느 폴더에 풀까요?", initialdir=self._start_dir())
             if d:
                 self._extract(Path(d))
+        else:
+            self.ask_open(self.extract_to)
 
     def extract_picked(self):
         sel = self.picked()

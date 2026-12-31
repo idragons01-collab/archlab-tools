@@ -1,5 +1,13 @@
 {
  "names": [
+  "extract",
+  "extract_to",
+  "pick",
+  "pack",
+  "convert",
+  "add",
+  "remove",
+  "check",
   "blank"
  ],
  "variants": [
@@ -10,9 +18,9 @@
   "active",
   "disabled"
  ],
- "cell": 60,
- "small_cell": 46,
- "square_cell": 46,
+ "cell": 42,
+ "small_cell": 42,
+ "square_cell": 44,
  "flat_cell": 24,
  "flat_variants": [
   "gray",
