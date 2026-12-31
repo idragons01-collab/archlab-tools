@@ -22,7 +22,7 @@ import winpos
 from iconbutton import INK, IconButton, IconSet
 
 APP_NAME = "B급stamp"
-APP_VERSION = "1.6.0"
+APP_VERSION = "1.6.1"
 FONT_UI = ("Malgun Gothic", 10)
 PREVIEW = 440
 BG = "#f6f7f9"  # 화면 바탕 (B급PDF 1.9와 같게)
@@ -362,8 +362,32 @@ class App(tk.Tk):
         row = tk.Frame(parent, bg=BG)
         tk.Label(row, text=label, bg=BG, fg="#333", font=("Malgun Gothic", 9, "bold"), width=9,
                  anchor="w").pack(side="left")
-        ttk.Entry(row, textvariable=var, width=width, font=("Malgun Gothic", 12)).pack(side="left")
+        e = ttk.Entry(row, textvariable=var, width=width, font=("Malgun Gothic", 12))
+        e.pack(side="left")
+        self._hanja_btn(row, e, label).pack(side="left", padx=(4, 0))
         return row
+
+    def _hanja_btn(self, parent, entry, label):
+        """글자 칸 옆 [漢] 단추: 마우스로 한자를 그리거나 음으로 찾아 넣는다."""
+        b = tk.Label(parent, text="漢", bg="white", fg=STAMP_INK, font=("Malgun Gothic", 10, "bold"), padx=5,
+                     highlightthickness=1, highlightbackground="#c9ccd3", cursor="hand2")
+        b.bind("<Button-1>", lambda e: self.open_hanja(entry, label))
+        b.bind("<Enter>", lambda e: (b.configure(highlightbackground="#ff8a3d"),
+                                     self._hover_hint("한자 넣기 · 마우스로 그리면 닮은 한자를 찾아 줍니다 (음으로도 찾기)")))
+        b.bind("<Leave>", lambda e: (b.configure(highlightbackground="#c9ccd3"), self._hover_hint(None)))
+        return b
+
+    def open_hanja(self, entry, label=""):
+        import hanjapad
+        pad = getattr(self, "_hanja_pad", None)
+        if pad is None or not pad.winfo_exists():
+            pad = self._hanja_pad = hanjapad.HanjaPad(self, entry, bg=BG)
+        pad.retarget(entry, label)
+        pad.deiconify()
+        pad.lift()
+        entry.focus_set()
+        entry.icursor("end")
+        return pad
 
     def _build_text_inputs(self):
         tf = self.txt_frame
@@ -425,7 +449,7 @@ class App(tk.Tk):
             side="left", padx=8)
         hdr = tk.Frame(f, bg=BG)
         hdr.pack(fill="x", pady=(4, 0))
-        for t, w in (("항목", 13), ("글자", 32), ("크기", 7), ("정렬", 7)):
+        for t, w in (("항목", 13), ("글자", 34), ("크기", 7), ("정렬", 7)):
             tk.Label(hdr, text=t, bg=BG, fg="#888", font=("Malgun Gothic", 8), width=w, anchor="w").pack(
                 side="left", padx=1)
         self.plate_box = tk.Frame(f, bg=BG)
@@ -440,7 +464,9 @@ class App(tk.Tk):
             cb = ttk.Combobox(row, textvariable=v["field"], values=S.PLATE_FIELDS, state="readonly", width=11)
             cb.pack(side="left", padx=1)
             cb.bind("<<ComboboxSelected>>", lambda e, vv=v: self._plate_field(vv))
-            ttk.Entry(row, textvariable=v["text"], width=26).pack(side="left", padx=1)
+            pe = ttk.Entry(row, textvariable=v["text"], width=24)
+            pe.pack(side="left", padx=1)
+            self._hanja_btn(row, pe, f"명판 {i + 1}째 줄").pack(side="left", padx=(0, 2))
             ttk.Spinbox(row, from_=1.5, to=15, increment=0.2, width=5, textvariable=v["size"],
                         command=self.refresh_preview).pack(side="left", padx=1)
             ttk.Combobox(row, textvariable=v["align"], values=S.ALIGNS, state="readonly", width=6).pack(
@@ -1220,6 +1246,11 @@ def _selftest(out_file: str) -> None:
         app._kind_changed()
         app._draw_preview()
         lines.append(f"ui=ok preview={app._ph is not None}")
+        import hanjarec
+        pad = app.open_hanja(app._hanja_test_entry() if hasattr(app, "_hanja_test_entry") else app.name_row.winfo_children()[1])
+        pad.strokes = [[(40, 130), (220, 130)]]  # 一
+        pad.recognize()
+        lines.append(f"hanja={'一' in pad._hits[:5]} reading={hanjarec.by_reading('철')[:2] != []}")
         app.destroy()
     except Exception:
         lines.append("error\n" + traceback.format_exc())

@@ -157,6 +157,36 @@ def _is_builtin(spec: StampSpec) -> bool:
     return not spec.font_path or not Path(spec.font_path).exists()
 
 
+GLYPH_SCALE = 0.98  # 칸보다 조금 작게 (도장 윤곽에 덜 잘리게, 사용자 요청 2026-12-31)
+_REF_BOX: dict = {}
+
+
+def _ref_box(f, big: int):
+    """글자 틀: 받침까지 꽉 찬 한글과 한자를 그렸을 때의 자리 (글꼴·크기마다 한 번)."""
+    key = (id(f), big)
+    hit = _REF_BOX.get(key)
+    rb = hit[1] if hit and hit[0] is f else None  # 같은 글꼴 개체일 때만 (id는 다시 쓰일 수 있다)
+    if rb is None:
+        canvas = Image.new("L", (big * 2, big * 2), 0)
+        d = ImageDraw.Draw(canvas)
+        boxes = []
+        for ch in ("뷁", "國", "횡"):
+            if _has_glyph(f, ch):
+                canvas.paste(0, (0, 0, big * 2, big * 2))
+                d.text((big, big), ch, font=f, fill=255, anchor="mm")
+                b = canvas.getbbox()
+                if b:
+                    boxes.append(b)
+        if boxes:
+            rb = (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
+        else:
+            rb = (big, big, big, big)
+        if len(_REF_BOX) > 128:
+            _REF_BOX.clear()
+        _REF_BOX[key] = (f, rb)
+    return rb
+
+
 def glyph_mask(ch: str, spec: StampSpec, cell_w: int, cell_h: int, fill: bool = True,
                stretch_limit: float | None = None) -> Image.Image:
     """한 글자를 칸 크기(cell_w x cell_h)에 꽉 채운 흑백 마스크(L)."""
@@ -174,6 +204,11 @@ def glyph_mask(ch: str, spec: StampSpec, cell_w: int, cell_h: int, fill: bool = 
     bb = canvas.getbbox()
     if not bb:
         return Image.new("L", (cell_w, cell_h), 0)
+    if fill:
+        # 모든 글자를 같은 틀(꽉 찬 글자 '뷁·國'의 자리)로 잘라 같은 배율로 늘인다.
+        # 글자마다 제 크기에 맞춰 늘이면 '이'와 '김'의 초성·중성·종성 비율이 달라지기 때문이다.
+        rb = _ref_box(f, big)
+        bb = (min(bb[0], rb[0]), min(bb[1], rb[1]), max(bb[2], rb[2]), max(bb[3], rb[3]))
     g = canvas.crop(bb)
     if builtin and spec.style == JEONSEO:
         g = _jeonseo_effect(g)
@@ -184,7 +219,7 @@ def glyph_mask(ch: str, spec: StampSpec, cell_w: int, cell_h: int, fill: bool = 
     if fill:
         # 도장 글씨처럼 칸을 꽉 채운다. 너무 좁은 글자(ㅣ 등)는 지나치게 늘이지 않는다.
         gw, gh = g.size
-        sx, sy = cell_w / gw, cell_h / gh
+        sx, sy = cell_w * GLYPH_SCALE / gw, cell_h * GLYPH_SCALE / gh
         lim = stretch_limit or (2.6 if spec.style in (JEONSEO, GOIN) else 1.8)
         if sx > sy * lim:
             sx = sy * lim
