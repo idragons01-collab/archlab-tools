@@ -30,7 +30,7 @@ import updater
 import winpos
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.9.5"
+APP_VERSION = "1.9.6"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -1100,9 +1100,8 @@ class App(_BaseTk):
         doc = self.cur
         if not doc:
             c.create_text(W / 2, H / 2, fill="#e6e9ef", justify="center", font=("Malgun Gothic", 14),
-                          text="PDF나 이미지 파일을 여기에 끌어다 놓거나\n위의 [📂 파일 열기]를 누르세요\n\n"
-                               "왼쪽에서 페이지를 고르고, 오른쪽 단추로 변환·추출합니다\n"
-                               "위쪽 편집 단추로 글자·형광펜·서명을 넣을 수 있습니다")
+                          text="PDF나 이미지 파일을 여기에 끌어다 놓거나\n맨 위의 [파일]을 누르세요\n\n"
+                               "왼쪽에서 페이지를 고르고, 위쪽 두 번째 줄 단추로 편집·변환합니다")
             c.configure(scrollregion=(0, 0, W, H))
             self.prev_title.configure(text="미리보기")
             return

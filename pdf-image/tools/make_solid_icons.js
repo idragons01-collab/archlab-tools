@@ -25,10 +25,16 @@ svg .w24{stroke-width:2.4} svg .w26{stroke-width:2.6} svg .w28{stroke-width:2.8}
 .fgrid{display:grid;grid-template-columns:repeat(2,${FCELL}px);grid-auto-rows:${FCELL}px}
 svg.f{width:${FS}px;height:${FS}px;fill:currentColor;color:${INK}}
 svg.f.o{color:#e8590c}`;
-const defs = '';
+// 1.9.6 빛·그림자 입체: 반사광(spec)·그림자(shadow)만 따로 그린 시트. 색은 프로그램이 칠한다.
+const defs = `<svg width="0" height="0" style="position:absolute"><defs>
+<filter id="sp" x="-30%" y="-30%" width="160%" height="170%"><feGaussianBlur in="SourceAlpha" stdDeviation="0.7" result="bl"/>
+<feSpecularLighting in="bl" surfaceScale="2.4" specularConstant="1.05" specularExponent="16" lighting-color="#ffffff" result="sp"><fePointLight x="-8" y="-14" z="18"/></feSpecularLighting>
+<feComposite in="sp" in2="SourceAlpha" operator="in"/></filter>
+<filter id="sh" x="-30%" y="-30%" width="160%" height="170%"><feGaussianBlur in="SourceAlpha" stdDeviation="1.1"/><feOffset dx="0.4" dy="1.4"/>
+<feComponentTransfer><feFuncA type="linear" slope="0.38"/></feComponentTransfer></filter></defs></svg>`;
 const cls = { gray: '', gray_hover: 'hover', orange: 'o', orange_hover: 'o hover', active: 'o active', disabled: 'disabled' };
-const roundFor = () => `<div class="grid" id="g">${names.map(n => VARIANTS.map(v =>
-  `<div class="c"><div class="btn ${cls[v]}"><svg class="ic" viewBox="0 0 24 24">${I[n]}</svg></div></div>`).join('')).join('')}</div>`;
+const roundFor = (flt) => `<div class="grid" id="g">${names.map(n => VARIANTS.map(v =>
+  `<div class="c"><div class="btn ${cls[v]}"><svg class="ic" viewBox="0 0 24 24" style="overflow:visible">${flt ? `<g filter="url(#${flt})">${I[n]}</g>` : I[n]}</svg></div></div>`).join('')).join('')}</div>`;
 const flat = `<div class="fgrid" id="f">${names.map(n =>
   `<div class="c"><svg class="f" viewBox="0 0 24 24">${I[n]}</svg></div><div class="c"><svg class="f o" viewBox="0 0 24 24">${I[n]}</svg></div>`).join('')}</div>`;
 (async () => {
@@ -43,6 +49,10 @@ const flat = `<div class="fgrid" id="f">${names.map(n =>
       if (kind === 'small') {
         await p.setContent(`<!DOCTYPE html><html><head><style>${cssFor(CELL, D, IC, RIM, RAD)}</style></head><body class="k-small mask">${defs}${roundFor()}</body></html>`);
         await (await p.$('#g')).screenshot({ path: path.join(OUT, `solid_small_mask@${s}.png`), omitBackground: true });
+        for (const [flt, nm] of [['sp', 'spec'], ['sh', 'shadow']]) {
+          await p.setContent(`<!DOCTYPE html><html><head><style>${cssFor(CELL, D, IC, RIM, RAD)}</style></head><body class="k-small mask">${defs}${roundFor(flt)}</body></html>`);
+          await (await p.$('#g')).screenshot({ path: path.join(OUT, `solid_small_${nm}@${s}.png`), omitBackground: true });
+        }
       }
     }
     await p.close();

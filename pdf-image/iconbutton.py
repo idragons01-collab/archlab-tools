@@ -42,6 +42,14 @@ class IconSet:
                       "square": round(self.idx["square_cell"] * self.scale)}
         mp = os.path.join(d, f"{pre}small_mask@{self.scale}.png")
         self.mask = Image.open(mp).convert("RGBA") if os.path.exists(mp) else None
+        # 1.9.6 빛·그림자 입체 (반사광·그림자 시트). 없으면 예전처럼 한 색으로 칠한다.
+        self.gloss = {}
+        for k in ("spec", "shadow"):
+            gp = os.path.join(d, f"{pre}small_{k}@{self.scale}.png")
+            if self.solid and os.path.exists(gp):
+                self.gloss[k] = Image.open(gp).convert("RGBA")
+        if len(self.gloss) < 2:
+            self.gloss = {}
         self.names = self.idx["names"]
         self._cache: dict[tuple, ImageTk.PhotoImage] = {}
         self.cell = round(self.idx["cell"] * self.scale)
@@ -116,20 +124,66 @@ class IconSet:
                 a = a.point(lambda v: max(0, min(255, (v - 128) * 17 // 10 + 128)) if v else 0)
             if variant == "disabled":
                 a = a.point(lambda v: v * 45 // 100)
-            lay = Image.new("RGBA", base.size, rgb + (0,))
-            lay.putalpha(a)
-            # 아주 밝은 색(노랑 형광펜 등)은 밝은 단추 위에서 잘 보이도록 옅은 테두리
-            if sum(rgb) > 600:
-                from PIL import ImageFilter
-                edge = a.filter(ImageFilter.MaxFilter(3)).point(lambda v: v * 35 // 100)
-                shadow = Image.new("RGBA", base.size, (90, 90, 90, 0))
-                shadow.putalpha(edge)
-                base = Image.alpha_composite(base, shadow)
-            im = Image.alpha_composite(base, lay)
+            if self.gloss:
+                im = self._glossy(base, a, rgb, name, variant)
+            else:
+                lay = Image.new("RGBA", base.size, rgb + (0,))
+                lay.putalpha(a)
+                # 아주 밝은 색(노랑 형광펜 등)은 밝은 단추 위에서 잘 보이도록 옅은 테두리
+                if sum(rgb) > 600:
+                    from PIL import ImageFilter
+                    edge = a.filter(ImageFilter.MaxFilter(3)).point(lambda v: v * 35 // 100)
+                    shadow = Image.new("RGBA", base.size, (90, 90, 90, 0))
+                    shadow.putalpha(edge)
+                    base = Image.alpha_composite(base, shadow)
+                im = Image.alpha_composite(base, lay)
             if zoom != 1.0:
                 im = im.resize((round(im.width * zoom), round(im.height * zoom)), Image.LANCZOS)
             self._cache[key] = ImageTk.PhotoImage(im)
         return self._cache[key]
+
+    def _gradient(self, rgb: tuple, n: int) -> Image.Image:
+        """위는 밝게, 아래는 어둡게 (왼쪽 위 → 오른쪽 아래로 비스듬히). 아이콘 칸 크기 n."""
+        key = ("grad", rgb, n)
+        g = self._cache.get(key)
+        if g is None:
+            ic = 21 * self.scale  # 아이콘 크기 (make_solid_icons.js SIZES.small)
+            k = ic / 24
+            x0 = (n - ic) / 2 + 4 * k
+            y0 = (n - ic) / 2 + 1 * k
+            dx, dy = 10 * k, 22 * k
+            dd = dx * dx + dy * dy
+
+            def sh(c, f):
+                return max(0, min(255, round(c + (255 - c) * f if f > 0 else c * (1 + f))))
+            g = Image.new("RGB", (n, n))
+            px = []
+            for y in range(n):
+                for x in range(n):
+                    t = min(1.0, max(0.0, ((x - x0) * dx + (y - y0) * dy) / dd))
+                    f = 0.45 * (1 - t / 0.55) if t < 0.55 else -0.45 * (t - 0.55) / 0.45
+                    px.append(tuple(sh(c, f) for c in rgb))
+            g.putdata(px)
+            self._cache[key] = g
+        return g
+
+    def _glossy(self, base, a, rgb, name, variant) -> Image.Image:
+        """빛·그림자 입체 아이콘: 그림자 → 위아래 밝기가 다른 몸통 → 반사광."""
+        if rgb == (17, 17, 17):  # 검정 그림은 짙은 남회색으로 (빛이 보이도록)
+            rgb = (0x3a, 0x41, 0x50)
+        dis = variant == "disabled"
+        shadow = self._crop(self.gloss["shadow"], "small", name, variant)
+        spec = self._crop(self.gloss["spec"], "small", name, variant).getchannel("A")
+        if dis:
+            shadow.putalpha(shadow.getchannel("A").point(lambda v: v * 4 // 10))
+            spec = spec.point(lambda v: v * 4 // 10)
+        im = Image.alpha_composite(base, shadow)
+        body = self._gradient(rgb, base.width).convert("RGBA")
+        body.putalpha(a)
+        im = Image.alpha_composite(im, body)
+        lit = Image.new("RGBA", base.size, (255, 255, 255, 0))
+        lit.putalpha(spec.point(lambda v: v * 6 // 10))
+        return Image.alpha_composite(im, lit)
 
     def flat_icon(self, name: str, color: str = "orange") -> ImageTk.PhotoImage:
         key = ("f", name, color)
