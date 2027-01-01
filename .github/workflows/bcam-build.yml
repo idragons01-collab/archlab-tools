@@ -61,7 +61,20 @@ jobs:
           if (-not $p.WaitForExit(180000)) { $p.Kill(); if (Test-Path $out) { Get-Content $out -Encoding utf8 }; throw "selftest timed out" }
           $r = Get-Content $out -Encoding utf8 -Raw
           Write-Host $r
-          if ($r -notmatch "env=ok" -or $r -notmatch "wasapi=True" -or $r -notmatch "ui=ok 19 ") { throw "selftest failed" }
+          if ($r -notmatch "env=ok" -or $r -notmatch "wasapi=True" -or $r -notmatch "ui=ok 23 ") { throw "selftest failed" }
+
+      - name: 작은 화면 그림을 기록에 남기기
+        if: always()
+        shell: python
+        run: |
+          import base64, io, pathlib
+          from PIL import Image
+          for n in ("1_draw", "4_done", "5_window"):
+              p = pathlib.Path("shots", n + ".png")
+              if p.exists():
+                  b = io.BytesIO()
+                  Image.open(p).convert("RGB").save(b, "JPEG", quality=70)
+                  print("SHOT", n, base64.b64encode(b.getvalue()).decode())
 
       - uses: actions/upload-artifact@v4
         if: always()

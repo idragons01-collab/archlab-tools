@@ -283,6 +283,7 @@ class Recorder:
         self.tail: deque[str] = deque(maxlen=40)
         self.state = "ready"
         self.past, self.t0 = 0.0, None
+        self.shape = opt.rect[2:]  # 완성 영상의 크기. 찍던 창의 크기가 바뀌어도 그대로 둔다
         self.slow = not (WIN and opt.output and not opt.camera)  # 예비 방식(gdigrab)으로 찍는지
         self.breaks = 0
 
@@ -293,15 +294,17 @@ class Recorder:
         x, y, w, h = o.rect
         see = "showinfo=checksum=0"
         zero = f"setpts=PTS-STARTPTS,{COLOR}[v]"
+        W, H = self.shape
+        fit = "" if (w, h) == (W, H) else f",scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:-1:-1"
         cam = ["-use_wallclock_as_timestamps", "1", "-f", "dshow", "-rtbufsize", "256M", "-i", f"video={o.camera}"]
         if os.environ.get("BCAM_FAKE_CAMERA"):  # 카메라가 없는 점검 컴퓨터용
-            cam = ["-use_wallclock_as_timestamps", "1", "-re", "-f", "lavfi", "-i", "color=c=0x00ff00:s=640x480:r=30"]
+            cam = ["-use_wallclock_as_timestamps", "1", "-f", "lavfi", "-i", "color=c=0x00ff00:s=640x480:r=30,realtime"]
         if o.mode == "camera":
             return cam, f"[0:v]{see},scale=trunc(iw/2)*2:trunc(ih/2)*2,{zero}"
         if not self.slow:
             n, left, top = o.output
             return [], (f"ddagrab=output_idx={n}:framerate={o.fps}:draw_mouse={int(o.mouse)}:video_size={w}x{h}:offset_x={x - left}:"
-                        f"offset_y={y - top}:output_fmt=8bit,hwdownload,format=bgra,{see},{zero}")
+                        f"offset_y={y - top}:output_fmt=8bit,hwdownload,format=bgra,{see}{fit},{zero}")
         if WIN:
             scr = ["-f", "gdigrab", "-framerate", o.fps, "-draw_mouse", int(o.mouse), "-offset_x", x, "-offset_y", y,
                    "-video_size", f"{w}x{h}", "-i", "desktop"]
@@ -309,19 +312,19 @@ class Recorder:
             scr = ["-f", "x11grab", "-framerate", o.fps, "-draw_mouse", int(o.mouse), "-video_size", f"{w}x{h}",
                    "-i", f"{os.environ.get('DISPLAY', ':0')}+{x},{y}"]
         if not o.camera:
-            return scr, f"[0:v]{see},{zero}"
-        cw, m = max(64, w * o.cam_size // 100) // 2 * 2, max(8, w // 80)
+            return scr, f"[0:v]{see}{fit},{zero}"
+        cw, m = max(64, W * o.cam_size // 100) // 2 * 2, max(8, W // 80)
         pos = CORNERS[o.cam_corner].replace("M", str(m))
-        return cam + scr, (f"[0:v]scale={cw}:-2,pad=iw+6:ih+6:3:3:white[c];[1:v]{see}[s];"
+        return cam + scr, (f"[0:v]scale={cw}:-2,pad=iw+6:ih+6:3:3:white[c];[1:v]{see}{fit}[s];"
                            f"[s][c]overlay={pos}:eof_action=pass:repeatlast=1,{zero}")
 
     def _launch(self, path: Path) -> float:
         """ffmpeg를 켜고 첫 장면이 찍힌 시각(perf_counter)을 돌려준다."""
         o = self.opt
         src, flt = self._grab()
-        enc = pick_encoder(o.encoder, *(o.rect[2:] if o.mode != "camera" else (1280, 720)))
+        enc = pick_encoder(o.encoder, *(self.shape if o.mode != "camera" else (1280, 720)))
         args = ["-loglevel", "info", "-nostats", "-copyts", *src, "-filter_complex", flt, "-map", "[v]",
-                *enc_args(enc, o.quality, o.rect[2] or 1280, o.rect[3] or 720, o.fps), "-fps_mode", "cfr", "-r", o.fps,
+                *enc_args(enc, o.quality, self.shape[0] or 1280, self.shape[1] or 720, o.fps), "-fps_mode", "cfr", "-r", o.fps,
                 "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-cluster_time_limit", "1000",
                 "-flush_packets", "1", "-y", path]
         ready, first, base = threading.Event(), [], [1e-6]
@@ -373,7 +376,7 @@ class Recorder:
                 except RecError as e:
                     if self.slow or self.opt.mode == "camera":
                         raise
-                    self.meta["why_slow"] = str(e)
+                    self.meta["why_slow"] = f"{e}\n" + "\n".join(self.tail)
                     self.slow = True  # 빠른 방식이 안 되면 어디서나 되는 방식으로
                     seg["v0"] = self._launch(self.dir / seg["video"])
         except RecError:
@@ -384,7 +387,8 @@ class Recorder:
         self._save()
         self.t0, self.state = seg["v0"], "rec"
 
-    def _finish_seg(self):
+    def _finish_seg(self, cut: float = 0.0):
+        """cut: 끝에서 버릴 길이(초). 창이 움직인 걸 알아채기 전에 찍힌 남의 화면을 남기지 않으려고."""
         now = time.perf_counter()
         p = self.proc
         if p and p.poll() is None:
@@ -398,9 +402,10 @@ class Recorder:
         for t in self.tracks:
             t.end()
         if self.t0 is not None:
-            self.past += now - self.t0
+            n = max(0.0, now - self.t0 - cut)
+            self.past += n
             if self.meta["segs"]:
-                self.meta["segs"][-1]["len"] = now - self.t0
+                self.meta["segs"][-1]["len"] = n
         self.t0 = None
         self._save()
 
@@ -418,11 +423,17 @@ class Recorder:
             shutil.rmtree(self.dir, ignore_errors=True)
             raise
 
-    def pause(self):
+    def pause(self, cut: float = 0.0):
         if self.state == "rec":
             self.state = "busy"
-            self._finish_seg()
+            self._finish_seg(cut)
             self.state = "pause"
+
+    def move(self, rect: tuple, output: tuple | None):
+        """쉬는 동안 찍을 자리를 바꾼다. 크기가 달라지면 처음 크기 안에 맞춰 넣는다."""
+        x, y, w, h = rect
+        self.opt.rect, self.opt.output = (x, y, w // 2 * 2, h // 2 * 2), output
+        self.slow = self.slow or not output
 
     def resume(self):
         if self.state == "pause":
@@ -449,9 +460,9 @@ class Recorder:
         time.sleep(0.4)
         self._begin()
 
-    def stop(self) -> Path:
+    def stop(self, cut: float = 0.0) -> Path:
         if self.state in ("rec", "busy"):
-            self._finish_seg()
+            self._finish_seg(cut)
         self.state = "done"
         self.close()
         return self.dir
@@ -535,6 +546,13 @@ def _join_audio(d: Path, meta: dict, k: int, lens: list[float], job: Job | None)
     return out if any_ else None
 
 
+def seg_seconds(d: Path, s: dict) -> float:
+    """영상 토막에서 쓸 길이. 멈춤을 누른 뒤 도구가 꺼지기까지 더 찍힌 것은 버린다."""
+    f = d / s["video"]
+    n = real_seconds(f) if f.exists() else 0
+    return min(n, s.get("len", n))
+
+
 def finish(d: Path, out: Path, job: Job | None = None) -> Path:
     """녹화 폴더를 하나의 파일로. 다 되면 녹화 폴더를 지운다."""
     meta = json.loads((d / "녹화.json").read_text(encoding="utf-8"))
@@ -548,7 +566,7 @@ def finish(d: Path, out: Path, job: Job | None = None) -> Path:
             n = f.stat().st_size / (2 * meta["tracks"][0]["ch"] * meta["tracks"][0]["rate"]) if f.exists() else 0
             sec = s.get("len") or n
         else:
-            sec = real_seconds(d / s["video"]) if (d / s["video"]).exists() else 0
+            sec = seg_seconds(d, s)
         if sec > 0.05:
             segs.append(s)
             lens.append(sec)
@@ -558,7 +576,7 @@ def finish(d: Path, out: Path, job: Job | None = None) -> Path:
     total = sum(lens)
     args, flt, mix = [], [], []
     if not only:
-        (d / "목록.txt").write_text("".join(f"file '{s['video']}'\nduration {n:.6f}\n" for s, n in zip(segs, lens)), encoding="utf-8")
+        (d / "목록.txt").write_text("".join(f"file '{s['video']}'\noutpoint {n:.6f}\nduration {n:.6f}\n" for s, n in zip(segs, lens)), encoding="utf-8")
         args += ["-f", "concat", "-safe", "0", "-i", "목록.txt"]
     for k, t in enumerate(meta["tracks"]):
         pcm = _join_audio(d, meta, k, lens, job)

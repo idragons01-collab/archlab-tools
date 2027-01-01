@@ -28,7 +28,7 @@ from ui_common import (ACCENT, APP_NAME, APP_VERSION, BG, FONT_UI, GAP, INK2, LI
 DARK = "#5b6270"     # 미리보기 바탕 (B급PDF와 같은 색)
 MODES = (("screen", "screen", "전체 화면", "모니터 전체를 찍습니다. 길게 누르면 모니터 고르기"),
          ("region", "region", "영역", "끌어서 고른 곳만 찍습니다"),
-         ("window", "window", "창", "고른 창이 있는 자리를 찍습니다. 찍는 동안 창을 옮기지 마세요"),
+         ("window", "window", "창", "고른 창을 찍습니다. 창을 옮기면 잠깐 멈췄다가 따라가서 이어 찍습니다"),
          ("camera", "camera", "카메라", "카메라만 찍습니다. 길게 누르면 카메라 고르기"),
          ("audio", "wave", "소리만", "화면 없이 소리만 MP3로 녹음합니다"))
 USES = {"도면 설명": dict(quality="또렷하게", fps=15, sys=False, mic=True, spot=True),
@@ -39,6 +39,7 @@ DEFAULTS = dict(mode="screen", sys=True, mic=True, cam=False, spot=False, qualit
                 mic_dev="", cam_dev="", corner="오른쪽 아래", cam_size=20, denoise=True, gain=1.0, mods="Ctrl+Alt", site="", use="",
                 small=25)
 LOW_DISK = 700 * 1024 * 1024
+LATE = 0.5  # 창이 움직인 걸 알아채기까지 걸릴 수 있는 시간(초). 이만큼은 영상에서 버린다
 
 
 def sessions_dir() -> Path:
@@ -765,6 +766,7 @@ class App(Common, tk.Tk):
     def _target(self, mons) -> tuple | None:
         """찍을 자리. 취소하면 None."""
         mode, area = self.v["mode"].get(), winapi.whole(mons)
+        self.target, self._moving = 0, None  # 찍는 창, 그 창이 움직여 기다리는 중이면 [자리, 그 자리에 온 시각]
         if mode == "region":
             self.withdraw()
             self.update()
@@ -784,7 +786,7 @@ class App(Common, tk.Tk):
             winapi.raise_window(h)
             self.update()
             time.sleep(0.35)  # 작게 줄였던 창이 펴질 때까지
-            r = winapi.window_rect(h)
+            r, self.target = winapi.window_rect(h), h
             return winapi.clip(r, area) if r else None
         if mode == "screen":
             n = self.v["monitor"].get()
@@ -935,7 +937,9 @@ class App(Common, tk.Tk):
         if not self.busy:
             n = self._n = getattr(self, "_n", 0) + 1
             limit = self.v["limit"].get() * 60
-            if rec.broken():
+            if self.target and self._follow(rec):
+                pass
+            elif rec.broken():
                 self.bar.warn("화면이 바뀌어 다시 잇는 중입니다")
                 self._bg(rec.mend, lambda err: self.stop_rec(str(err)) if err else self.bar and self.bar.warn(""))
             elif limit and rec.seconds() >= limit:
@@ -947,15 +951,54 @@ class App(Common, tk.Tk):
             elif n % 10 == 0:
                 mic = next((t for t in rec.tracks if t.name == "mic"), None)
                 dead = [t for t in rec.tracks if not t.alive()]
-                if dead:
+                over = winapi.covering(self.target, self.area) if self.target and rec.state == "rec" else ""
+                if over:
+                    self.bar.warn(f"다른 창이 위에 있어 같이 찍힙니다: {over[:24]}")
+                elif dead:
                     self.bar.warn(("마이크" if dead[0].name == "mic" else "컴퓨터 소리") + " 연결이 끊겼습니다")
-                elif mic and rec.seconds() > 6:
-                    self.bar.warn("마이크 소리가 안 들어옵니다" if self._loud["mic"] < 0.004 else "")
+                else:
+                    self.bar.warn("마이크 소리가 안 들어옵니다" if mic and rec.seconds() > 6 and self._loud["mic"] < 0.004 else "", keep=True)
         self.after(150, self._tick)
+
+    def _follow(self, rec) -> bool:
+        """찍는 창을 따라간다. 창이 움직이면 멈추고(움직인 사이 찍힌 것은 버림), 자리를 잡으면 그 자리에서 이어서."""
+        mons = winapi.monitors()
+        now = winapi.window_now(self.target)
+        if now is None:
+            self.stop_rec("찍던 창이 닫혀 녹화를 마쳤습니다", LATE)
+            return True
+        rect = winapi.clip(now, winapi.whole(mons)) if now != "min" else ()
+        rect = rect if rect and min(rect[2:]) >= 32 else ()
+        if rec.state == "rec" and rect != tuple(self.area):
+            self._moving = [rect, time.monotonic()]
+            self._bg(lambda: rec.pause(LATE), self._paused)
+            return True
+        if rec.state != "pause" or not self._moving:
+            return False
+        self.bar.warn("창이 움직여 잠깐 멈췄습니다" if rect else "찍던 창이 안 보여 멈췄습니다. 다시 펴면 이어 찍습니다")
+        if rect != self._moving[0]:
+            self._moving = [rect, time.monotonic()]
+        elif rect and time.monotonic() - self._moving[1] > 0.5 and not winapi.mouse_down():
+            self._moving = None
+            x, y, w, h = self.area = rect
+            rec.move(rect, winapi.output_for((x, y, w // 2 * 2, h // 2 * 2), mons))
+            self.edge.close()
+            self.edge = draw.Edge(self, rect, "#f0a020")
+            if self.pen:  # 그리던 것은 옛 자리에 맞춘 것이라 지운다
+                self.pen.close()
+                self.pen = None
+                self.bar.paint()
+            self.bar.warn("")
+            self._bg(rec.resume, self._paused)
+        return True
 
     def toggle_pause(self):
         rec = self.rec
         if self.phase != "rec" or self.busy:
+            return
+        if self.target and rec.state == "pause":  # 창이 그새 움직였을 수 있으니 자리를 보고 잇는다
+            self._moving = None if self._moving else [None, 0.0]
+            self.bar.warn("")
             return
         if rec.state == "rec":
             self._bg(rec.pause, self._paused)
@@ -969,11 +1012,11 @@ class App(Common, tk.Tk):
             self.edge.paint("#e3261b" if self.rec.state == "rec" else "#f0a020")
         self.bar.show(self.rec)
 
-    def stop_rec(self, why=""):
+    def stop_rec(self, why="", cut=0.0):
         if self.phase != "rec":
             return
         if self.busy:
-            self.after(100, lambda: self.stop_rec(why))
+            self.after(100, lambda: self.stop_rec(why, cut))
             return
         rec = self.rec
         self._set_phase("save")
@@ -988,7 +1031,7 @@ class App(Common, tk.Tk):
                 self._fail(err)
                 return
             self._store(rec.dir, rec.opt.mode, why)
-        self._bg(rec.stop, done)
+        self._bg(lambda: rec.stop(cut), done)
 
     def _store(self, d: Path, mode: str, why=""):
         stamp = time.strftime("%Y-%m-%d_%H%M", time.localtime(json.loads((d / "녹화.json").read_text(encoding="utf-8"))["made"]))
@@ -1228,7 +1271,9 @@ class Bar:
             b.set_tint(INK)
             b.name_lb.configure(text="이어서" if want == "resume" else "일시정지")
 
-    def warn(self, text, ok=False):
+    def warn(self, text, ok=False, keep=False):
+        if keep and not text and self.note["text"] and self.note["bg"] == "#e8f6ee":
+            return  # "저장했습니다" 같은 초록 알림은 제 시간만큼 둔다
         self.note.configure(text=text, bg="#e8f6ee" if ok else "#fff3e6", fg="#12754a" if ok else MAIN_INK)
         if text:
             self.note.pack(fill="x")

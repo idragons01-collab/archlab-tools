@@ -137,10 +137,10 @@ def main():
     segs = r.meta["segs"]
     d = r.stop()
     want = r.seconds()
-    lens = [R.real_seconds(d / x["video"]) for x in segs]
+    lens = [R.seg_seconds(d, x) for x in segs]
     out = R.finish(d, tmp / "결과 영상.mp4", R.Job())
     i = R.info(out)
-    near(i.seconds, want, 0.5, "길이")
+    near(i.seconds, want, 0.3, "길이")
     assert (i.w, i.h, i.audio) == (640, 360, True) and not d.exists(), i
     # 소리 자리: 첫 토막과 둘째 토막의 '삐'가 제자리에 있는지
     exp, vis, base = [], [], 0
@@ -176,6 +176,18 @@ def main():
     r.mend()
     time.sleep(1)
     R.finish(r.stop(), tmp / "이어짐.mp4")
+    # 찍던 창이 옮겨지고 커지면: 끝을 버리고, 자리를 바꿔 처음 크기에 맞춰 이어서
+    r = R.Recorder(root, opt(), [])
+    r.start()
+    time.sleep(2)
+    r.pause(0.5)
+    r.move((50, 60, 701, 301), None)
+    r.resume()
+    time.sleep(1)
+    want = r.seconds()
+    j = R.info(R.finish(r.stop(), tmp / "따라감.mp4"))
+    assert (j.w, j.h) == (640, 360), j
+    near(j.seconds, want, 0.3, "따라간 길이")
     # 얼굴 넣기 (가짜 초록 카메라)
     os.environ["BCAM_FAKE_CAMERA"] = "1"
     r = R.Recorder(root, opt(camera="가짜"), [])

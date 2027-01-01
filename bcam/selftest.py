@@ -189,10 +189,51 @@ def ui(tmp: Path) -> str:
     rest(1)
     w.stop_rec()
     ok["region"] &= pump(lambda: not w.phase and w.inf.w == 500 and w.inf.h == 400) and not w.inf.audio
+    # 창: 옮기고 키우면 따라가고, 작게 줄이면 멈추고, 닫으면 끝난다
+    import tkinter as tk
+    t = tk.Toplevel(w, bg="#1060d0")
+    t.title("찍을 창")
+    t.geometry("420x300+60+60")
+    rest(0.5)
+    h, real = winapi.hwnd(t), winapi.window_now
+    if sys.platform != "win32":
+        def near():
+            if not t.winfo_exists():
+                return None
+            return "min" if t.state() == "iconic" else (t.winfo_rootx(), t.winfo_rooty(), t.winfo_width(), t.winfo_height())
+        winapi.window_now = lambda _h: near()
+        winapi.window_rect = lambda _h: near()
+    w.v["mode"].set("window")
+    w._ask_window = lambda: h
+    w.toggle_rec()
+    pump(lambda: w.phase == "rec" and not w.busy)
+    w.iconify()
+    t.deiconify()
+    t.lift()
+    size = w.rec.shape
+    going = lambda n: w.rec and w.rec.state == "rec" and not w.busy and len(w.rec.meta["segs"]) == n  # noqa: E731
+    rest(1)
+    t.geometry("520x340+200+150")
+    ok["follow"] = pump(lambda: going(2)) and w.rec.opt.rect[0] > 150 and w.rec.opt.rect[2] > 500
+    rest(1)
+    t.iconify()
+    ok["min"] = pump(lambda: w.rec.state == "pause" and not w.busy)
+    rest(1)
+    ok["min"] &= w.rec.state == "pause"
+    t.deiconify()
+    ok["min"] &= pump(lambda: going(3))
+    rest(1)
+    snap("5_window")
+    t.destroy()
+    ok["closed"] = pump(lambda: not w.phase and w.cur is not None and w.inf.w == size[0]) and w.inf.h == size[1]
+    im = R.frame(w.cur, 0.4, 400)
+    ok["blue"] = im.getpixel((im.width // 2, im.height * 2 // 3))[2] > 150
+    winapi.window_now = real
     # 갑자기 꺼진 녹화 되살리기
     w.v["mode"].set("screen")
     w.toggle_rec()
-    pump(lambda: w.phase == "rec")
+    if not pump(lambda: w.phase == "rec"):
+        return f"ui=FAIL rescue start {ok} phase={w.phase} busy={w.busy} job={w._job} said={said}"
     rest(2.5)
     w.rec._kill()
     w.rec.lock.close()

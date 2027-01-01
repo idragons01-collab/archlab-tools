@@ -143,6 +143,28 @@ if WIN:
             return None
         return _box(r)
 
+    def window_now(h: int):
+        """창의 지금 자리. 작게 줄였으면 "min", 닫혔으면 None."""
+        if not _u.IsWindow(h) or not _u.IsWindowVisible(h):
+            return None
+        return "min" if _u.IsIconic(h) else window_rect(h)
+
+    def _pid(h: int) -> int:
+        n = w.DWORD()
+        _u.GetWindowThreadProcessId(h, ctypes.byref(n))
+        return n.value
+
+    def covering(h: int, rect: tuple) -> str:
+        """h 창을 가리는 다른 프로그램 창의 제목. 없으면 빈 글자."""
+        mine = {_pid(h), os.getpid()}
+        for o, name in windows(set()):
+            if o == h:
+                break
+            r = window_rect(o)
+            if r and not _u.IsIconic(o) and _pid(o) not in mine and min(clip(r, rect)[2:]) > 8:
+                return name
+        return ""
+
     def hwnd(win: tk.Misc) -> int:
         win.update_idletasks()
         return _u.GetAncestor(win.winfo_id(), 2)
@@ -174,6 +196,12 @@ else:
 
     def window_rect(h):
         return None
+
+    def window_now(h):
+        return None
+
+    def covering(h, rect):
+        return ""
 
     def hwnd(win):
         return win.winfo_id()
