@@ -34,7 +34,7 @@ import works
 from iconbutton import INK, IconButton, IconSet
 
 APP_NAME = "B급뷰"
-APP_VERSION = "1.8.2"
+APP_VERSION = "1.8.3"
 FONT_UI = ("Malgun Gothic", 10)
 BG = "#f6f7f9"   # B급PDF 1.9 와 같은 바탕
 VIEW_BG = "#e4e6ea"
@@ -904,6 +904,7 @@ class App(fileui.FileUI, tk.Tk):
         b("<Key-0>", lambda e: self._k(self.zoom_fit))
         b("<Key-1>", lambda e: self._k(lambda: self.zoom_set(1.0)))
         b("<F11>", lambda e: self.toggle_full())
+        b("<F10>", lambda e: (self.toggle_full(), "break")[1])  # B급PDF 와 같게: F10 = 전체 화면 ↔ 일반 화면
         b("<Escape>", lambda e: self.exit_full())
         b("<Control-a>", lambda e: self._k(self.select_all))
         b("<Control-o>", lambda e: self.ask_folder())
@@ -1063,6 +1064,8 @@ class App(fileui.FileUI, tk.Tk):
         self._ph = ImageTk.PhotoImage(crop)
         v.create_image(x0 + box[0] * sc, y0 + box[1] * sc, image=self._ph, anchor="nw")
         v.configure(cursor="fleur" if dw > cw or dh > ch else "arrow")
+        if self._full:
+            self._draw_full_tip()
         f = self.files[self.cur]
         dims = "" if P.is_cad(f) else f"{iw}×{ih}  ·  "   # 도면은 그림 크기가 의미 없음
         self.lbl_zoom.configure(text=f"{dims}{s * 100:.0f}%{' (화면 맞춤)' if not self.zoom else ''}")
@@ -1522,6 +1525,28 @@ class App(fileui.FileUI, tk.Tk):
         self.view.configure(bg="black")
         self.attributes("-fullscreen", True)
         self.after(50, self.render)
+        self.after(120, self._full_tip)
+
+    def _full_tip(self):
+        """전체 화면에 들어가면 돌아오는 방법을 잠깐 보여 준다."""
+        import time as _t
+        if not self._full or self._slide:
+            return
+        self._tip_until = _t.time() + 2.5
+        self._draw_full_tip()
+        self.after(2600, self._draw_full_tip)
+
+    def _draw_full_tip(self):
+        import time as _t
+        v = self.view
+        v.delete("fulltip")
+        if not self._full or _t.time() > getattr(self, "_tip_until", 0):
+            return
+        cw = max(v.winfo_width(), 200)
+        t = v.create_text(cw / 2, 40, text="F10 또는 Esc 를 누르면 일반 화면으로 돌아갑니다", fill="white",
+                          font=("Malgun Gothic", 12, "bold"), tags="fulltip")
+        x0, y0, x1, y1 = v.bbox(t)
+        v.tag_lower(v.create_rectangle(x0 - 16, y0 - 8, x1 + 16, y1 + 8, fill="#333a45", outline="", tags="fulltip"), t)
 
     def exit_full(self):
         if self._slide:
