@@ -34,7 +34,7 @@ import works
 from iconbutton import INK, IconButton, IconSet
 
 APP_NAME = "B급뷰"
-APP_VERSION = "1.8.1"
+APP_VERSION = "1.8.2"
 FONT_UI = ("Malgun Gothic", 10)
 BG = "#f6f7f9"   # B급PDF 1.9 와 같은 바탕
 VIEW_BG = "#e4e6ea"
@@ -766,7 +766,7 @@ class App(fileui.FileUI, tk.Tk):
         hd.pack(fill="x")
         self.lbl_count = tk.Label(hd, bg=BG, fg="#444", font=("Malgun Gothic", 9, "bold"))
         self.lbl_count.pack(side="left")
-        tk.Label(hd, text="Ctrl+클릭: 여러 장 고르기 · Shift+클릭: 이어서 고르기", bg=BG, fg="#999",
+        tk.Label(hd, text="끌기: 여러 장 고르기 · Ctrl+끌기: 더하기/빼기 · Ctrl+클릭: 한 장씩 · Shift+클릭: 이어서", bg=BG, fg="#999",
                  font=("Malgun Gothic", 8)).pack(side="left", padx=10)
         for icon, txt, cmd in (("select_none", "선택 해제", self.select_none), ("select_all", "모두 선택", self.select_all)):
             b = tk.Label(hd, image=self.icons.flat_icon(icon, "gray"), text=f" {txt}", compound="left", bg=BG,
@@ -784,6 +784,10 @@ class App(fileui.FileUI, tk.Tk):
         self.strip.configure(xscrollcommand=self.strip_sb.set)
         self.strip.bind("<Button-1>", lambda e: self._strip_click(e, "one"))
         self.strip.bind("<Control-Button-1>", lambda e: self._strip_click(e, "toggle"))
+        # 끌어서 고르기: 그냥 끌기 = 끈 만큼 새로 고름, Ctrl+끌기 = 더하기 (고른 사진에서 시작하면 빼기)
+        self.strip.bind("<B1-Motion>", self._strip_drag)
+        self.strip.bind("<Control-B1-Motion>", self._strip_drag)
+        self.strip.bind("<ButtonRelease-1>", self._strip_drop)
         self.strip.bind("<Shift-Button-1>", lambda e: self._strip_click(e, "range"))
         self.strip.bind("<Button-3>", self._strip_menu)
         self.strip.bind("<MouseWheel>", lambda e: self.strip.xview_scroll(int(-e.delta / 40), "units"))
@@ -1162,6 +1166,10 @@ class App(fileui.FileUI, tk.Tk):
     def _strip_click(self, e, mode):
         self.view.focus_set()
         i = self._strip_index(e)
+        # 끌기 시작점 기억 (누르기 전 고른 것 기준으로 더하거나 뺀다)
+        self._sdrag = None if i is None or mode == "range" else {
+            "x": e.x, "start": i, "base": list(self.sel), "ctrl": mode == "toggle",
+            "remove": mode == "toggle" and i in self.sel, "on": False, "last": i}
         if i is None:
             return "break"
         if mode == "toggle":
@@ -1177,6 +1185,45 @@ class App(fileui.FileUI, tk.Tk):
         else:
             self._draw_strip_marks()
         self._refresh_descs()
+        return "break"
+
+    def _strip_drag(self, e):
+        d = getattr(self, "_sdrag", None)
+        if not d or not self.files:
+            return "break"
+        if not d["on"]:
+            if abs(e.x - d["x"]) < 8:  # 조금 움직인 것은 그냥 누르기
+                return "break"
+            d["on"] = True
+        w = self.strip.winfo_width()
+        if e.x < 20:  # 줄 끝으로 끌면 저절로 넘어간다
+            self.strip.xview_scroll(-2, "units")
+        elif e.x > w - 20:
+            self.strip.xview_scroll(2, "units")
+        x = min(max(self.strip.canvasx(e.x) - 4, 0), len(self.files) * CELL_W - 1)
+        i = max(0, min(len(self.files) - 1, int(x // CELL_W)))
+        d["last"] = i
+        a = d["start"]
+        step = 1 if i >= a else -1
+        span = list(range(a, i + step, step))   # 끈 방향 순서 (고른 순서 번호도 이 순서)
+        if not d["ctrl"]:
+            sel = span
+        elif d["remove"]:
+            sel = [k for k in d["base"] if k not in span]
+        else:
+            sel = d["base"] + [k for k in span if k not in d["base"]]
+        if sel != self.sel:
+            self.sel = sel
+            self._draw_strip_marks()
+            self._refresh_descs()
+        return "break"
+
+    def _strip_drop(self, _e=None):
+        d = getattr(self, "_sdrag", None)
+        self._sdrag = None
+        if d and d["on"]:
+            n = len(self.sel)
+            self._msg(f"끌어서 골랐습니다: {n}장" + ("  (Ctrl을 누른 채 끌면 더하기, 고른 사진에서 시작하면 빼기)" if not d["ctrl"] else ""))
         return "break"
 
     def _toggle_sel(self, i, redraw=True):
