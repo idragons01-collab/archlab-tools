@@ -923,6 +923,8 @@ class App(Common, tk.Tk):
                 self.spot = draw.Spot(self, self.k)
             self.bar = Bar(self)
             self._loud = {t.name: 0.0 for t in self.rec.tracks}
+            self._ears = self._ears_now(self.rec)
+            winapi.keep_awake(True)
             self._tick()
         self._bg(self.rec.start, done)
 
@@ -948,6 +950,8 @@ class App(Common, tk.Tk):
             elif n % 20 == 0 and min(shutil.disk_usage(d).free for d in (rec.dir, self.folder)) < LOW_DISK + rec.size():
                 self.stop_rec("디스크에 빈 곳이 없어 녹화를 마쳤습니다")
                 return
+            elif n % 20 == 10 and rec.tracks and self._ears_check(rec, n):
+                pass
             elif n % 10 == 0:
                 mic = next((t for t in rec.tracks if t.name == "mic"), None)
                 dead = [t for t in rec.tracks if not t.alive()]
@@ -959,6 +963,29 @@ class App(Common, tk.Tk):
                 else:
                     self.bar.warn("마이크 소리가 안 들어옵니다" if mic and rec.seconds() > 6 and self._loud["mic"] < 0.004 else "", keep=True)
         self.after(150, self._tick)
+
+    def _ears_now(self, rec) -> tuple:
+        """지금 쓰는 소리 장치. 직접 고른 마이크는 기본 장치가 바뀌어도 상관없다."""
+        try:
+            out, mic = winapi.sound_ids()
+        except Exception:  # noqa: BLE001
+            return "", ""
+        have = {t.name for t in rec.tracks}
+        return out if "sys" in have else "", mic if "mic" in have and not self.v["mic_dev"].get() else ""
+
+    def _ears_check(self, rec, n) -> bool:
+        """이어폰을 꽂거나 빼면 소리가 조용히 사라진다. 새 장치로 바꿔 잇는다."""
+        now = self._ears_now(rec)
+        if now == self._ears and (all(t.alive() for t in rec.tracks) or n % 40 != 10):
+            return False
+        self._ears = now
+
+        def done(_err):
+            if self.bar and all(t.alive() for t in rec.tracks):
+                self.bar.warn("소리 장치가 바뀌어 새 장치로 이었습니다", ok=True)
+        dev = self.v["mic_dev"].get()
+        self._bg(lambda: self.sound.reopen(rec.tracks, dev), done)
+        return True
 
     def _follow(self, rec) -> bool:
         """찍는 창을 따라간다. 창이 움직이면 멈추고(움직인 사이 찍힌 것은 버림), 자리를 잡으면 그 자리에서 이어서."""
@@ -1057,6 +1084,7 @@ class App(Common, tk.Tk):
 
     def _idle(self):
         self._drop_tools()
+        winapi.keep_awake(False)
         self.title(f"{APP_NAME}  v{APP_VERSION}")
         self.deiconify()
         self._set_phase("")

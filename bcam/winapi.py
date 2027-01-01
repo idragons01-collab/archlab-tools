@@ -61,8 +61,9 @@ if WIN:
     _u.SetWindowDisplayAffinity.argtypes = [w.HWND, w.DWORD]
     _u.GetWindowTextW.argtypes = [w.HWND, w.LPWSTR, ctypes.c_int]
     _u.GetClassNameW.argtypes = [w.HWND, w.LPWSTR, ctypes.c_int]
-    for _f in ("IsWindowVisible", "IsIconic", "SetForegroundWindow"):
+    for _f in ("IsWindow", "IsWindowVisible", "IsIconic", "SetForegroundWindow"):
         getattr(_u, _f).argtypes = [w.HWND]
+    _u.GetWindowThreadProcessId.argtypes, _u.GetWindowThreadProcessId.restype = [w.HWND, ctypes.c_void_p], w.DWORD
     _u.ShowWindow.argtypes = [w.HWND, ctypes.c_int]
     _u.GetWindowRect.argtypes = [w.HWND, ctypes.c_void_p]
     _dwm.DwmGetWindowAttribute.argtypes = [w.HWND, w.DWORD, ctypes.c_void_p, w.DWORD]
@@ -70,11 +71,38 @@ if WIN:
     def _box(r) -> tuple:
         return r.left, r.top, r.right - r.left, r.bottom - r.top
 
+    def _call(p, i, *args, types=()):
+        """COM 물건 p의 i번째 기능."""
+        vt = ctypes.cast(p, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0]
+        return ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, *types)(vt[i])(p, *args)
+
+    def sound_ids() -> tuple:
+        """지금 윈도우가 기본으로 쓰는 (스피커, 마이크). 없으면 빈 글자. 찍는 중에 이어폰을 꽂았는지 안다."""
+        out, en, ole = [], ctypes.c_void_p(), ctypes.windll.ole32
+        cls = _GUID(0xBCDE0395, 0xE52F, 0x467C, (ctypes.c_ubyte * 8)(0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E))
+        iid = _GUID(0xA95664D2, 0x9614, 0x4F35, (ctypes.c_ubyte * 8)(0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6))
+        ole.CoInitialize(None)  # 이미 되어 있으면 아무 일도 없다
+        if ole.CoCreateInstance(ctypes.byref(cls), None, 1, ctypes.byref(iid), ctypes.byref(en)):
+            raise OSError("소리 장치 목록을 열 수 없음")
+        for flow in (0, 1):
+            dev, name = ctypes.c_void_p(), ctypes.c_void_p()
+            text = ""
+            if not _call(en, 4, flow, 1, ctypes.byref(dev), types=(ctypes.c_int, ctypes.c_int, ctypes.c_void_p)):
+                if not _call(dev, 5, ctypes.byref(name), types=(ctypes.c_void_p,)):
+                    text = ctypes.wstring_at(name.value)
+                    ole.CoTaskMemFree(name)
+                _call(dev, 2)
+            out.append(text)
+        _call(en, 2)
+        return tuple(out)
+
+    def keep_awake(on: bool):
+        """찍는 동안 화면이 꺼지거나 PC가 잠들지 않게 한다."""
+        ctypes.windll.kernel32.SetThreadExecutionState(ctypes.c_uint(0x80000003 if on else 0x80000000))
+
     def _dxgi() -> dict:
         """빠른 화면 받기(ddagrab)가 쓰는 모니터 번호. 첫 그래픽 카드에 물린 모니터만 된다."""
-        def call(p, i, *args, types=()):
-            vt = ctypes.cast(p, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0]
-            return ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, *types)(vt[i])(p, *args)
+        call = _call
         out, fac, ada = {}, ctypes.c_void_p(), ctypes.c_void_p()
         iid = _GUID(0x770aae78, 0xf26f, 0x4dba, (ctypes.c_ubyte * 8)(0xa8, 0x29, 0x25, 0x3c, 0x83, 0xd1, 0xb3, 0x87))
         if ctypes.WinDLL("dxgi").CreateDXGIFactory1(ctypes.byref(iid), ctypes.byref(fac)):
@@ -192,6 +220,12 @@ else:
         return []
 
     def raise_window(h):
+        pass
+
+    def sound_ids() -> tuple:
+        return "", ""
+
+    def keep_awake(on):
         pass
 
     def window_rect(h):

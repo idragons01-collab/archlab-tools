@@ -94,6 +94,20 @@ def test_track():
     assert len(a) == 4000 and a[399] == 0 and a[400] == 1000 and a[599] == 1000 and a[600] == 0 and a[2900] == 1000, len(a)
 
 
+def test_fit():
+    """녹화 중 장치가 44.1kHz 1채널로 바뀌어도 48kHz 2채널 줄에 같은 높이·길이로 들어가는지."""
+    import math
+    import sound
+    t = R.Track("sys", 48000, 2)
+    fit = sound.fitter(t, 44100, 1)
+    src = array.array("h", [int(9000 * math.sin(i * 2 * math.pi * 500 / 44100)) for i in range(44100)]).tobytes()
+    out = array.array("h", b"".join(fit(src[i:i + 1764]) for i in range(0, len(src), 1764)))
+    left, right = out[::2], out[1::2]
+    assert left == right and abs(len(left) - 48000) < 60, len(left)
+    ups = sum(1 for a, b in zip(left, left[1:]) if a < 0 <= b)
+    assert 498 <= ups <= 501 and 8500 < max(left) < 9100, (ups, max(left))
+
+
 def fast():
     """빠른 방식(ddagrab)으로 찍어 번쩍임 시각을 견준다. 못 쓰는 컴퓨터에서는 예비 방식으로 넘어가는지 본다."""
     m = winapi.monitors()[0]
@@ -118,6 +132,7 @@ def main():
         winapi.dpi_aware()
         fast()
     test_track()
+    test_fit()
     tmp = Path(tempfile.mkdtemp(prefix="bcam_"))
     root = tmp / "녹화중"
     opt = lambda **k: R.Options(rect=(10, 10, 641, 361), fps=20, **k)  # noqa: E731

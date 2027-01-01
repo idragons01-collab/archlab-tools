@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import os
 import threading
+import warnings
+from array import array
 
 from reccore import RecError, Track
 
@@ -10,6 +12,27 @@ try:
     import pyaudiowpatch as pa
 except ImportError:
     pa = None
+
+
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    import audioop  # 파이썬 3.12까지 들어 있다 (빌드가 3.12)
+
+
+def fitter(t: Track, rate: int, ch: int):
+    """녹화 중에 장치가 바뀌면 빠르기(rate)와 채널 수가 달라질 수 있다. 처음 것에 맞춰 바꾼다."""
+    if (rate, ch) == (t.rate, t.ch):
+        return lambda data: data
+    st = [None]
+
+    def fit(data):
+        src = array("h", data)
+        out = array("h", bytes(len(src) // ch * t.ch * 2))
+        for k in range(t.ch):
+            out[k::t.ch] = src[min(k, ch - 1)::ch]
+        got, st[0] = audioop.ratecv(out.tobytes(), 2, t.ch, rate, t.rate, st[0])
+        return got
+    return fit
 
 
 class Sound:
@@ -32,10 +55,24 @@ class Sound:
             finally:
                 p.terminate()
 
-    def open(self, kind: str, device: str = "") -> Track:
-        """kind: "sys"(컴퓨터 소리) 또는 "mic". device가 비면 윈도우 기본 장치."""
+    def reopen(self, tracks: list[Track], device: str = ""):
+        """찍는 중에 이어폰을 꽂거나 뺐을 때 지금 장치로 다시 잇는다. 모두 닫아야 장치 목록이 새로 읽힌다."""
+        for t in tracks:
+            try:
+                t.close_device()
+            except OSError:
+                pass
+            t.close_device, t.alive = lambda: None, lambda: False
+        for t in tracks:
+            try:
+                self.open(t.name, device if t.name == "mic" else "", t)
+            except RecError:
+                pass  # alive가 False로 남아 화면에 알리고, 조금 뒤 다시 해 본다
+
+    def open(self, kind: str, device: str = "", into: Track | None = None) -> Track:
+        """kind: "sys"(컴퓨터 소리) 또는 "mic". device가 비면 윈도우 기본 장치. into가 있으면 그 줄에 이어 적는다."""
         if os.environ.get("BCAM_FAKE_SOUND"):
-            return self._fake(kind)
+            return self._fake(kind, into)
         what = "컴퓨터 소리" if kind == "sys" else "마이크"
         if not pa:
             raise RecError(f"{what}를 쓸 수 없습니다.")
@@ -50,13 +87,15 @@ class Sound:
                               if device and x["name"] == device and x["hostApi"] == api["index"]
                               and x["maxInputChannels"] > 0 and not x.get("isLoopbackDevice")), None)
                     d = d or p.get_device_info_by_index(api["defaultInputDevice"])
-                t = Track(kind, int(d["defaultSampleRate"]), min(int(d["maxInputChannels"]), 8) or 2)
+                rate, ch = int(d["defaultSampleRate"]), min(int(d["maxInputChannels"]), 8) or 2
+                t = into or Track(kind, rate, ch)
+                fit = fitter(t, rate, ch)
 
                 def got(data, _n, _time, _status):
-                    t.feed(data)
+                    t.feed(fit(data))
                     return None, pa.paContinue
-                s = p.open(format=pa.paInt16, channels=t.ch, rate=t.rate, input=True, input_device_index=int(d["index"]),
-                           frames_per_buffer=t.rate // 50, stream_callback=got)
+                s = p.open(format=pa.paInt16, channels=ch, rate=rate, input=True, input_device_index=int(d["index"]),
+                           frames_per_buffer=rate // 50, stream_callback=got)
             except (OSError, LookupError, ValueError, StopIteration) as e:
                 p.terminate()
                 more = ("\n윈도우 설정 > 개인 정보 > 마이크에서 '데스크톱 앱이 마이크에 접근' 이 켜져 있는지도 봐 주세요."
@@ -73,9 +112,9 @@ class Sound:
         t.close_device, t.alive, t.label = close, s.is_active, d["name"]
         return t
 
-    def _fake(self, kind) -> Track:
+    def _fake(self, kind, into=None) -> Track:
         """소리 장치가 없는 점검 컴퓨터용."""
-        t = Track(kind, 48000, 2)
+        t = into or Track(kind, 48000, 2)
         stop = threading.Event()
 
         def go():

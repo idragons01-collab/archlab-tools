@@ -37,7 +37,7 @@ def env(tmp) -> str:
     if sys.platform == "win32":
         import ctypes
         dpi = ctypes.windll.user32.GetAwarenessFromDpiAwarenessContext(ctypes.c_void_p(ctypes.windll.user32.GetThreadDpiAwarenessContext()))
-    text = f"env=ok monitors={[(m.rect, m.output) for m in ms]} dpi={dpi} encoder={R.find_encoder()} cams={R.cameras()} mics={sound.Sound().mics()} wasapi={sound.pa is not None}"
+    text = f"env=ok monitors={[(m.rect, m.output) for m in ms]} dpi={dpi} encoder={R.find_encoder()} cams={R.cameras()} mics={sound.Sound().mics()} wasapi={sound.pa is not None} ears={winapi.sound_ids()}"
     root.destroy()
     return text
 
@@ -174,8 +174,13 @@ def ui(tmp: Path) -> str:
     w.v["mode"].set("audio")
     w.v["count"].set(0)
     w.toggle_rec()
-    pump(lambda: w.phase == "rec")
+    pump(lambda: w.phase == "rec" and not w.busy)
     rest(1.2)
+    was, ears = w.rec.tracks[0].close_device, winapi.sound_ids
+    winapi.sound_ids = lambda: ("새 이어폰", "새 마이크")  # 찍는 중에 이어폰을 꽂은 것처럼
+    ok["ears"] = pump(lambda: w.rec.tracks[0].close_device is not was and not w.busy, 6) and all(t.alive() for t in w.rec.tracks)
+    winapi.sound_ids = ears
+    rest(0.5)
     w.stop_rec()
     ok["audio"] = pump(lambda: not w.phase and w.cur is not None and w.cur.suffix == ".mp3" and w.cur.name != "회의 녹음.mp3")
     # 영역: 지난번 자리로 (Enter)
