@@ -30,7 +30,7 @@ import updater
 import winpos
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.9.6"
+APP_VERSION = "1.9.7"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -377,6 +377,7 @@ class App(_BaseTk):
     def _build_toolbar(self):
         bar = tk.Frame(self, bg=self._bg, padx=8, pady=2)
         bar.pack(fill="x")
+        self._top_bar = bar
 
         def put(name, label, cmd, color="black", padx=(3, 3)):  # 맨 윗줄: 얇은 선 아이콘, 검정
             f, b = self._icon_cell(bar, name, label, cmd, "black", kind="square", label_top=True)
@@ -416,6 +417,7 @@ class App(_BaseTk):
         put("fit", "화면 맞춤", lambda: self.set_zoom(1.0))
         self.view_btn = put("one_page", "한 쪽", self.toggle_two_up)
         self.view_lbl = self.view_btn.master.winfo_children()[0]
+        put("fullscreen", "전체 화면", self.toggle_focus)
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=4, pady=8)
         # 글자 검색: 이름 위, 칸과 단추 아래
         sf = tk.Frame(bar, bg=self._bg)
@@ -445,12 +447,14 @@ class App(_BaseTk):
     def _build_body(self):
         pw = ttk.PanedWindow(self, orient="horizontal")
         pw.pack(fill="both", expand=True, padx=8)
+        self._pw = pw
 
         # ---- 왼쪽: 파일 목록 + 썸네일 ----
         # 위(열린 파일)와 아래(페이지) 사이 경계를 끌어 크기를 조절한다
         left = tk.PanedWindow(pw, orient="vertical", sashwidth=9, sashrelief="raised", showhandle=False,
                               sashcursor="sb_v_double_arrow", bd=0, bg="#c9ccd3", opaqueresize=True)
         pw.add(left, weight=0)
+        self._left = left
         top = ttk.Frame(left)
         left.add(top, minsize=80, height=210, stretch="never")
         hdr = ttk.Frame(top, height=HEAD_H)
@@ -505,12 +509,14 @@ class App(_BaseTk):
         mh = ttk.Frame(mid, height=HEAD_H)  # 열린 파일 머리줄과 같은 높이 → 두 창의 윗선이 맞는다
         mh.pack(fill="x")
         mh.pack_propagate(False)
+        self._prev_head = mh
         self.prev_title = ttk.Label(mh, text="미리보기", style="Head.TLabel")
         self.prev_title.pack(side="left")
         self.tool_hint = ttk.Label(mh, text="", style="Cap.TLabel", foreground=ACCENT, anchor="e")
         self.tool_hint.pack(side="right", fill="x", expand=True, padx=(12, 0))
         pf = ttk.Frame(mid)
         pf.pack(fill="both", expand=True)
+        self._prev_body = pf
         self.prev_cv = tk.Canvas(pf, bg="#5b6270", highlightthickness=0)
         vsb = ttk.Scrollbar(pf, orient="vertical", command=self.prev_cv.yview)
         hsb = ttk.Scrollbar(pf, orient="horizontal", command=self.prev_cv.xview)
@@ -741,7 +747,8 @@ class App(_BaseTk):
         self.bind("<Delete>", self.delete_selected)
         self.bind("<Control-z>", self.undo)
         self.bind("<Control-y>", self.redo)
-        self.bind("<Escape>", lambda e: self.set_tool("select"))
+        self.bind("<Escape>", self._on_escape)
+        self.bind("<F10>", lambda e: (self.toggle_focus(), "break")[1])
         self.bind("<Control-p>", lambda e: self.print_doc())
         self.bind("<Control-s>", lambda e: self.save_edits())
         self.bind("<Home>", lambda e: self._key_nav(e, -10 ** 6))
@@ -1167,6 +1174,60 @@ class App(_BaseTk):
         s = self.cur_page - self.cur_page % 2
         return [p for p in (s, s + 1) if p < doc.count]
 
+    def _on_escape(self, e=None):
+        if getattr(self, "focus_mode", False):
+            self.toggle_focus()
+        else:
+            self.set_tool("select")
+
+    def toggle_focus(self):
+        """전체 화면(F10): 단추 줄·왼쪽 창·아래 정보 줄을 숨기고 문서만 크게. F10 또는 Esc로 돌아온다."""
+        self.focus_mode = not getattr(self, "focus_mode", False)
+        if self.focus_mode:
+            try:
+                self._focus_sash = self._pw.sashpos(0)
+            except Exception:  # noqa: BLE001
+                self._focus_sash = None
+            self._focus_state = self.state()
+            for w in (self._top_bar, self._edit_outer, self.status_box, self._prev_head):
+                w.pack_forget()
+            self._pw.forget(self._left)
+            self._pw.pack_configure(padx=0)
+            if self._focus_state == "normal":
+                try:
+                    self.state("zoomed")
+                except tk.TclError:
+                    pass
+            self._focus_zoom = self.zoom
+            self.set_zoom(1.0)
+            self.after(400, self._focus_tip)
+        else:
+            self._prev_head.pack(fill="x", before=self._prev_body)
+            self._pw.insert(0, self._left, weight=0)
+            self._pw.pack_configure(padx=8)
+            self.status_box.pack(fill="x", side="bottom", before=self._pw)
+            self._top_bar.pack(fill="x", before=self._pw)
+            self._edit_outer.pack(fill="x", before=self._pw)
+            if getattr(self, "_focus_state", "zoomed") == "normal":
+                self.state("normal")
+            if getattr(self, "_focus_sash", None):
+                self.after(50, lambda: self._pw.sashpos(0, self._focus_sash))
+            self.prev_cv.delete("focustip")
+            self.set_zoom(getattr(self, "_focus_zoom", 1.0))
+
+    def _focus_tip(self):
+        """전체 화면에 들어가면 돌아오는 방법을 잠깐 보여 준다."""
+        c = self.prev_cv
+        c.delete("focustip")
+        if not getattr(self, "focus_mode", False):
+            return
+        x, y = c.canvasx(c.winfo_width() / 2), c.canvasy(18)
+        t = c.create_text(x, y + 12, text="F10 또는 Esc 키를 누르면 단추가 다시 보입니다", fill="white",
+                          font=("Malgun Gothic", 11, "bold"), tags="focustip")
+        x0, y0, x1, y1 = c.bbox(t)
+        c.tag_lower(c.create_rectangle(x0 - 14, y0 - 7, x1 + 14, y1 + 7, fill="#2b2f36", outline="", tags="focustip"), t)
+        self.after(2500, lambda: c.delete("focustip"))
+
     def toggle_two_up(self):
         self.two_up = not self.two_up
         name, label = ("two_page", "두 쪽") if self.two_up else ("one_page", "한 쪽")
@@ -1296,6 +1357,7 @@ class App(_BaseTk):
         # 창 폭에 따라 단추가 다음 줄로 넘어가도록 배치한다
         outer = tk.Frame(parent, bg=BG, padx=8)
         outer.pack(fill="x")
+        self._edit_outer = outer
         bar = ttk.Frame(outer, padding=(0, 2, 0, 4))
         bar.pack(fill="x")
         style = ttk.Style(self)
@@ -2898,6 +2960,17 @@ def _selftest_body(out_file, files, log):
             log.append(f"twoup={two} find={found} stampend={'stamp' in app.tool_btns}")
         except Exception as ex:  # noqa: BLE001
             log.append(f"twoup=error {ex}")
+        # 전체 화면 (F10 / Esc)
+        try:
+            app.toggle_focus()
+            app.update()
+            hid = not app._top_bar.winfo_ismapped() and not app._left.winfo_ismapped()
+            app._on_escape()
+            app.update()
+            back = app._top_bar.winfo_ismapped() and app._edit_outer.winfo_ismapped() and app._left.winfo_ismapped()
+            log.append(f"focus={bool(hid and back)}")
+        except Exception as ex:  # noqa: BLE001
+            log.append(f"focus=error {ex}")
         app.set_tool("select")
         kinds = sorted({a["kind"] for a in doc.annots[0]})
         out_pdf = Path(tmp) / "편집.pdf"
