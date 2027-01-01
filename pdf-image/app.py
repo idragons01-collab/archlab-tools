@@ -30,7 +30,7 @@ import updater
 import winpos
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.9.9"
+APP_VERSION = "1.10.0"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -750,6 +750,8 @@ class App(_BaseTk):
         self.bind("<Escape>", self._on_escape)
         self.bind("<F10>", lambda e: (self.toggle_focus(), "break")[1])
         self.bind("<F9>", lambda e: (self.toggle_two_up(), "break")[1])  # 한 쪽 ↔ 두 쪽 (전체 화면에서도)
+        self.bind("<F8>", lambda e: (self.doc_step(1), "break")[1])  # 다음 파일 (끝에서 맨 앞으로)
+        self.bind("<F7>", lambda e: (self.doc_step(-1), "break")[1])  # 이전 파일 (맨 앞에서 끝으로)
         self.bind("<Control-p>", lambda e: self.print_doc())
         self.bind("<Control-s>", lambda e: self.save_edits())
         self.bind("<Home>", lambda e: self._key_nav(e, -10 ** 6))
@@ -916,6 +918,15 @@ class App(_BaseTk):
         for i in select or []:
             self.file_lb.selection_set(i)
             self.file_lb.see(i)
+
+    def doc_step(self, step: int):
+        """열린 파일 중 다음(1)·이전(-1) 파일을 보여 준다. 끝에 닿으면 반대쪽 끝으로 돈다."""
+        if len(self.docs) < 2:
+            return
+        i = self.docs.index(self.cur) if self.cur in self.docs else -step
+        self.file_lb.selection_clear(0, "end")
+        self.show_doc(self.docs[(i + step) % len(self.docs)])
+        self._update_info()
 
     def _on_file_select(self, _e=None):
         sel = self.file_lb.curselection()
@@ -1244,7 +1255,7 @@ class App(_BaseTk):
         if not getattr(self, "focus_mode", False):
             return
         x, y = c.canvasx(c.winfo_width() / 2), c.canvasy(18)
-        t = c.create_text(x, y + 12, text="F9: 한 쪽 ↔ 두 쪽   ·   F10 또는 Esc: 단추 다시 보기", fill="white",
+        t = c.create_text(x, y + 12, text="F7·F8: 이전·다음 파일   ·   F9: 한 쪽 ↔ 두 쪽   ·   F10 또는 Esc: 단추 다시 보기", fill="white",
                           font=("Malgun Gothic", 11, "bold"), tags="focustip")
         x0, y0, x1, y1 = c.bbox(t)
         c.tag_lower(c.create_rectangle(x0 - 14, y0 - 7, x1 + 14, y1 + 7, fill="#2b2f36", outline="", tags="focustip"), t)
@@ -3017,7 +3028,17 @@ def _selftest_body(out_file, files, log):
                 app.show_doc(app.docs[0])
             else:
                 keep = "skip"
-            log.append(f"keeppage={keep}")
+            n = len(app.docs)
+            if n >= 2:
+                app.show_doc(app.docs[-1])
+                app.doc_step(1)
+                wrap = app.cur is app.docs[0]
+                app.doc_step(-1)
+                wrap = wrap and app.cur is app.docs[-1]
+                app.show_doc(app.docs[0])
+            else:
+                wrap = "skip"
+            log.append(f"keeppage={keep} filestep={wrap}")
         except Exception as ex:  # noqa: BLE001
             log.append(f"keeppage=error {ex}")
         app.set_tool("select")

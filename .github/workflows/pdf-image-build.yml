@@ -72,6 +72,7 @@ jobs:
           if ($r -notmatch "twoup=True find=True stampend=True") { throw "two-up/find selftest failed: $r" }
           if ($r -notmatch "focus=True") { throw "fullscreen selftest failed: $r" }
           if ($r -notmatch "keeppage=True") { throw "keep-page selftest failed: $r" }
+          if ($r -notmatch "filestep=True") { throw "F7/F8 file step selftest failed: $r" }
           if ($r -notmatch "printers:\d+") { throw "printing selftest failed: $r" }
 
       - name: 설치 프로그램 만들기 (Inno Setup)
