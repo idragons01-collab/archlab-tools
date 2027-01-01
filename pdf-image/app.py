@@ -30,7 +30,7 @@ import updater
 import winpos
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.9.8"
+APP_VERSION = "1.9.9"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -749,6 +749,7 @@ class App(_BaseTk):
         self.bind("<Control-y>", self.redo)
         self.bind("<Escape>", self._on_escape)
         self.bind("<F10>", lambda e: (self.toggle_focus(), "break")[1])
+        self.bind("<F9>", lambda e: (self.toggle_two_up(), "break")[1])  # 한 쪽 ↔ 두 쪽 (전체 화면에서도)
         self.bind("<Control-p>", lambda e: self.print_doc())
         self.bind("<Control-s>", lambda e: self.save_edits())
         self.bind("<Home>", lambda e: self._key_nav(e, -10 ** 6))
@@ -1243,7 +1244,7 @@ class App(_BaseTk):
         if not getattr(self, "focus_mode", False):
             return
         x, y = c.canvasx(c.winfo_width() / 2), c.canvasy(18)
-        t = c.create_text(x, y + 12, text="F10 또는 Esc 키를 누르면 단추가 다시 보입니다", fill="white",
+        t = c.create_text(x, y + 12, text="F9: 한 쪽 ↔ 두 쪽   ·   F10 또는 Esc: 단추 다시 보기", fill="white",
                           font=("Malgun Gothic", 11, "bold"), tags="focustip")
         x0, y0, x1, y1 = c.bbox(t)
         c.tag_lower(c.create_rectangle(x0 - 14, y0 - 7, x1 + 14, y1 + 7, fill="#2b2f36", outline="", tags="focustip"), t)
@@ -2986,6 +2987,13 @@ def _selftest_body(out_file, files, log):
             app.toggle_focus()
             app.update()
             hid = not app._top_bar.winfo_ismapped() and not app._left.winfo_ismapped()
+            t0 = app.two_up
+            app.event_generate("<F9>")
+            app.update()
+            hid = hid and app.two_up != t0
+            app.event_generate("<F9>")
+            app.update()
+            hid = hid and app.two_up == t0
             app._on_escape()
             app.update()
             back = app._top_bar.winfo_ismapped() and app._edit_outer.winfo_ismapped() and app._left.winfo_ismapped()
