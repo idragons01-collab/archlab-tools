@@ -3091,9 +3091,10 @@ def _selftest_body(out_file, files, log):
                 app.update()
                 app._doc_scroll("moveto", "0.7")
                 app.update()
-                bar = app.cur_page == 2
+                want = min(d.count - 1, int(0.7 * d.count))
+                bar = app.cur_page == want
                 app._doc_scroll("scroll", "-1", "pages")
-                bar = bar and app.cur_page == 1
+                bar = bar and app.cur_page == want - 1
                 app.goto(0)
                 app.show_doc(app.docs[0])
             else:
