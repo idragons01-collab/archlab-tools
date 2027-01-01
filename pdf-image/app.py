@@ -30,7 +30,7 @@ import updater
 import winpos
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.9.7"
+APP_VERSION = "1.9.8"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -950,16 +950,32 @@ class App(_BaseTk):
 
     # ================= 미리보기 =================
     def show_doc(self, doc: Doc | None, refresh_list=True):
+        old = self.cur
+        if old is not None and old is not doc:  # 보던 쪽·확대·스크롤을 파일마다 기억한다
+            old.view = {"page": self.cur_page, "selected": set(self.selected), "anchor": self.anchor,
+                        "zoom": self.zoom, "prev": (self.prev_cv.xview()[0], self.prev_cv.yview()[0]),
+                        "thumb": self.thumb_cv.yview()[0]}
         self.sel_annot = None
         self._base_cache = {}
         self.cur = doc
-        self.cur_page = 0
-        self.selected = {0} if doc else set()
-        self.anchor = 0
-        self.set_zoom(1.0, redraw=False)
+        v = getattr(doc, "view", None) if (doc is not None and doc is not old) else None
+        if v and v["page"] < doc.count:
+            self.cur_page = v["page"]
+            self.selected = {p for p in v["selected"] if p < doc.count} or {v["page"]}
+            self.anchor = min(v["anchor"], doc.count - 1)
+            self.set_zoom(v["zoom"], redraw=False)
+            self._restore_prev = v["prev"]
+        else:
+            self.cur_page = 0
+            self.selected = {0} if doc else set()
+            self.anchor = 0
+            self.set_zoom(1.0, redraw=False)
+            self._restore_prev = None
         if refresh_list:
             self._refresh_file_list()
         self._build_thumbs()
+        if v:
+            self.thumb_cv.yview_moveto(v["thumb"])
         self._schedule_preview()
         self._update_info()
 
@@ -1155,6 +1171,11 @@ class App(_BaseTk):
                 self._origin = (x, y)
             x += im.width + gap
         c.configure(scrollregion=(0, 0, cw, ch))
+        rp = getattr(self, "_restore_prev", None)
+        if rp:  # 다른 파일을 보고 돌아왔을 때 보던 자리로
+            self._restore_prev = None
+            c.xview_moveto(rp[0])
+            c.yview_moveto(rp[1])
         self._draw_find()
         w, h = doc.page_size(self.cur_page)
         self._draw_selection()
@@ -2971,6 +2992,26 @@ def _selftest_body(out_file, files, log):
             log.append(f"focus={bool(hid and back)}")
         except Exception as ex:  # noqa: BLE001
             log.append(f"focus=error {ex}")
+        # 다른 파일을 보고 돌아와도 보던 쪽 그대로
+        try:
+            d0 = next((d for d in app.docs if d.count >= 2), None)
+            d1 = next((d for d in app.docs if d is not d0), None)
+            if d0 and d1:
+                app.show_doc(d0)
+                app.goto(1)
+                app.set_zoom(1.5, redraw=False)
+                app.show_doc(d1)
+                p1 = app.cur_page
+                app.show_doc(d0)
+                keep = app.cur_page == 1 and p1 == 0 and abs(app.zoom - 1.5) < 1e-6
+                app.set_zoom(1.0, redraw=False)
+                app.goto(0)
+                app.show_doc(app.docs[0])
+            else:
+                keep = "skip"
+            log.append(f"keeppage={keep}")
+        except Exception as ex:  # noqa: BLE001
+            log.append(f"keeppage=error {ex}")
         app.set_tool("select")
         kinds = sorted({a["kind"] for a in doc.annots[0]})
         out_pdf = Path(tmp) / "편집.pdf"
