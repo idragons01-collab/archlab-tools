@@ -152,11 +152,15 @@ def open_image(path: Path) -> Image.Image:
     """회전 정보(EXIF)를 반영해 연다. 캐드 도면은 그림으로 그려서."""
     if is_cad(Path(path)):
         return cadcore.render(Path(path), CAD_STYLE)
-    im = Image.open(path)
-    try:
-        im = ImageOps.exif_transpose(im)
-    except Exception:  # noqa: BLE001
-        pass
+    # 파일을 끝까지 읽고 바로 닫는다 (보고 있는 사진을 붙잡고 있으면 윈도우에서 지우기·옮기기가 안 됨)
+    with Image.open(path) as src:
+        src.load()
+        try:
+            im = ImageOps.exif_transpose(src)
+        except Exception:  # noqa: BLE001
+            im = None
+        if im is None or im is src:
+            im = src.copy()
     if im.mode not in ("RGB", "RGBA", "L"):
         im = im.convert("RGBA" if "A" in im.getbands() else "RGB")
     return im
@@ -165,16 +169,17 @@ def open_image(path: Path) -> Image.Image:
 def thumbnail(path: Path, size: int) -> Image.Image:
     if is_cad(Path(path)):
         return cadcore.thumbnail(Path(path), size, CAD_STYLE)
-    im = Image.open(path)
-    try:
-        im.draft("RGB", (size * 2, size * 2))  # JPEG는 줄여서 읽어 빠름
-    except Exception:  # noqa: BLE001
-        pass
-    try:
-        im = ImageOps.exif_transpose(im)
-    except Exception:  # noqa: BLE001
-        pass
-    im = im.convert("RGB")
+    with Image.open(path) as src:  # 읽고 바로 닫는다 (지우기·옮기기를 막지 않게)
+        try:
+            src.draft("RGB", (size * 2, size * 2))  # JPEG는 줄여서 읽어 빠름
+        except Exception:  # noqa: BLE001
+            pass
+        src.load()
+        try:
+            im = ImageOps.exif_transpose(src)
+        except Exception:  # noqa: BLE001
+            im = None
+        im = (src if im is None else im).convert("RGB")
     im.thumbnail((size, size), Image.Resampling.LANCZOS)
     return im
 

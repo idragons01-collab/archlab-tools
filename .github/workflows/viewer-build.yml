@@ -110,6 +110,7 @@ jobs:
           if ($r -notmatch "ai=ok subjects=\d+ bytes=\d+ cpu=True") { throw "ai selftest failed: $r" }
           if ($r -notmatch "cad=ok dxf=True dwg=True thumb=True") { throw "cad selftest failed: $r" }
           if ($r -notmatch "ui=ok files=5 thumbs=5 shown=True") { throw "ui selftest failed: $r" }
+          if ($r -notmatch "pick=ok free=True one=True range=True") { throw "pick selftest failed: $r" }
 
       - name: 설치 프로그램 만들기 (Inno Setup)
         run: |

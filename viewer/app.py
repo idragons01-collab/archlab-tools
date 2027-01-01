@@ -34,7 +34,7 @@ import works
 from iconbutton import INK, IconButton, IconSet
 
 APP_NAME = "B급뷰"
-APP_VERSION = "1.8.3"
+APP_VERSION = "1.8.4"
 FONT_UI = ("Malgun Gothic", 10)
 BG = "#f6f7f9"   # B급PDF 1.9 와 같은 바탕
 VIEW_BG = "#e4e6ea"
@@ -152,6 +152,8 @@ class App(fileui.FileUI, tk.Tk):
         self.files: list[Path] = []
         self.cur = -1
         self.sel: list[int] = []          # 고른 순서대로 (사진대지 순서)
+        self._auto_sel = False            # True = 그냥 클릭으로 한 장만 고른 상태 (기능 대상은 폴더 전체)
+        self._anchor = 0                  # Shift+클릭 이어 고르기의 시작점
         self.img: Image.Image | None = None
         self.zoom: float | None = None    # None = 화면 맞춤
         self.pan = [0.0, 0.0]
@@ -766,7 +768,7 @@ class App(fileui.FileUI, tk.Tk):
         hd.pack(fill="x")
         self.lbl_count = tk.Label(hd, bg=BG, fg="#444", font=("Malgun Gothic", 9, "bold"))
         self.lbl_count.pack(side="left")
-        tk.Label(hd, text="끌기: 여러 장 고르기 · Ctrl+끌기: 더하기/빼기 · Ctrl+클릭: 한 장씩 · Shift+클릭: 이어서", bg=BG, fg="#999",
+        tk.Label(hd, text="클릭: 한 장 · Shift+클릭: 이어서 · Ctrl+클릭: 하나씩 더하기·빼기 · 끌기: 여러 장", bg=BG, fg="#999",
                  font=("Malgun Gothic", 8)).pack(side="left", padx=10)
         for icon, txt, cmd in (("select_none", "선택 해제", self.select_none), ("select_all", "모두 선택", self.select_all)):
             b = tk.Label(hd, image=self.icons.flat_icon(icon, "gray"), text=f" {txt}", compound="left", bg=BG,
@@ -789,6 +791,7 @@ class App(fileui.FileUI, tk.Tk):
         self.strip.bind("<Control-B1-Motion>", self._strip_drag)
         self.strip.bind("<ButtonRelease-1>", self._strip_drop)
         self.strip.bind("<Shift-Button-1>", lambda e: self._strip_click(e, "range"))
+        self.strip.bind("<Control-Shift-Button-1>", lambda e: self._strip_click(e, "range_add"))
         self.strip.bind("<Button-3>", self._strip_menu)
         self.strip.bind("<MouseWheel>", lambda e: self.strip.xview_scroll(int(-e.delta / 40), "units"))
         self.strip.bind("<Button-4>", lambda e: self.strip.xview_scroll(-3, "units"))
@@ -876,7 +879,7 @@ class App(fileui.FileUI, tk.Tk):
         d = self._descs
         if not d:
             return
-        n = len(self.sel)
+        n = 0 if self._auto_sel else len(self.sel)
         who = f"고른 {n}장" if n else "폴더 전체"
         d["organize"].set(f"{self.v_group.get()} 폴더로 · {self.v_radius.get()}m 안은 한 현장\n대상: {who}")
         d["rename"].set(f"{self.v_pattern.get()}\n대상: {who}")
@@ -953,6 +956,7 @@ class App(fileui.FileUI, tk.Tk):
         self._tree_reveal(self.folder)
         self._fav_mark()
         self.sel = []
+        self._auto_sel = False
         self._thumbs.clear()
         self._gen += 1
         self._draw_strip()
@@ -1002,6 +1006,8 @@ class App(fileui.FileUI, tk.Tk):
         idx = max(0, min(idx, len(self.files) - 1))
         self.cur = idx
         f = self.files[idx]
+        if self._auto_sel or not self.sel:  # 한 장만 고른 상태면 보는 사진을 따라간다 (탐색기처럼)
+            self.sel, self._auto_sel, self._anchor = [idx], True, idx
         self._cad_job += 1
         self._img_lo = None
         if P.is_cad(f):
@@ -1146,6 +1152,8 @@ class App(fileui.FileUI, tk.Tk):
         for k, i in enumerate(self.sel):
             x = i * CELL_W + 4
             s.create_rectangle(x, 4, x + CELL_W - 8, CELL_H - 2, outline=ORANGE, width=3, tags=("mark",))
+            if self._auto_sel:  # 그냥 클릭한 한 장은 테두리만 (번호 없음)
+                continue
             s.create_oval(x + 4, 7, x + 22, 25, fill=ORANGE, outline="white", tags=("mark",))
             s.create_text(x + 13, 16, text=str(k + 1), fill="white", font=("Malgun Gothic", 7, "bold"), tags=("mark",))
         if 0 <= self.cur < len(self.files):
@@ -1170,19 +1178,32 @@ class App(fileui.FileUI, tk.Tk):
         self.view.focus_set()
         i = self._strip_index(e)
         # 끌기 시작점 기억 (누르기 전 고른 것 기준으로 더하거나 뺀다)
-        self._sdrag = None if i is None or mode == "range" else {
-            "x": e.x, "start": i, "base": list(self.sel), "ctrl": mode == "toggle",
-            "remove": mode == "toggle" and i in self.sel, "on": False, "last": i}
+        self._sdrag = None if i is None or mode.startswith("range") else {
+            "x": e.x, "start": i, "base": [] if self._auto_sel and mode != "toggle" else list(self.sel),
+            "ctrl": mode == "toggle", "remove": mode == "toggle" and i in self.sel and not self._auto_sel,
+            "on": False, "last": i}
         if i is None:
             return "break"
-        if mode == "toggle":
-            self._toggle_sel(i, redraw=False)
-        elif mode == "range":
-            a = self.sel[-1] if self.sel else self.cur
-            lo, hi = sorted((a, i))
-            for k in range(lo, hi + 1):
-                if k not in self.sel:
-                    self.sel.append(k)
+        # 윈도우 탐색기처럼: 클릭 = 그 한 장만, Ctrl+클릭 = 한 장씩 더하기·빼기,
+        # Shift+클릭 = 시작점부터 이어서 (Ctrl+Shift = 지금 고른 것에 이어서 더하기)
+        if mode == "one":
+            self.sel, self._auto_sel, self._anchor = [i], True, i
+        elif mode == "toggle":
+            self._auto_sel = False
+            if i in self.sel:
+                self.sel.remove(i)
+            else:
+                self.sel.append(i)
+            self._anchor = i
+        elif mode in ("range", "range_add"):
+            a = self._anchor if 0 <= self._anchor < len(self.files) else max(self.cur, 0)
+            step = 1 if i >= a else -1
+            span = list(range(a, i + step, step))
+            base = [k for k in self.sel if k not in span] if mode == "range_add" and not self._auto_sel else []
+            self.sel = base + span
+            self._auto_sel = False
+        if not self.sel:  # 모두 뺐으면 보는 사진 한 장만 (폴더 전체 대상)
+            self._auto_sel = False
         if i != self.cur:
             self.show(i)
         else:
@@ -1215,8 +1236,9 @@ class App(fileui.FileUI, tk.Tk):
             sel = [k for k in d["base"] if k not in span]
         else:
             sel = d["base"] + [k for k in span if k not in d["base"]]
-        if sel != self.sel:
+        if sel != self.sel or self._auto_sel:
             self.sel = sel
+            self._auto_sel = False
             self._draw_strip_marks()
             self._refresh_descs()
         return "break"
@@ -1232,7 +1254,9 @@ class App(fileui.FileUI, tk.Tk):
     def _toggle_sel(self, i, redraw=True):
         if not (0 <= i < len(self.files)):
             return
-        if i in self.sel:
+        if self._auto_sel and self.sel == [i]:  # 한 장만 보던 사진을 Space 로 '고른 사진'으로
+            self._auto_sel = False
+        elif i in self.sel:
             self.sel.remove(i)
         else:
             self.sel.append(i)
@@ -1242,16 +1266,18 @@ class App(fileui.FileUI, tk.Tk):
 
     def select_all(self):
         self.sel = list(range(len(self.files)))
+        self._auto_sel = False
         self._draw_strip_marks()
         self._refresh_descs()
 
     def select_none(self):
-        self.sel = []
+        self.sel = [self.cur] if 0 <= self.cur < len(self.files) else []
+        self._auto_sel = bool(self.sel)
         self._draw_strip_marks()
         self._refresh_descs()
 
     def _update_count(self):
-        n, k = len(self.files), len(self.sel)
+        n, k = len(self.files), 0 if self._auto_sel else len(self.sel)
         self.lbl_count.configure(text=f"사진 {n}장" + (f"  ·  고른 사진 {k}장" if k else ""))
 
     def _start_thumbs(self):
@@ -1271,7 +1297,7 @@ class App(fileui.FileUI, tk.Tk):
 
     def targets(self, cad: bool = False) -> list[Path]:
         """고른 사진(고른 순서) — 없으면 폴더 전체. 캐드 도면은 사진 기능에서 뺀다 (cad=True: 이름 바꾸기)."""
-        if self.sel:
+        if self.sel and not self._auto_sel:
             t = [self.files[i] for i in self.sel if 0 <= i < len(self.files)]
         else:
             t = list(self.files)
@@ -1488,9 +1514,14 @@ class App(fileui.FileUI, tk.Tk):
         self._msg(f"{f.name} 을(를) {'오른쪽' if clockwise else '왼쪽'}으로 돌려 저장했습니다.")
 
     def delete_current(self):
+        """휴지통 단추·Delete 키: 고른 사진이 여러 장이면 모두, 아니면 보는 사진."""
         if not (0 <= self.cur < len(self.files)):
             return
-        f = self.files[self.cur]
+        fs = self._photo_targets()
+        if len(fs) > 1:
+            self._delete_photos(fs)
+            return
+        f = fs[0] if fs else self.files[self.cur]
         bin_ = P.has_recycle_bin(f)
         if bin_:
             ok = messagebox.askyesno(APP_NAME, f"{f.name}\n\n이 사진을 휴지통으로 보낼까요?", parent=self)
@@ -2668,6 +2699,19 @@ def _selftest(out_file: str) -> None:
                 if isinstance(w, tk.Toplevel):
                     w.destroy()
         lines.append(f"ui=ok files={len(app.files)} thumbs={len(app._thumbs)} shown={app._ph is not None}")
+        # 보고 있는 사진을 붙잡고 있지 않은지 (윈도우에서는 잡혀 있으면 이름 바꾸기·지우기가 안 됨)
+        cur = app.files[app.cur]
+        moved = cur.with_name("_점검" + cur.name)
+        try:
+            os.rename(cur, moved)
+            os.rename(moved, cur)
+            free = True
+        except OSError:
+            free = False
+        app._strip_click(type("E", (), {"x": 2 * CELL_W + 20})(), "one")
+        one = app.sel == [2] and len(app.targets()) == len(app.files)
+        app._strip_click(type("E", (), {"x": 4 * CELL_W + 20})(), "range")
+        lines.append(f"pick=ok free={free} one={one} range={app.sel == [2, 3, 4]}")
         app.destroy()
     except Exception:  # noqa: BLE001
         lines.append("error\n" + traceback.format_exc())
