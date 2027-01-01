@@ -45,6 +45,11 @@ def natural(name: str):
     return [(0, int(x), "") if x.isdecimal() else (1, 0, x) for x in re.split(r"(\d+)", name.lower()) if x]
 
 
+def long_name(p) -> Path:
+    """C:\\Users\\HONG~1 같은 옛 짧은 이름을 원래 이름으로 (탐색기 줄과 견줄 수 있게)."""
+    return Path(os.path.realpath(p)) if "~" in str(p) else Path(p)
+
+
 def scan(folder: Path) -> list[Item]:
     """폴더 안의 폴더와 파일. 숨긴 것은 뺀다. 폴더를 읽을 수 없으면 OSError."""
     out = []
@@ -66,6 +71,7 @@ def scan(folder: Path) -> list[Item]:
 class Explorer:
     _tree_lock = None
     _arc_node = ""              # 지금 연 압축 파일의 줄
+    _arc_for: Path | None = None
     _inner: dict[str, str] = {}  # 압축 안 폴더 이름 → 줄
 
     def _build_explorer(self, f):
@@ -280,7 +286,7 @@ class Explorer:
         """연 압축 파일 줄 아래에 안쪽 폴더를 펼친다. 닫았으면 접는다."""
         t, old = self.tree, self._arc_node
         have = bool(old) and t.exists(old)
-        if self.arc and have and not fresh and (self._borrowed(self.arc.path) or self._node_path(old) == self.arc.path):
+        if self.arc and have and not fresh and (self._arc_for == self.arc.path):
             return
         self._tree_hold()
         if have:
@@ -303,11 +309,11 @@ class Explorer:
                 self._tree_fill(up)
                 t.item(up, open=True)
                 node = next((c for c in t.get_children(up) if self._is_arc(c)
-                             and F.key(self._node_path(c)) == F.key(a.path)), None) or self._tree_add_arc(up, a.path)
+                             and self._node_path(c).name.lower() == a.path.name.lower()), None) or self._tree_add_arc(up, a.path)
             else:  # 압축 안에서 꺼낸 압축 파일: 맨 위에 따로
                 node = self._tree_add("", a.path.name, None, self._icon(Z.ext_of(a.path.name)), at=0, tags=("arc",))
         t.delete(*t.get_children(node))
-        self._arc_node, self._inner = node, {"": node}
+        self._arc_node, self._arc_for, self._inner = node, a.path, {"": node}
         for d in sorted((d for d in self.subdirs if d), key=lambda d: (d.count("/"), natural(d))):
             self._inner[d] = t.insert(self._inner[d.rpartition("/")[0]], "end", text=" " + d.rpartition("/")[2],
                                       values=["", d], image=self._tree_img["folder"], tags=("inner",))

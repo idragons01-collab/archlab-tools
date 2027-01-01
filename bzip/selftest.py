@@ -117,6 +117,8 @@ def tree(tmp: Path) -> str:
     fileui.messagebox.askyesno = lambda *a, **k: True
     said: list[str] = []
     fileui.messagebox.showerror = lambda *a, **k: said.append(a[1])
+    given = tmp / "탐색기"            # 짧은 이름(RUNNER~1)일 수 있다
+    tmp = Path(os.path.realpath(tmp))
     top = tmp / "탐색기"
     (top / "받은 것").mkdir(parents=True)
     (top / "메모.txt").write_text("가", encoding="utf-8")
@@ -124,9 +126,9 @@ def tree(tmp: Path) -> str:
     inner = Z.create(top / "받은 것" / "안쪽.zip", [d / "내역서.xlsx"]).paths[0]
     arc = Z.create(top / "납품.zip", [d, inner]).paths[0]
     w = A.App("open", [])
-    w.load_folder(top)
+    w.load_folder(given)
     names = [Path(x).name for x in w.rows.values()]
-    ok = {"list": names == ["받은 것", "납품.zip", "메모.txt"]}
+    ok = {"list": w.folder == top and names == ["받은 것", "납품.zip", "메모.txt"]}
 
     def loc():
         n = w.tree.focus()

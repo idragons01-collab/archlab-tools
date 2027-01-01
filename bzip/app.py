@@ -105,7 +105,7 @@ class App(explorer.Explorer, fileui.FileUI, _Tk):
         self._dragging = False
         self._job: Z.Job | None = None
         self._icons: dict[tuple, ImageTk.PhotoImage] = {}
-        self.session = Path(tempfile.mkdtemp(prefix="열어보기_", dir=temp_root()))
+        self.session = explorer.long_name(tempfile.mkdtemp(prefix="열어보기_", dir=temp_root()))
         self.k = max(1.0, self.winfo_fpixels("1i") / 96)
         self.configure(bg=BG)
         self._style()
@@ -416,7 +416,7 @@ class App(explorer.Explorer, fileui.FileUI, _Tk):
     # ---- PC 폴더 보기 ----
     def load_folder(self, folder: Path, select=(), again=False):
         """PC 폴더를 가운데 목록에 보여 준다. 열려 있던 압축 파일은 닫는다. again: 같은 자리를 다시 읽기."""
-        folder = Path(folder)
+        folder = explorer.long_name(folder)
         try:
             self._stamp = folder.stat().st_mtime
             items = explorer.scan(folder)
@@ -829,6 +829,8 @@ class App(explorer.Explorer, fileui.FileUI, _Tk):
             self.open(Path(p), then=then)
 
     def open(self, path: Path, password: str | None = None, cwd: str = "", then=None):
+        path = explorer.long_name(path)
+
         def done(a):
             self.arc, self.cwd = a, cwd
             if not self._borrowed(a.path):  # 압축 안에서 꺼낸 압축 파일은 기억하지 않는다
