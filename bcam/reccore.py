@@ -370,9 +370,10 @@ class Recorder:
                 seg["video"] = f"v{i:03}.mkv"
                 try:
                     seg["v0"] = self._launch(self.dir / seg["video"])
-                except RecError:
+                except RecError as e:
                     if self.slow or self.opt.mode == "camera":
                         raise
+                    self.meta["why_slow"] = str(e)
                     self.slow = True  # 빠른 방식이 안 되면 어디서나 되는 방식으로
                     seg["v0"] = self._launch(self.dir / seg["video"])
         except RecError:

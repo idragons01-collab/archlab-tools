@@ -108,7 +108,7 @@ def fast():
     fl.p.kill()
     flash = seen(out)
     off = [round(min(flash, key=lambda g: abs(g - (b - v0))) - (b - v0), 3) for b in fl.at if 0.1 < b - v0 < n - 0.3]
-    print("fast slow=", slow, "flash", off, R.info(out), n)
+    print("fast slow=", slow, r.meta.get("why_slow"), "flash", off, R.info(out), n)
     assert off and max(map(abs, off)) < 0.12
     near(R.info(out).seconds, n, 0.5, "빠른 방식 길이")
 
