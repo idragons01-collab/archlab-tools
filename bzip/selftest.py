@@ -16,6 +16,7 @@ def run(out_file: str) -> None:
         os.environ["APPDATA"] = str(tmp / "appdata")  # 사람의 설정에 섞이지 않게
         lines.append(core(tmp))
         lines.append(ui(tmp))
+        lines.append(tree(tmp))
     except Exception:  # noqa: BLE001
         lines.append("ERROR\n" + traceback.format_exc())
     Path(out_file).write_text("\n".join(lines), encoding="utf-8")
@@ -103,6 +104,101 @@ def ui(tmp: Path) -> str:
             f"drag={isinstance(drag, tuple) and len(drag[2]) == 1} dnd={A.DND_FILES is not None} left={len(set(tmp.iterdir()) - before)}")
     w._close()
     return line
+
+
+def tree(tmp: Path) -> str:
+    """왼쪽 탐색기: 폴더 보기, 압축 파일 펼치기, 이전·위로, 새 폴더·이름 바꾸기, 복사·옮기기·되돌리기·삭제."""
+    import shutil
+    import app as A
+    import fileops as F
+    import fileui
+    import zipcore as Z
+    A.open_with_windows = lambda p: None
+    fileui.messagebox.askyesno = lambda *a, **k: True
+    said: list[str] = []
+    fileui.messagebox.showerror = lambda *a, **k: said.append(a[1])
+    top = tmp / "탐색기"
+    (top / "받은 것").mkdir(parents=True)
+    (top / "메모.txt").write_text("가", encoding="utf-8")
+    d = tmp / "근린생활시설 도면"
+    inner = Z.create(top / "받은 것" / "안쪽.zip", [d / "내역서.xlsx"]).paths[0]
+    arc = Z.create(top / "납품.zip", [d, inner]).paths[0]
+    w = A.App("open", [])
+    w.load_folder(top)
+    names = [Path(x).name for x in w.rows.values()]
+    ok = {"list": names == ["받은 것", "납품.zip", "메모.txt"]}
+
+    def loc():
+        n = w.tree.focus()
+        return w._here(n) and w.tree.selection() == (n,)
+    ok["find"] = bool(loc())
+    w._tree_fill(w.tree.focus())
+    node = next(c for c in w.tree.get_children(w.tree.focus()) if w._node_path(c) == arc)
+    pump(w, lambda: not w._tree_lock)
+    w.tree.focus(node)
+    w.tree.selection_set(node)       # 탐색기에서 압축 파일을 누름
+    ok["open"] = pump(w, lambda: w._job is None and w.arc is not None and w.arc.path == arc)
+    pump(w, lambda: not w._tree_lock)
+    sub = w._inner["근린생활시설 도면/평면"]
+    w.tree.focus(sub)
+    w.tree.selection_set(sub)        # 압축 안 폴더를 누름
+    ok["inner"] = pump(w, lambda: w.cwd == "근린생활시설 도면/평면") and len(w.rows) >= 4 and bool(loc())
+    w.go("")
+    w.view("안쪽.zip")
+    ok["nest"] = pump(w, lambda: w._job is None and w.arc.path.name == "안쪽.zip" and len(w._outer) == 1)
+    w.go_up()
+    ok["back"] = pump(w, lambda: w._job is None and w.arc.path == arc and not w._outer)
+    w.go_up()
+    ok["up"] = w.arc is None and w.folder == top and w.picked() == [str(arc)]
+    w.go_hist(-1)
+    ok["hist"] = pump(w, lambda: w._job is None and w.arc is not None)
+    w.go_hist(-1)
+    w.list.selection_set(next(i for i, x in w.rows.items() if x == str(arc)))
+    w.smart()                        # 목록에서 고른 압축 파일을 바로 풀기
+    ok["smart"] = pump(w, lambda: w._job is None and (top / "납품" / "안쪽.zip").exists()
+                       and str(top / "납품") in w.rows.values())
+    w._new_folder()
+    w._editor.delete(0, "end")
+    w._editor.insert(0, "새 이름")
+    w._editor.finish(True, True)
+    ok["new"] = (top / "새 이름").is_dir() and w.picked() == [str(top / "새 이름")]
+    w._undo_last()
+    ok["undo"] = (top / "새 폴더").is_dir()
+    w.toggle_fav(top / "받은 것")
+    ok["fav"] = [str(w._node_path(c)) for c in w.tree.get_children(w._fav_node)] == [str(top / "받은 것")]
+    (top / "밖에서 생김").mkdir()
+    os.utime(top, (1, 1))
+    w._look_again()
+    ok["watch"] = str(top / "밖에서 생김") in w.rows.values()
+    if F.WIN:
+        idle = lambda: not w._files_busy  # noqa: E731
+        memo = top / "메모.txt"
+        w._clip([memo], False)
+        w._paste(top / "새 폴더")
+        pump(w, idle)
+        ok["copy"] = memo.exists() and (top / "새 폴더" / "메모.txt").exists()
+        w._clip([top / "새 폴더"], True)
+        w._paste(top / "받은 것")
+        pump(w, idle)
+        ok["move"] = (top / "받은 것" / "새 폴더" / "메모.txt").exists() and not (top / "새 폴더").exists()
+        w._undo_last()
+        pump(w, idle)
+        ok["moveback"] = (top / "새 폴더" / "메모.txt").exists()
+        F.has_recycle_bin = lambda p: False  # 점검 컴퓨터에서 휴지통을 묻는 창이 뜨지 않게
+        w._delete([memo], "", "")
+        pump(w, idle)
+        ok["delete"] = not memo.exists() and str(memo) not in w.rows.values()
+        w.open(arc)
+        pump(w, lambda: w._job is None and w.arc is not None)
+        w.list.selection_set(next(i for i, x in w.rows.items() if x == "안쪽.zip"))
+        w._copy_inside()
+        w._paste(top / "새 폴더")
+        pump(w, idle)
+        ok["copyout"] = (top / "새 폴더" / "안쪽.zip").exists()
+    w._close()
+    shutil.rmtree(top, ignore_errors=True)
+    bad = [k for k, v in ok.items() if not v]
+    return f"tree={'ok' if not bad and not said else 'FAIL'} {len(ok)} bad={bad} said={said}"
 
 
 if __name__ == "__main__":
