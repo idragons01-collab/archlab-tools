@@ -72,7 +72,7 @@ jobs:
           Write-Host $r
           if ($r -notmatch "core=ok files=\[4, 4, 4, 4\] tools=True old=10,4,1,4,5,4") { throw "core selftest failed: $r" }
           if ($r -notmatch "ui=ok open=True rows=3 found=1 pack=True extract=True drag=True dnd=True left=1") { throw "ui selftest failed: $r" }
-          if ($r -notmatch "tree=ok 18 ") { throw "explorer selftest failed: $r" }
+          if ($r -notmatch "tree=ok 21 ") { throw "explorer selftest failed: $r" }
 
       - name: 설치 프로그램 만들기 (Inno Setup)
         run: |

@@ -106,6 +106,17 @@ def ui(tmp: Path) -> str:
     return line
 
 
+def _mouse(w, ls, a, b, state=0):
+    """a 줄에서 눌러 b 줄까지 끌고 뗀다."""
+    (x, y, _w, h), (_x, y2, *_r) = ls.bbox(a, "#0"), ls.bbox(b, "#0")
+    y, y2 = y + h // 2, y2 + h // 2
+    ls.event_generate("<ButtonPress-1>", x=x + 30, y=y, state=state)
+    for i in range(1, 5):
+        ls.event_generate("<B1-Motion>", x=x + 30, y=y + (y2 - y) * i // 4, state=state | 0x100)
+    ls.event_generate("<ButtonRelease-1>", x=x + 30, y=y2, state=state | 0x100)
+    w.update()
+
+
 def tree(tmp: Path) -> str:
     """왼쪽 탐색기: 폴더 보기, 압축 파일 펼치기, 이전·위로, 새 폴더·이름 바꾸기, 복사·옮기기·되돌리기·삭제."""
     import shutil
@@ -159,6 +170,18 @@ def tree(tmp: Path) -> str:
     w.smart()                        # 목록에서 고른 압축 파일을 바로 풀기
     ok["smart"] = pump(w, lambda: w._job is None and (top / "납품" / "안쪽.zip").exists()
                        and str(top / "납품") in w.rows.values())
+    # 푸는 곳: 다른 폴더로 바꿨다가 되돌리기
+    w.set_place(top / "받은 것")
+    say = w.place_lb["text"]
+    w.list.selection_set(next(i for i, x in w.rows.items() if x == str(arc)))
+    w.smart()
+    there = pump(w, lambda: w._job is None and (top / "받은 것" / "납품" / "안쪽.zip").exists())
+    Z.drop(top / "받은 것" / "납품")
+    w.set_place(None)
+    ok["place"] = there and say.startswith("다른 폴더에") and w.place_lb["text"] == "현재 폴더에 풀립니다"
+    dlg = w.dlg_pack([top / "메모.txt"])
+    ok["packat"] = dlg.v["dir"].get() == str(top) and dlg.v["at"].get() == "here"
+    dlg.destroy()
     w._new_folder()
     w._editor.delete(0, "end")
     w._editor.insert(0, "새 이름")
@@ -172,6 +195,25 @@ def tree(tmp: Path) -> str:
     os.utime(top, (1, 1))
     w._look_again()
     ok["watch"] = str(top / "밖에서 생김") in w.rows.values()
+    for i in range(40):
+        (top / "새 폴더" / f"{i:02}.txt").write_bytes(b"1")
+    w.load_folder(top / "새 폴더")
+    w.update()
+    ls, ids = w.list, w.list.get_children()
+    drag = lambda a, b, state=0: _mouse(w, ls, ids[a], ids[b], state)  # noqa: E731
+    got = lambda: [ids.index(i) for i in ls.selection()]  # noqa: E731
+    drag(1, 4)
+    seen = [got()]
+    drag(6, 7, 4)                    # Ctrl: 더하기
+    seen.append(got())
+    drag(2, 3, 4)                    # Ctrl, 고른 줄에서: 빼기
+    seen.append(got())
+    _mouse(w, ls, ids[1], ids[1])    # 고른 줄을 끌지 않고 떼면 그것만
+    seen.append(got())
+    ok["band"] = seen == [[1, 2, 3, 4], [1, 2, 3, 4, 6, 7], [1, 4, 6, 7], [1]]
+    w.load_folder(top)
+    for p in (top / "새 폴더").iterdir():
+        p.unlink()
     if F.WIN:
         idle = lambda: not w._files_busy  # noqa: E731
         memo = top / "메모.txt"

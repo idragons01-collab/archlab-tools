@@ -22,6 +22,7 @@ from PIL import Image, ImageDraw, ImageTk
 import appframe
 import explorer
 import fileui
+import pick
 import progressdlg
 import shellicon
 import updater
@@ -37,13 +38,14 @@ except ImportError:
     _Tk = tk.Tk
 
 APP_NAME = "B급zip"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.2.1"
 FONT_UI = ("Malgun Gothic", 10)
 # 색은 B급PDF 1.9.6과 같다
 BG, ACCENT, ORANGE, LINE = "#f6f7f9", "#1f5aa6", "#ff7a2f", "#c9ccd3"
 INK2, SUB, PICK, SOFT = "#202936", "#59677A", "#2F64AD", "#eef3fa"
 SEG_LINE, BTN_LINE, CARD_LINE, RED = "#cfd3d9", "#c3c8cf", "#dde2e9", "#c0392b"
 LONG_PRESS_MS = 500
+PICK_TIP = "  ·  끌어서 여러 개 고르기, Ctrl을 누르고 끌면 더하거나 빼기"
 HEAD_H = 24     # 왼쪽·가운데 머리줄 높이 (두 창 윗선 맞춤)
 GAP = 17        # 둘째 줄 묶음 사이 (세로줄 자리)
 MAIN_BG, MAIN_INK = "#fdeee3", "#d9530b"  # 알아서 풀기 강조
@@ -97,6 +99,7 @@ class App(explorer.Explorer, fileui.FileUI, _Tk):
         self.cwd = ""
         self.folder: Path | None = None     # 지금 보는 PC 폴더 (arc가 있으면 그 압축 파일이 있는 폴더)
         self.items: list[explorer.Item] = []
+        self.place: Path | None = None      # 풀고 압축할 곳. None이면 현재 폴더
         self._outer: list[tuple] = []       # 압축 안의 압축을 열었을 때, 바깥 압축 파일들
         self._hist: list[Path] = []         # 이전·다음: 다녀온 폴더와 압축 파일
         self._at = -1
@@ -132,6 +135,9 @@ class App(explorer.Explorer, fileui.FileUI, _Tk):
             self.tree.dnd_bind("<<DropPosition>>", self._tree_drag)
             self.tree.dnd_bind("<<DropLeave>>", lambda e: self._tree_mark(""))
             self.tree.dnd_bind("<<Drop>>", self._tree_dropped)
+            for key in ("add", "remove"):  # 단추에 끌어 놓기
+                self._btns[key].drop_target_register(DND_FILES)
+                self._btns[key].dnd_bind("<<Drop>>", lambda e, k=key: self._btn_dropped(e, k))
         self.after(2500, lambda: self.check_update(False))
         threading.Thread(target=self._sweep, daemon=True).start()
         if files:
@@ -209,10 +215,10 @@ class App(explorer.Explorer, fileui.FileUI, _Tk):
 
     def _build(self):
         self._descs = {
-            "smart": "", "to": "원하는 폴더를 골라 모두 풉니다", "pick": "목록에서 고른 것만 풉니다",
+            "smart": "", "to": "이번 한 번만 다른 폴더를 골라 모두 풉니다", "pick": "목록에서 고른 것만 풉니다",
             "pack": "목록에서 고른 파일·폴더를 ZIP이나 7Z로 압축합니다 (암호, 나누기, 캐드 임시 파일 빼기)",
             "convert": "알집 ALZ·EGG, RAR 등을 누구나 여는 ZIP으로 바꿉니다",
-            "add": "열려 있는 압축 파일에 파일을 넣습니다", "remove": "고른 것을 압축 파일에서 뺍니다",
+            "add": "열려 있는 압축 파일에 파일을 넣습니다. 이 단추에 파일을 끌어 놓아도 됩니다", "remove": "고른 것을 압축 파일에서 뺍니다. 이 단추에 끌어 놓아도 됩니다",
             "test": "깨진 파일이 없는지 검사합니다"}
         self._btns: dict[str, IconButton] = {}
         self._info = ""
@@ -322,6 +328,7 @@ class App(explorer.Explorer, fileui.FileUI, _Tk):
         self.path_lb.pack(side="left")
         self.tool_hint = tk.Label(h, bg=BG, fg=ACCENT, font=("Malgun Gothic", 9), anchor="e")
         self.tool_hint.pack(side="right", fill="x", expand=True, padx=(12, 0))
+        self._build_place(f)
         self.body = tk.Frame(f, bg="white")
         self.body.pack(fill="both", expand=True)
         cols = (("size", "크기", 80, "e"), ("packed", "압축 크기", 80, "e"), ("kind", "종류", 70, "w"),
@@ -344,10 +351,97 @@ class App(explorer.Explorer, fileui.FileUI, _Tk):
             self.list.drag_source_register(1, DND_FILES)
             self.list.dnd_bind("<<DragInitCmd>>", self._drag_out)
             self.list.dnd_bind("<<DragEndCmd>>", lambda e: self.after(200, self._drag_end))
+        self.pick = pick.DragPick(self.list)
         self.empty = tk.Canvas(self.body, bg="white", highlightthickness=0)
         self.empty.bind("<Configure>", lambda e: self._draw_empty())
         self.empty.bind("<Button-1>", lambda e: self.ask_open())
         return f
+
+    # ---- 푸는 곳·압축할 곳 ----
+    def _build_place(self, f):
+        """목록 바로 위 한 줄: "현재 폴더에 풀립니다 · 위치 … [다른 폴더 ▾]"."""
+        r = self.place_row = tk.Frame(f, bg=SOFT)
+        r.pack(fill="x", pady=(0, 4))
+        self.place_lb = tk.Label(r, bg=SOFT, fg=INK2, font=("Malgun Gothic", 9, "bold"), padx=6, pady=1)
+        self.place_lb.pack(side="left")
+        self.place_btn = tk.Label(r, text="다른 폴더 ▾", bg=SOFT, fg=PICK, font=("Malgun Gothic", 9, "bold"), cursor="hand2", padx=8)
+        self.place_btn.pack(side="right")
+        self.place_btn.bind("<Button-1>", self._place_menu)
+        self.home_btn = tk.Label(r, text="현재 폴더로", bg=SOFT, fg=PICK, font=("Malgun Gothic", 9, "bold"), cursor="hand2", padx=8)
+        self.home_btn.bind("<Button-1>", lambda e: self.set_place(None))
+        self.place_path = tk.Label(r, bg=SOFT, fg=SUB, font=("Malgun Gothic", 9), anchor="w", cursor="hand2")
+        self.place_path.pack(side="left", fill="x", expand=True)
+        self.place_path.bind("<Button-1>", self._place_menu)
+        self.place_path.bind("<Configure>", lambda e: self._place_fit())
+        self._place_full = ""
+
+    def _dest(self) -> Path | None:
+        """지금 풀거나 압축할 폴더."""
+        return self.place or self.folder
+
+    def set_place(self, p: Path | None):
+        if p is not None:
+            p = explorer.long_name(p)
+            if not p.is_dir():
+                self._msg(f"폴더를 찾을 수 없습니다: {p}")
+                return
+            if self.folder and explorer.F.key(p) == explorer.F.key(self.folder):
+                p = None
+            else:
+                old = [x for x in self._paths("places") if explorer.F.key(x) != explorer.F.key(p)]
+                self.cfg["places"] = [str(p), *old][:5]
+        self.place = p
+        self._refresh()
+
+    def _place_known(self) -> list[tuple[str, Path]]:
+        """바로 고를 수 있는 곳: 바탕 화면·다운로드, 최근에 고른 폴더."""
+        out = [(n, p) for n, p in shellicon.known_folders() if n in ("바탕 화면", "다운로드")]
+        seen = {explorer.F.key(p) for _n, p in out}
+        return out + [(x, Path(x)) for x in self._paths("places") if explorer.F.key(x) not in seen]
+
+    def _place_menu(self, _e=None):
+        m = tk.Menu(self, tearoff=0, font=("Malgun Gothic", 9))
+        m.add_command(label="현재 폴더" + ("" if self.place else "  ✓"), command=lambda: self.set_place(None))
+        m.add_separator()
+        for n, p in self._place_known():
+            m.add_command(label=n + ("  ✓" if p == self.place else ""), command=lambda p=p: self.set_place(p))
+        m.add_separator()
+        m.add_command(label="폴더 직접 고르기…", command=self._place_ask)
+        b = self.place_btn
+        self._popup_menu(m, b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
+
+    def _place_ask(self):
+        d = filedialog.askdirectory(parent=self, title="풀거나 압축할 폴더", initialdir=str(self._dest() or ""))
+        if d:
+            self.set_place(Path(d))
+
+    def _place_show(self, arcs):
+        """무엇을 하게 되는지에 맞춰 문구를 바꾼다."""
+        if self.place and not self.place.is_dir():
+            self.place = None  # 그새 없어졌거나 USB를 뺐다
+        sel = bool(self.picked())
+        do = "풀립니다" if self.arc or arcs else "압축합니다" if sel else "풀고 압축합니다"
+        other = self.place is not None
+        self.place_lb.configure(text=("다른 폴더에 " if other else "현재 폴더에 ") + do, fg=MAIN_INK if other else INK2)
+        self.home_btn.pack(side="right", before=self.place_btn) if other else self.home_btn.pack_forget()
+        d = self._dest()
+        note = ""
+        if d and self.arc and not sel and Z.smart_dest(self.arc, d) != d:
+            d = Z.smart_dest(self.arc, d)
+            note = "" if d.exists() else "  (새 폴더)"
+        self._place_full = str(d or "") + note
+        self._place_fit()
+
+    def _place_fit(self):
+        """긴 위치는 앞을 줄여 끝 폴더가 보이게."""
+        import tkinter.font as tkfont
+        f, t, w = tkfont.Font(font=self.place_path["font"]), self._place_full, self.place_path.winfo_width() - 8
+        if f.measure(t) > w > 20:
+            while t and f.measure("…" + t) > w:
+                t = t[1:]
+            t = "…" + t
+        if self.place_path["text"] != t:
+            self.place_path.configure(text=t)
 
     def _draw_empty(self):
         c = self.empty
@@ -473,7 +567,8 @@ class App(explorer.Explorer, fileui.FileUI, _Tk):
 
     def picked_arcs(self) -> list[Path]:
         """PC 폴더를 볼 때 고른 압축 파일."""
-        return [] if self.arc else [x.path for x in self.items if x.arc and str(x.path) in set(self.picked())]
+        sel = set(self.picked())
+        return [] if self.arc else [x.path for x in self.items if x.arc and str(x.path) in sel]
 
     def _visit(self, p: Path):
         if self._at < 0 or self._hist[self._at] != p:
@@ -592,33 +687,37 @@ class App(explorer.Explorer, fileui.FileUI, _Tk):
             b = self._btns[k]
             b.configure(state="normal" if on else "disabled")
             b.name_lb.configure(fg=b.name_fg if on else DIM)
+        at = "고른 폴더" if self.place else "현재 폴더"
         if a:
-            d = Z.smart_dest(a)
-            self._descs["smart"] = ("풀 폴더를 골라 풉니다" if self._borrowed(a.path) else
-                                     "압축 파일 옆에 바로 풉니다" if d == a.path.parent else f"'{d.name}' 폴더를 만들어 풉니다") + ". 길게 누르면 설정"
+            d = Z.smart_dest(a, self._dest())
+            self._descs["smart"] = (f"{at}에 바로 풉니다" if d == self._dest() else f"{at}에 '{d.name}' 폴더를 만들어 풉니다") + \
+                ". 길게 누르면 설정"
         elif arcs:
             self._descs["smart"] = (f"고른 압축 파일 {len(arcs)}개를" if len(arcs) > 1 else f"'{arcs[0].name}' 파일을") + \
-                " 바로 옆에 풉니다. 길게 누르면 설정"
+                f" {at}에 풉니다. 길게 누르면 설정"
         else:
             self._descs["smart"] = "하나면 바로, 여러 개면 폴더를 만들어 풉니다. 길게 누르면 설정"
+        self._descs["pick"] = f"목록에서 고른 것만 {at}에 풉니다"
+        self._place_show(arcs)
         # 머리줄에는 지금 폴더만 짧게 (전체 길은 왼쪽 나무에 있다). 설명 자리를 남겨 둔다
         where = (self.cwd.rpartition("/")[2] or a.path.name) if a else \
             (self.folder.name or str(self.folder)) if self.folder else "목록"
         self.path_lb.configure(text=where if len(where) <= 28 else where[:14] + "…" + where[-13:])
         if not a and sel:
-            fs = [x for x in self.items if str(x.path) in set(sel)]
+            has = set(sel)
+            fs = [x for x in self.items if str(x.path) in has]
             n = sum(x.is_dir for x in fs)
             self._msg("고른 것: " + ", ".join([f"폴더 {n:,}개"] * bool(n) + [f"파일 {len(fs) - n:,}개, {Z.human(sum(x.size for x in fs))}"]
                                            * bool(len(fs) - n)))
         elif not a and self.folder:
-            self._msg(str(self.folder))
+            self._msg(str(self.folder) + PICK_TIP)
         elif not a:
             self._msg("압축 파일을 끌어다 놓거나 [열기]를 누르세요")
         elif sel:
             es = [e for e in Z.select(a, sel) if not e.is_dir]
             self._msg(f"고른 것: 파일 {len(es):,}개, {Z.human(sum(e.size for e in es))}")
         else:
-            self._msg(a.warning.replace("\n", " ") or f"파일 {len(a.files):,}개, 원래 크기 {Z.human(a.total)}")
+            self._msg(a.warning.replace("\n", " ") or f"파일 {len(a.files):,}개, 원래 크기 {Z.human(a.total)}" + PICK_TIP)
 
     def _show_info(self):
         """머리줄 오른쪽의 압축 파일 정보 한 줄."""
@@ -761,6 +860,8 @@ class App(explorer.Explorer, fileui.FileUI, _Tk):
 
     def _drag_out(self, _e):
         """목록에서 윈도우 탐색기나 왼쪽 탐색기로 끌기. 압축 안의 것은 임시 폴더에 풀어 그 파일을 넘긴다."""
+        if not self.pick.dragging_out():  # 끌어서 여러 줄을 고르는 중
+            return "refuse_drop"
         ps = self._take_out() if self.arc else [] if self._job or self._editor else self._items()
         if not ps:
             return "refuse_drop"
@@ -793,6 +894,16 @@ class App(explorer.Explorer, fileui.FileUI, _Tk):
             dest, paths = self._node_path(node), [Path(p) for p in self.tk.splitlist(e.data)]
             inside = (self.picked(),) if mine and self.arc else None
             self.after(250, lambda: self._put(dest, paths, inside))  # 끌기가 끝난 뒤에
+        return COPY
+
+    def _btn_dropped(self, e, key):
+        """[파일 넣기]에 놓으면 연 압축 파일에 넣고, 압축 안의 것을 [빼기]에 놓으면 뺀다."""
+        a, mine = self.arc, self._dragging
+        if a and a.can_edit and self._job is None and mine == (key == "remove"):
+            paths = [Path(p) for p in self.tk.splitlist(e.data)]
+            self.after(250, self.remove_picked if key == "remove" else lambda: self.add(paths))
+        elif key == "add" and not mine:
+            self._msg("ZIP이나 7Z 압축 파일을 먼저 열어 주세요")
         return COPY
 
     def _put(self, dest: Path, paths: list[Path], inside=None):
@@ -891,18 +1002,17 @@ class App(explorer.Explorer, fileui.FileUI, _Tk):
         return self.session in p.parents
 
     def smart(self):
-        if self.arc and self._borrowed(self.arc.path):
-            self.extract_to()  # 옆자리가 곧 지워질 임시 폴더라 어디에 풀지 물어본다
+        if self.arc and not self._dest():
+            self.extract_to()
         elif self.arc:
-            self._extract(Z.smart_dest(self.arc))
+            self._extract(Z.smart_dest(self.arc, self._dest()))
         elif self.picked_arcs():
             self.smart_many(self.picked_arcs())
         else:
             self.ask_open(self.smart)
 
     def _start_dir(self) -> str:
-        p = self.arc.path.parent
-        return self.cfg.get("folder", str(Path.home())) if self._borrowed(self.arc.path) else str(p)
+        return str(self._dest() or Path.home())
 
     def extract_to(self):
         if self.arc:
@@ -915,14 +1025,14 @@ class App(explorer.Explorer, fileui.FileUI, _Tk):
             self.ask_open(self.extract_to)
 
     def extract_many(self, paths: list[Path]):
-        d = filedialog.askdirectory(parent=self, title="어느 폴더에 풀까요?", initialdir=str(paths[0].parent))
+        d = filedialog.askdirectory(parent=self, title="어느 폴더에 풀까요?", initialdir=str(self.place or paths[0].parent))
         if d:
             self.smart_many(paths, Path(d))
 
     def extract_picked(self):
         sel = self.picked()
         if self.arc and sel:
-            d = filedialog.askdirectory(parent=self, title="고른 것을 어느 폴더에 풀까요?", initialdir=self._start_dir())
+            d = self._dest() or filedialog.askdirectory(parent=self, title="고른 것을 어느 폴더에 풀까요?")
             if d:
                 self._extract(Path(d), sel, self._base(sel))
 
@@ -953,6 +1063,7 @@ class App(explorer.Explorer, fileui.FileUI, _Tk):
     def smart_many(self, paths: list[Path], base: Path | None = None):
         """여러 압축 파일을 차례로 알아서 푼다 (base가 있으면 그 폴더에). 못 푼 것은 끝에 모아 알린다."""
         rs, fails = [], []
+        base = base or self.place  # 둘 다 없으면 압축 파일이 있는 폴더
 
         def work(job):
             seen = set()
@@ -989,7 +1100,7 @@ class App(explorer.Explorer, fileui.FileUI, _Tk):
                 self._files_done({x for r in rs for x in (r.dest, r.dest.parent)})
                 self._msg(f"압축 파일 {len(rs)}개를 풀었습니다")
             self._finish()
-        self.run("푸는 중", paths[0].name, work, done)
+        self.run("푸는 중" if base else "현재 폴더에 푸는 중", paths[0].name, work, done)
 
     def quick_smart(self, paths: list[Path]):
         self.smart_many(paths)
@@ -1082,11 +1193,12 @@ class App(explorer.Explorer, fileui.FileUI, _Tk):
             self._finish()
             return None
         c = self.cfg.get("pack", {})
-        d, body, foot = self._dialog("압축하기", 560, 532)
+        d, body, foot = self._dialog("압축하기", 560, 560)
         self._pack_win = d
         one, parent = len(paths) == 1, paths[0].parent
         base = (paths[0].stem if paths[0].is_file() else paths[0].name) if one else (parent.name or "압축")
-        v = {"name": tk.StringVar(value=base or "압축"), "dir": tk.StringVar(value=str(where or parent)),
+        v = {"name": tk.StringVar(value=base or "압축"), "dir": tk.StringVar(value=str(where or self.place or parent)),
+             "at": tk.StringVar(value="other" if where or self.place else "here"),
              "fmt": tk.StringVar(value=c.get("fmt", "zip")), "level": tk.IntVar(value=c.get("level", 5)),
              "split": tk.IntVar(value=0), "mb": tk.StringVar(value=str(c.get("mb", 50))),
              "pw": tk.StringVar(), "pw2": tk.StringVar(), "see": tk.BooleanVar(value=False),
@@ -1121,14 +1233,26 @@ class App(explorer.Explorer, fileui.FileUI, _Tk):
         ext_lb = tk.Label(r, bg="white", fg=INK2, font=FONT_UI)
         ext_lb.pack(side="left", padx=(4, 0))
         r = self._label_row(card, "저장 위치")
-        dir_lb = tk.Label(r, bg="white", fg=INK2, font=("Malgun Gothic", 9), anchor="w")
-        dir_lb.pack(side="left", fill="x", expand=True)
+        desk = next((p for n, p in shellicon.known_folders() if n == "바탕 화면"), None)
+        ats = [("here", "현재 폴더")] + [("desk", "바탕 화면")] * bool(desk) + [("other", "다른 폴더…")]
+        self._choices(r, v["at"], [x for x, _n in ats], 11, 3, [n for _x, n in ats])
+        dir_lb = self._hint(card, pady=(0, 2))
+        at_was = [v["at"].get()]
 
-        def pick():
-            p = filedialog.askdirectory(parent=d, initialdir=v["dir"].get())
-            if p:
+        def pick(*_a):
+            """저장 위치 단추. [다른 폴더…]는 누를 때마다 폴더를 고른다."""
+            at = v["at"].get()
+            if at == "other":
+                p = filedialog.askdirectory(parent=d, title="압축 파일을 저장할 폴더", initialdir=v["dir"].get())
+                if not p:
+                    if at_was[0] != "other":
+                        v["at"].set(at_was[0])
+                    return
                 v["dir"].set(str(Path(p)))
-        self._btn(r, "바꾸기", pick, small=True)
+            else:
+                v["dir"].set(str(parent if at == "here" else desk))
+            at_was[0] = at
+        v["at"].trace_add("write", pick)
         r = self._label_row(card, "형식")
         self._choices(r, v["fmt"], ("zip", "7z"), 15, 2, ("ZIP (누구나 열림)", "7Z (더 작게)"))
         r = self._label_row(card, "압축 정도")
@@ -1163,7 +1287,8 @@ class App(explorer.Explorer, fileui.FileUI, _Tk):
         def paint(*_a):
             ext_lb.configure(text="." + v["fmt"].get() if not v["each"].get() else "(각자 이름)")
             p = v["dir"].get()
-            dir_lb.configure(text=p if len(p) <= 44 else "…" + p[-43:])
+            say = {"here": "현재 폴더에 압축합니다", "desk": "바탕 화면에 압축합니다"}.get(v["at"].get(), "고른 폴더에 압축합니다")
+            dir_lb.configure(text=f"{say}  ·  {p if len(p) <= 50 else '…' + p[-49:]}")
             mb_row.pack(fill="x", pady=3) if v["split"].get() == -1 else mb_row.pack_forget()
             show = "" if v["see"].get() else "●"
             e1.configure(show=show)
