@@ -30,7 +30,7 @@ import updater
 import winpos
 
 APP_NAME = "B급PDF"
-APP_VERSION = "1.10.0"
+APP_VERSION = "1.10.1"
 THUMB_W = 120
 ACCENT = "#1f5aa6"
 
@@ -518,9 +518,11 @@ class App(_BaseTk):
         pf.pack(fill="both", expand=True)
         self._prev_body = pf
         self.prev_cv = tk.Canvas(pf, bg="#5b6270", highlightthickness=0)
-        vsb = ttk.Scrollbar(pf, orient="vertical", command=self.prev_cv.yview)
+        # 세로 막대 = 문서 전체: 끌면 쪽이 넘어가고, 확대했을 때는 쪽 안에서도 움직인다
+        vsb = ttk.Scrollbar(pf, orient="vertical", command=self._doc_scroll)
         hsb = ttk.Scrollbar(pf, orient="horizontal", command=self.prev_cv.xview)
-        self.prev_cv.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
+        self.prev_vsb = vsb
+        self.prev_cv.configure(yscrollcommand=self._doc_scroll_set, xscrollcommand=hsb.set)
         self.prev_cv.grid(row=0, column=0, sticky="nsew")
         vsb.grid(row=0, column=1, sticky="ns")
         hsb.grid(row=1, column=0, sticky="ew")
@@ -918,6 +920,50 @@ class App(_BaseTk):
         for i in select or []:
             self.file_lb.selection_set(i)
             self.file_lb.see(i)
+
+    def _doc_spread(self):
+        """(지금 칸 번호, 칸 수): 두 쪽 보기면 두 쪽이 한 칸."""
+        n = self.cur.count
+        if self.two_up and n > 1:
+            return self.cur_page // 2, (n + 1) // 2
+        return self.cur_page, n
+
+    def _doc_scroll_set(self, lo, hi):
+        """미리보기 세로 위치를 문서 전체 기준 막대 위치로 바꿔 보여 준다."""
+        lo, hi = float(lo), float(hi)
+        if not self.cur or self.cur.count < 1:
+            self.prev_vsb.set(lo, hi)
+            return
+        p, n = self._doc_spread()
+        self.prev_vsb.set((p + lo) / n, (p + hi) / n)
+
+    def _doc_scroll(self, *args):
+        """세로 막대를 끌거나 누를 때: 문서 전체 안의 자리로 옮긴다."""
+        c = self.prev_cv
+        if not self.cur:
+            return c.yview(*args)
+        p, n = self._doc_spread()
+        lo, hi = c.yview()
+        vis = max(1e-6, hi - lo)
+        if args[0] == "moveto":
+            t = max(0.0, min(1.0, float(args[1]))) * n
+            q = min(n - 1, int(t))
+            y0 = max(0.0, min(t - q, 1 - vis)) if vis < 0.999 else 0.0
+            if q != p:
+                self._restore_prev = (c.xview()[0], y0)
+                self.goto(q * 2 if self.two_up and self.cur.count > 1 else q)
+            else:
+                c.yview_moveto(y0)
+        elif args[0] == "scroll":
+            k, what = int(args[1]), args[2]
+            if what == "units" and vis < 0.999:
+                if (k < 0 and lo <= 0.0001 and p > 0) or (k > 0 and hi >= 0.9999 and p < n - 1):
+                    self._restore_prev = (c.xview()[0], 1 - vis if k < 0 else 0.0)
+                    self.page_step(-1 if k < 0 else 1)
+                else:
+                    c.yview_scroll(k, "units")
+            else:
+                self.page_step(-1 if k < 0 else 1)
 
     def doc_step(self, step: int):
         """열린 파일 중 다음(1)·이전(-1) 파일을 보여 준다. 끝에 닿으면 반대쪽 끝으로 돈다."""
@@ -3038,7 +3084,21 @@ def _selftest_body(out_file, files, log):
                 app.show_doc(app.docs[0])
             else:
                 wrap = "skip"
-            log.append(f"keeppage={keep} filestep={wrap}")
+            d = next((d for d in app.docs if d.count >= 3), None)
+            if d:
+                app.show_doc(d)
+                app._render_preview()
+                app.update()
+                app._doc_scroll("moveto", "0.7")
+                app.update()
+                bar = app.cur_page == 2
+                app._doc_scroll("scroll", "-1", "pages")
+                bar = bar and app.cur_page == 1
+                app.goto(0)
+                app.show_doc(app.docs[0])
+            else:
+                bar = "skip"
+            log.append(f"keeppage={keep} filestep={wrap} docbar={bar}")
         except Exception as ex:  # noqa: BLE001
             log.append(f"keeppage=error {ex}")
         app.set_tool("select")
