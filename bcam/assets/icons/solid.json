@@ -1,0 +1,56 @@
+{
+ "names": [
+  "rec",
+  "stop",
+  "pause",
+  "resume",
+  "purpose",
+  "screen",
+  "region",
+  "window",
+  "camera",
+  "wave",
+  "speaker",
+  "mic",
+  "face",
+  "mouse",
+  "cut",
+  "shrink",
+  "gif",
+  "note",
+  "pen",
+  "marker",
+  "arrow",
+  "box",
+  "number",
+  "text",
+  "undo",
+  "clear",
+  "zoom",
+  "shot",
+  "done",
+  "blank"
+ ],
+ "variants": [
+  "gray",
+  "gray_hover",
+  "orange",
+  "orange_hover",
+  "active",
+  "disabled"
+ ],
+ "cell": 42,
+ "small_cell": 42,
+ "square_cell": 44,
+ "flat_cell": 24,
+ "flat_variants": [
+  "gray",
+  "orange"
+ ],
+ "scales": [
+  1,
+  1.25,
+  1.5,
+  2
+ ]
+}

@@ -1,0 +1,110 @@
+name: BCAM 윈도우 빌드
+
+on:
+  push:
+    paths:
+      - "bcam/**"
+      - ".github/workflows/bcam-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: utf-8
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 패키지 설치와 영상 도구(ffmpeg) 준비
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r bcam/requirements.txt pyinstaller
+          New-Item -ItemType Directory -Force engine, ffw | Out-Null
+          pip download imageio-ffmpeg==0.8.2 --platform win_amd64 --only-binary=:all: --no-deps -d ffw
+          Copy-Item (Get-ChildItem ffw\*.whl | Select-Object -First 1).FullName ffw\wheel.zip
+          Expand-Archive ffw\wheel.zip ffw\x -Force
+          Copy-Item (Get-ChildItem ffw\x\imageio_ffmpeg\binaries\*.exe | Select-Object -First 1).FullName engine\ffmpeg.exe
+          Copy-Item bcam\THIRD_PARTY.txt engine\
+          "BCAM_FFMPEG=$((Resolve-Path engine\ffmpeg.exe).Path)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: 녹화 핵심 점검 (화면·소리 자리, 일시정지, 되살리기)
+        timeout-minutes: 5
+        run: python bcam/tests/test_reccore.py
+
+      - name: 진짜 소리 장치 점검 (장치가 없으면 건너뜀)
+        timeout-minutes: 3
+        run: python bcam/tests/test_sound.py
+
+      - name: 실행 파일 만들기 (PyInstaller)
+        run: |
+          pyinstaller --noconfirm --windowed --name BCAM --icon bcam/app.ico --add-data "bcam/app.ico;." `
+            --add-data "bcam/assets;assets" --add-data "engine;engine" --hidden-import selftest --paths bcam bcam/app.py
+
+      - name: 실행 파일 자체 점검 (창을 띄워 실제로 녹화)
+        run: |
+          $env:BCAM_FFMPEG = ""
+          New-Item -ItemType Directory -Force shots | Out-Null
+          $env:BCAM_SHOTS = (Resolve-Path shots).Path
+          $out = "$env:RUNNER_TEMP\selftest.txt"
+          $p = Start-Process -FilePath "dist\BCAM\BCAM.exe" -ArgumentList "--selftest", "`"$out`"" -PassThru
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); if (Test-Path $out) { Get-Content $out -Encoding utf8 }; throw "selftest timed out" }
+          $r = Get-Content $out -Encoding utf8 -Raw
+          Write-Host $r
+          if ($r -notmatch "env=ok" -or $r -notmatch "wasapi=True" -or $r -notmatch "ui=ok 19 ") { throw "selftest failed" }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bcam-shots
+          path: shots/*
+
+      - name: 설치 프로그램 만들기 (Inno Setup)
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          $ver = (Select-String -Path bcam/ui_common.py -Pattern 'APP_VERSION = "(.+)"').Matches[0].Groups[1].Value
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" bcam\installer\setup.iss
+          if ($LASTEXITCODE) { throw "ISCC" }
+          Get-ChildItem dist-installer
+
+      - name: 설치해 보고 실행 확인
+        run: |
+          $setup = Get-ChildItem dist-installer\*.exe | Select-Object -First 1
+          $p = Start-Process $setup.FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/TASKS=" -PassThru
+          if (-not $p.WaitForExit(180000)) { throw "install timed out" }
+          Start-Sleep 5
+          $run = Get-Process BCAM -ErrorAction SilentlyContinue
+          if (-not $run) { throw "설치 뒤 실행되지 않음" }
+          Write-Host $run.Path $run.MainWindowTitle
+          $run | Stop-Process -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bcam-windows
+          path: dist-installer/*
+
+      # bcam/RELEASED 에 적힌 버전이 지금 버전과 같을 때만 내보낸다 (검수를 마친 뒤 적는다)
+      - name: 릴리스에 설치 파일 올리기
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ver = (Select-String -Path bcam/ui_common.py -Pattern 'APP_VERSION = "(.+)"').Matches[0].Groups[1].Value
+          if (-not (Test-Path bcam/RELEASED) -or (Get-Content bcam/RELEASED -Raw).Trim() -ne $ver) { Write-Host "아직 내보내지 않음: $ver"; exit 0 }
+          $tag = "bcam-v$ver"
+          $files = @(Get-ChildItem dist-installer | ForEach-Object { $_.FullName })
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @files --clobber
+          } else {
+            gh release create $tag @files --target $env:GITHUB_SHA --title "BCAM $ver" --notes-file bcam/RELEASE_NOTES.md
+          }

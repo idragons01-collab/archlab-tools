@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+ <defs>
+  <linearGradient id="g" x1="30" y1="210" x2="230" y2="50" gradientUnits="userSpaceOnUse">
+   <stop offset="0" stop-color="#7b5cff"/><stop offset=".32" stop-color="#2f8bff"/>
+   <stop offset=".62" stop-color="#1fd0c8"/><stop offset=".85" stop-color="#5fe08a"/><stop offset="1" stop-color="#c6ef4f"/>
+  </linearGradient>
+  <linearGradient id="red" x1="70" y1="90" x2="140" y2="170" gradientUnits="userSpaceOnUse">
+   <stop offset="0" stop-color="#ff7a5c"/><stop offset="1" stop-color="#e3261b"/>
+  </linearGradient>
+  <linearGradient id="tile" x1="0" y1="0" x2="0" y2="256" gradientUnits="userSpaceOnUse">
+   <stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#f1f4f8"/>
+  </linearGradient>
+  <filter id="sh" x="-10%" y="-10%" width="120%" height="125%"><feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="#283048" flood-opacity=".22"/></filter>
+ </defs>
+ <rect x="12" y="10" width="232" height="232" rx="54" fill="url(#tile)" filter="url(#sh)"/>
+ <!-- 비디오 카메라와 녹화 점 -->
+ <rect x="46" y="76" width="118" height="100" rx="20" fill="none" stroke="url(#g)" stroke-width="15"/>
+ <path d="M168 112 L208 86 L208 166 L168 140" fill="none" stroke="url(#g)" stroke-width="15" stroke-linejoin="round" stroke-linecap="round"/>
+ <circle cx="105" cy="126" r="25" fill="url(#red)"/>
+</svg>

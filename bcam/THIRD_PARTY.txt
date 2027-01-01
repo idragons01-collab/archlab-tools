@@ -1,0 +1,10 @@
+BCAM이 함께 쓰는 프로그램
+
+FFmpeg (engine\ffmpeg.exe) - GPL v3
+  https://ffmpeg.org  /  원본 코드: https://github.com/FFmpeg/FFmpeg
+  실행 파일: gyan.dev 빌드(https://www.gyan.dev/ffmpeg/builds/)를 imageio-ffmpeg 0.8.2 꾸러미에서 가져왔습니다.
+  BCAM은 FFmpeg를 따로 떨어진 프로그램으로 실행합니다. 라이선스 전문: https://www.gnu.org/licenses/gpl-3.0.html
+
+PyAudioWPatch / PortAudio - MIT        https://github.com/s0d3s/PyAudioWPatch
+Pillow - MIT-CMU                       https://python-pillow.org
+Python / Tcl/Tk - PSF, BSD 계열        https://www.python.org
